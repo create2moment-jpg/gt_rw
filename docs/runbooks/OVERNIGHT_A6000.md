@@ -1,5 +1,7 @@
 # The night on the A6000: facts, model, matches, tables
 
+Block diagrams of all steps and options: [How the runs work](HOW_THE_RUNS_WORK.md).
+
 One command, from a local Loomy test set (about 350 recordings) to a store you can ask questions the next morning. It never
 writes into the dataset or the project and sends nothing anywhere.
 

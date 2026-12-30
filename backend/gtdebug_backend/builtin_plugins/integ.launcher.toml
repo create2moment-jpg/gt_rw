@@ -8,7 +8,7 @@ required = true
 
 [provides]
 settings = ["gtdebug_backend.launcher:SETTINGS"]
-tabs = [{ id = "launcher" }]
+tabs = [{ id = "launcher" }, { id = "debug_runs" }]
 
 [provides.routes]
 launcher = "gtdebug_backend.ext.launcher"

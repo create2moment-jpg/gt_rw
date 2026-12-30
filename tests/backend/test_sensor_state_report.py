@@ -37,7 +37,7 @@ def args_of(out: dict) -> list[str]:
 def test_the_arguments_of_the_command_and_the_answer(env):
     out = env.post("report", run="m2")
     assert args_of(out) == [f"--store={env.store}", "--run=m2", "--baseline=none", "--no-file", "--timeout=510", "--json"]
-    assert set(out) == {"html", "name", "seconds", "cached"} and out["name"] == "report_model_r2.html"
+    assert set(out) == {"html", "markdown", "name", "seconds", "cached"} and out["name"] == "report_model_r2.html"
     assert args_of(env.post("report", run="m2", baseline="m1", sensor_set="1v5r"))[2:] == ["--baseline=m1", "--no-file", "--timeout=510", "--json", "--sensor-set=1v5r"]
 
 
@@ -60,7 +60,7 @@ def test_a_page_with_a_missing_part_is_a_page_and_anything_else_is_an_error(monk
         return json.dumps({"exit_code": code, "result": result, "problems": list(problems)}).encode()
 
     said = [{"code": "X", "text": "the run is not there"}]
-    assert REPORT.parse_report(0, out(0, {"html": "<p>"}), b"") == "<p>" and REPORT.parse_report(1, out(1, {"html": "<p>"}), b"") == "<p>"
+    assert REPORT.parse_report(0, out(0, {"html": "<p>"}), b"") == ("<p>", "") and REPORT.parse_report(1, out(1, {"html": "<p>", "markdown": "# m"}), b"") == ("<p>", "# m")
     with pytest.raises(BadRequest, match="not there"):
         REPORT.parse_report(2, out(2, {}, said), b"")
     for code, raw in ((0, out(0, {})), (1, out(1, {}, said)), (0, b"text"), (4, b"")):

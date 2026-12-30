@@ -745,7 +745,23 @@ span.rs-crit { color: var(--err); }
 .sol-main .tbl { width: 100%; }
 .sol-main .tbl td { vertical-align: top; overflow-wrap: anywhere; white-space: normal; }
 
-/* Overview, results store (tabs/overview_store.js): quiet page, hairline cards, one column when narrow */
+/* Debug (tabs/ext/debug_runs.js) */
+.dbg-page { display: flex; flex-direction: column; gap: 12px; padding: 0 14px 28px; }
+.dbg-intro { margin: 0; color: var(--text-dim); }
+.dbg-card { display: flex; flex-direction: column; gap: 8px; }
+.dbg-head { display: flex; align-items: center; gap: 12px; }
+.dbg-what { flex: 1; min-width: 0; }
+.dbg-what h3 { margin: 0 0 2px; }
+.dbg-what p { margin: 0; color: var(--text-dim); }
+.dbg-foot { display: flex; align-items: center; gap: 12px; color: var(--text-dim); font-size: var(--fs-sm); }
+.dbg-foot:not(:has(.dbg-status:not(:empty))) { display: none; }
+.dbg-err { color: var(--err); }
+.dbg-log { max-height: 60vh; overflow: auto; margin: 0; }
+
+/* Capture overview: the way to the Scorecard */
+.ov-lead-on { padding: 8px 14px 0; color: var(--text-dim); font-size: var(--fs-sm); }
+
+/* Scorecard (tabs/scorecard_store.js): quiet page, hairline cards, one column when narrow */
 .ov-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ov-head { display: flex; flex-direction: column; gap: 8px; padding: 0 14px; }
 .ov-head:empty { display: none; }

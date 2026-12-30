@@ -88,8 +88,8 @@ export const SECTIONS = [
  * Tabs not listed keep their place after the listed ones.
  */
 export const NAV_ORDER = [
-  'launcher',
-  'overview', 'cohorts', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
+  'launcher', 'debug_runs',
+  'scorecard', 'cohorts', 'overview', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
   'player', 'radar_attrs',
@@ -99,7 +99,8 @@ export const NAV_ORDER = [
 
 /** @type {TabDef[]} */
 export const TABS = [
-  { id: 'overview', daily: true, frames: false, section: 'results', label: 'Overview', short: 'OV', key: '1', title: 'How good a model is, where it is weak and why; comparison of two models; details of a capture', load: () => import('./overview.js') },
+  { id: 'scorecard', daily: true, frames: false, section: 'results', label: 'Scorecard', short: 'SC', key: '1', title: 'The results of your evaluated models: how good, where weak and why; two models side by side; a report for a colleague or an AI agent', load: () => import('./scorecard.js') },
+  { id: 'overview', daily: true, frames: false, section: 'results', label: 'Capture overview', short: 'OV', key: '', title: 'Summary of one capture (a deep recording of a model on a few sequences): totals, per class, calibration, worst frames', load: () => import('./overview.js') },
   { id: 'detections', daily: true, section: 'results', label: 'Detections', short: 'DT', key: '2', title: 'BEV + camera views with TP/FP/FN colouring and filters', load: () => import('./detections.js') },
   { id: 'investigation', section: 'debug', label: 'FP / FN Investigation', short: 'FX', key: '3', title: 'Ranked errors with evidence cards', load: () => import('./investigation.js') },
   { id: 'queries', section: 'model', label: 'Queries', short: 'QY', key: '4', title: 'All query slots by slot group, coverage of learned reference points', load: () => import('./queries.js') },
@@ -116,6 +117,7 @@ export const TABS = [
   { id: 'docs', daily: true, frames: false, section: 'workbench', label: 'Docs', short: 'DO', key: '', title: 'Read and search the documents of this repository: improvement plans, prompts, dataset checks, feature pages', load: () => import('./ext/docs.js') },
   { id: 'storage', daily: true, frames: false, section: 'workbench', label: 'Storage', short: 'ST', key: '', probe: '/api/x/storage', title: 'What uses disk space: the results store with its models, captures by part, caches and checkpoint folders (read-only); pin, move to trash, restore, slim a capture, empty the trash', load: () => import('./ext/storage.js') },
   { id: 'launcher', daily: true, frames: false, section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
+  { id: 'debug_runs', daily: true, frames: false, section: 'run', label: 'Debug', short: 'DB', key: '', title: 'One click finds out why a run failed or what it is doing now; the answer stands beside the button', load: () => import('./ext/debug_runs.js') },
   { id: 'player', daily: true, section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
   { id: 'radar_attrs', section: 'data', label: 'Radar attributes', short: 'RA', key: '', title: 'Which radar attributes separate water spray and vegetation false positives from real objects: ranking, distributions, scatter, per-track series, hypothesis presets (capture-only debug fields included)', load: () => import('./ext/radar_attrs.js') },
   { id: 'cohorts', daily: true, frames: false, section: 'results', label: 'Weak spots & queries', short: 'QC', key: '', title: 'Where the models are weak, metrics for any selection, SQL and cohorts', load: () => import('./ext/cohorts.js') },
@@ -158,7 +160,7 @@ export function navSections(developer = true) {
   const rest = all.flatMap((g) => g.tabs.filter((t) => !t.daily));
   return [...shown, { section: MORE_SECTION, tabs: rest }].filter((g) => g.tabs.length);
 }
-export const DEFAULT_TAB = 'overview';
+export const DEFAULT_TAB = 'scorecard';
 
 /**
  * Whether a tab can show content for this model, with the explanation shown otherwise.

@@ -3,6 +3,6 @@
 schema = "gtwb.layout/1"
 id = "focused"
 title = "Focused analysis"
-description = "Run Control, Model Forensic, Overview, Detections, Ref points and Settings only."
-tabs = ["launcher", "mf_bridge", "overview", "detections", "refpoints", "settings"]
+description = "Run Control, Model Forensic, Scorecard, Capture overview, Detections, Ref points and Settings only."
+tabs = ["launcher", "mf_bridge", "scorecard", "overview", "detections", "refpoints", "settings"]
 start_tab = "launcher"

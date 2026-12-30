@@ -1,58 +1,47 @@
 // @ts-check
-/** Overview without a page (tabs/overview_logic.js): which state is shown, the two subjects, a store that cannot be read, models that are not ready. */
+/** Scorecard (tabs/scorecard*.js): which state is shown, a store that cannot be read, models that are not ready. */
 import { describe, it, expect } from './runner.js';
 
 /** @param {string} base */
 export async function register(base) {
-  const O = await import(base + 'js/tabs/overview_logic.js');
+  const O = await import(base + 'js/tabs/scorecard_logic.js');
 
   const model = (/** @type {string} */ id, /** @type {any} */ o = {}) => ({ id, name: id, state: 'ready', n_recordings: 3, waiting: 0, ...o });
   const cat = (/** @type {any[]} */ models, /** @type {any} */ facts = { recordings: 340, frames: 1200, dataset_name: 'set', complete: true }) => ({ dataset_version: 'abcdef0123456789', models, recordings: [], store: { facts } });
   const status = { enabled: true, settings: { store_folder: '/s' }, store: { state: 'ok' } };
-  const input = (/** @type {any} */ o = {}) => ({ status, catalogue: cat([]), catalogueError: null, captures: [], live: [], ...o });
-  const capture = [{ run_id: 'c' }];
+  const input = (/** @type {any} */ o = {}) => ({ status, catalogue: cat([]), catalogueError: null, live: [], ...o });
 
-  describe('overview.state', () => {
+  describe('scorecard.state', () => {
     it('scene facts without a model', () => {
-      const s = O.overviewState(input());
-      expect([s.state, s.subject, s.both, s.models.length, s.a, s.b, s.running].join()).toBe('facts,store,false,0,,,');
+      const s = O.scorecardState(input());
+      expect([s.state, s.models.length, s.a, s.b, s.running].join()).toBe('facts,0,,,');
     });
-    it('nothing: no facts and no capture, with the plug-in off too', () => {
-      expect(O.overviewState(input({ catalogue: cat([], null) })).state).toBe('nothing');
-      expect(O.overviewState(input({ status: null, catalogue: null })).state).toBe('nothing');
-    });
-    it('captures only: the capture summary, without the switch', () => {
-      const s = O.overviewState(input({ status: null, catalogue: null, captures: capture, choice: { subject: 'store' } }));
-      expect([s.state, s.subject, s.both].join()).toBe('capture,capture,false');
+    it('nothing: no facts, with the plug-in off too', () => {
+      expect(O.scorecardState(input({ catalogue: cat([], null) })).state).toBe('nothing');
+      expect(O.scorecardState(input({ status: null, catalogue: null })).state).toBe('nothing');
     });
     it('one and many models, newest first, and the choice is kept', () => {
-      expect(O.overviewState(input({ catalogue: cat([model('a')]) })).state).toBe('one');
-      const s = O.overviewState(input({ catalogue: cat([model('a'), model('b')]) }));
+      expect(O.scorecardState(input({ catalogue: cat([model('a')]) })).state).toBe('one');
+      const s = O.scorecardState(input({ catalogue: cat([model('a'), model('b')]) }));
       expect([s.state, s.a, s.b].join()).toBe('many,b,');
-      const picked = O.overviewState(input({ catalogue: cat([model('a'), model('b')]), choice: { a: 'a', b: 'b' } }));
+      const picked = O.scorecardState(input({ catalogue: cat([model('a'), model('b')]), choice: { a: 'a', b: 'b' } }));
       expect([picked.a, picked.b].join()).toBe('a,b');
-      expect(O.overviewState(input({ catalogue: cat([model('a'), model('b')]), choice: { a: 'gone', b: 'b' } })).b).toBeNull();   // a = b is no comparison
-    });
-    it('both subjects: the store by default, the capture when chosen', () => {
-      const i = input({ catalogue: cat([model('a')]), captures: capture });
-      expect([O.overviewState(i).subject, O.overviewState(i).both].join()).toBe('store,true');
-      const c = O.overviewState({ ...i, choice: { subject: 'capture' } });
-      expect([c.state, c.subject, c.both].join()).toBe('capture,capture,true');
+      expect(O.scorecardState(input({ catalogue: cat([model('a'), model('b')]), choice: { a: 'gone', b: 'b' } })).b).toBeNull();   // a = b is no comparison
     });
     it('the running command', () => {
       const run = { name: 'x', title: 'Overnight', status: 'running', started: 0 };
-      expect(O.overviewState(input({ live: [run] })).running).toBe(run);
+      expect(O.scorecardState(input({ live: [run] })).running).toBe(run);
     });
   });
 
-  describe('overview.run a model', () => {
+  describe('scorecard.run a model', () => {
     it('the results go beside the facts, every run into a folder of its own', async () => {
-      const { drawStore } = await import(base + 'js/tabs/overview_store.js');
+      const { drawStore } = await import(base + 'js/tabs/scorecard_store.js');
       const proposed = (/** @type {any[]} */ rows) => {
         const host = document.createElement('div'), states = /** @type {any} */ ({});
         const ctx = /** @type {any} */ ({ tabState: (/** @type {string} */ id) => states[id] || (states[id] = {}), navigate: () => {} });
         const i = input({ rows });
-        drawStore(host, { ctx, view: O.overviewState(i), input: i, choose: () => {}, reload: () => {} });
+        drawStore(host, { ctx, view: O.scorecardState(i), input: i, choose: () => {}, reload: () => {} });
         /** @type {HTMLButtonElement} */ ([...host.querySelectorAll('button')].find((b) => b.textContent === 'Run a model over the dataset')).click();
         const v = states.launcher.values.overnight;
         return `${v.NIGHT_BASE}|${v.NIGHT_STORE}|${v.NIGHT_RUNS}`;
@@ -61,21 +50,21 @@ export async function register(base) {
     });
   });
 
-  describe('overview.problem', () => {
+  describe('scorecard.problem', () => {
     it('a damaged store says why; a folder that is not set is no problem', () => {
       const bad = { ...status, store: { state: 'problem', message: 'the catalog is damaged' } };
-      expect(O.overviewState(input({ status: bad, catalogue: null })).problem?.message).toBe('the catalog is damaged');
-      expect(O.overviewState(input({ status: { enabled: true, settings: { store_folder: ' ' }, store: { state: 'problem', message: 'not set' } }, catalogue: null })).problem).toBeNull();
+      expect(O.scorecardState(input({ status: bad, catalogue: null })).problem?.message).toBe('the catalog is damaged');
+      expect(O.scorecardState(input({ status: { enabled: true, settings: { store_folder: ' ' }, store: { state: 'problem', message: 'not set' } }, catalogue: null })).problem).toBeNull();
     });
     it('a failed catalogue or status is said, never an empty page', () => {
-      const s = O.overviewState(input({ catalogue: null, catalogueError: new Error('boom'), captures: capture }));
-      expect([s.state, s.problem?.action].join()).toBe('capture,again');
+      const s = O.scorecardState(input({ catalogue: null, catalogueError: new Error('boom') }));
+      expect([s.state, s.problem?.action].join()).toBe('nothing,again');
       expect(s.problem?.message.includes('boom')).toBe(true);
-      expect(O.overviewState(input({ status: null, statusError: new Error('it did not answer within 60 s'), catalogue: null })).problem?.message.includes('did not answer')).toBe(true);
+      expect(O.scorecardState(input({ status: null, statusError: new Error('it did not answer within 60 s'), catalogue: null })).problem?.message.includes('did not answer')).toBe(true);
     });
   });
 
-  describe('overview.lines', () => {
+  describe('scorecard.lines', () => {
     it('names the facts with counts, data set and version', () => {
       expect(O.factsLine(cat([]))).toBe('Scene facts are ready: 340 sequences, 1,200 frames · set, version abcdef01');
       expect(O.factsLine(cat([], { recordings: 1, dataset_name: null }))).toBe('Scene facts are ready: 1 sequence · version abcdef01');
@@ -98,7 +87,7 @@ export async function register(base) {
     });
   });
 
-  describe('overview.numbers', () => {
+  describe('scorecard.numbers', () => {
     it('one row per class with something in it, most objects first', () => {
       const rows = O.classRows({ by: [{ group: 'a', labels: 2, tp: 1, fn: 1, fp: 0, recall: 0.5, precision: 1 }, { group: 'b', labels: 9, tp: 9, fn: 0, fp: 1, recall: 1, precision: 0.9 }, { group: 'none', labels: 0, fp: 0 }] });
       expect(rows.map((/** @type {any} */ r) => r.name).join()).toBe('b,a');
@@ -118,11 +107,11 @@ export async function register(base) {
     });
   });
 
-  describe('overview.numbers page', () => {
+  describe('scorecard.numbers page', () => {
     const answer = { answer: { kind: 'metrics', answers: [], selection: { parts: [] } } };
     /** @param {(path: string, doc: any) => Promise<any>} post */
     const make = async (post, o = {}) => {
-      const N = await import(base + 'js/tabs/overview_numbers.js');
+      const N = await import(base + 'js/tabs/scorecard_numbers.js');
       const posts = /** @type {[string, any][]} */ ([]);
       const view = N.createNumbers({ ctx: /** @type {any} */ ({ client: { base: '' } }), model: 'm1', reference: null, kind: '', running: false, synthetic: [], setKind() {}, shown() {},
         api: /** @type {any} */ ({ post: (/** @type {string} */ path, /** @type {any} */ doc) => { posts.push([path, doc]); return post(path, doc); } }), ...o });
@@ -156,7 +145,7 @@ export async function register(base) {
     });
   });
 
-  describe('overview.two models and the reasons', () => {
+  describe('scorecard.two models and the reasons', () => {
     // one answer as the module gives it (the fields the page reads), a row per class named after its run
     const answer = (/** @type {number} */ run, /** @type {string} */ group, /** @type {number} */ fn) => {
       const rate = { value: 0.5, low: 0.5, high: 0.5 };
@@ -171,7 +160,7 @@ export async function register(base) {
     const tick = () => new Promise((r) => setTimeout(r, 20));
     /** @param {(path: string) => Promise<any>} post @param {string | null} reference */
     const make = async (post, reference) => {
-      const N = await import(base + 'js/tabs/overview_numbers.js');
+      const N = await import(base + 'js/tabs/scorecard_numbers.js');
       const posts = /** @type {[string, any][]} */ ([]), tabs = /** @type {Record<string, any>} */ ({});
       const ctx = /** @type {any} */ ({ client: { base: '' }, tabState: (/** @type {string} */ id) => (tabs[id] ||= {}), navigate() {} });
       const view = N.createNumbers({ ctx, model: 'sel', reference, kind: '', running: false, synthetic: [], names: reference ? ['Ref', 'Sel'] : ['Sel'], setKind() {}, shown() {},

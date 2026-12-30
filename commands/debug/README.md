@@ -1,7 +1,7 @@
 # Debug commands
 
 Small commands that find out why something failed. They only read. Each file lists at its top what it runs, one after the other.
-In the workbench: Run Control, group *Debug*. In a terminal: `sh commands/debug/<file>`. The output is also kept in the run folder.
+In the workbench: tab **Debug**, one click each. In a terminal: `sh commands/debug/<file>`. The output is also kept in the run folder.
 
 | Command | Question |
 |---|---|

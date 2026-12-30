@@ -1,10 +1,10 @@
-# Run overview ✅ (tab 1)
+# Capture overview ✅
 
 ## What it answers
 How good is this run overall, per class, and is the objectness calibrated? What is this run (config, checkpoint, capture level)?
 
 ## How to use
-Open **Overview**. It shows:
+Open **Capture overview**. It is about the capture chosen in the top bar; the results of an evaluated model over a test set are in the [Scorecard](scorecard.md). It shows:
 - **Run card:** metadata such as config, checkpoint, capture level and source.
 - **Model card:** queries/slots, layers, cameras, feature maps, BEV range, and model notes from the capture profile.
 - **Totals:** TP/FP/FN, precision and recall at the current thresholds, with deltas against run B.

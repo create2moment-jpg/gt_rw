@@ -51,8 +51,8 @@ class ReportRequest:
         return [*a, f"--sensor-set={self.sensor_set}"] if self.sensor_set else a
 
 
-def parse_report(code: int, out: bytes, err: bytes) -> str:
-    """The page of a finished command. Exit code 1 is a page too: a part of it is missing, and the page says which."""
+def parse_report(code: int, out: bytes, err: bytes) -> tuple[str, str]:
+    """(page, the same as Markdown for an AI agent) of a finished command. Exit code 1 is a page too: a part of it is missing, and the page says which."""
     if code == 1:
         try:
             doc = json.loads(out)
@@ -66,11 +66,12 @@ def parse_report(code: int, out: bytes, err: bytes) -> str:
         raise StoreError("The sensor_state module gave no page. Is its version older than the workbench?")
     if len(html.encode("utf-8")) > MAX_BYTES:
         raise StoreError("The report is larger than 2 MB and is not shown. Make it with the command line: python -m sensor_state report")
-    return html
+    text = got.get("markdown")
+    return html, text if isinstance(text, str) else ""
 
 
 def run(metrics: Any, doc: dict[str, Any]) -> dict[str, Any]:
-    """``{html, name, seconds, cached}``. ``metrics``: the :class:`~.metrics.Metrics` that owns the runner and the cache."""
+    """``{html, markdown, name, seconds, cached}``. ``metrics``: the :class:`~.metrics.Metrics` that owns the runner and the cache."""
     root = metrics._root()
     q = ReportRequest(doc, root)
     timeout = TIME_FACTOR * float(value("sensor_state.metrics_timeout_s"))
@@ -86,6 +87,6 @@ def run(metrics: Any, doc: dict[str, Any]) -> dict[str, Any]:
                       "export/report.html in the store folder.") from None
     if isinstance(got, dict):                                     # somebody else made the same page while this one waited
         return {**got, "cached": True}
-    out = {"html": got, "name": q.name, "seconds": round(time.monotonic() - began, 2), "cached": False}
+    out = {"html": got[0], "markdown": got[1], "name": q.name, "seconds": round(time.monotonic() - began, 2), "cached": False}
     metrics._cache.put(key, out)
     return out

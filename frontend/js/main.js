@@ -237,9 +237,19 @@ async function boot() {
 
   // the version of the running server, always in sight: a screenshot then says which state it shows (owner request 2026-12-23)
   const code = client.health && client.health.code, version = (code && code.running_version) || '';
+  // back / forward through the pages and documents visited (core/router.js puts them into the browser's history); grey where the browser says there is nothing
+  const backBtn = /** @type {HTMLButtonElement} */ (btn('←', 'Back to the page before (Alt+←)', () => history.back()));
+  const forwardBtn = /** @type {HTMLButtonElement} */ (btn('→', 'Forward again (Alt+→)', () => history.forward()));
+  const visited = /** @type {any} */ (window).navigation;
+  if (visited) {
+    const syncVisited = () => { backBtn.disabled = !visited.canGoBack; forwardBtn.disabled = !visited.canGoForward; };
+    visited.addEventListener('currententrychange', syncVisited);
+    syncVisited();
+  }
   const runField = h('label', { class: 'field run-field' }, h('span', { class: 'fb-label' }, 'run'), runSel);
   topbar.append(
     h('div', { class: 'brand', title: `GT Observability Workbench${version ? ` ${version} (${code.running_commit})` : ''}` }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, single ? tabDef(single).label : 'Observability Workbench'), version ? h('span', { class: 'brand-ver' }, version) : null),
+    h('span', { class: 'page-nav', role: 'group', 'aria-label': 'Pages visited' }, backBtn, forwardBtn),
     healthSlot,
     runField,
     cfgChip,

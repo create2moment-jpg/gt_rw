@@ -11,7 +11,8 @@ What the GT Research Workspace can do for you, and where to read how. One page p
 | Feature | Answers the question | Status | Page |
 |---|---|---|---|
 | Workbench basics | How do I start it, pick runs and frames, and navigate fast? | ✅ | [workbench_basics.md](workbench_basics.md) |
-| Run overview | How good is this run overall, per class, and is the confidence calibrated? | ✅ | [run_overview.md](run_overview.md) |
+| Scorecard | How good is an evaluated model, where is it weak and why, is it better than another one? Report for a colleague or an AI agent | ✅ | [scorecard.md](scorecard.md) |
+| Capture overview | How good is this capture overall, per class, and is the confidence calibrated? | ✅ | [run_overview.md](run_overview.md) |
 | Detection explorer | What did the model detect in this frame, and which detections are TP, FP or FN? | ✅ | [detection_explorer.md](detection_explorer.md) |
 | FP / FN investigation | Why is this a false positive or a miss? What evidence supports each explanation? | ✅ | [fp_fn_investigation.md](fp_fn_investigation.md) |
 | Query explorer | Where are the queries, which slots produce detections, and do learned reference points cover the scene? | ✅ | [query_explorer.md](query_explorer.md) |

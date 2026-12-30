@@ -275,20 +275,20 @@ export async function register(base) {
       const R = await import(base + 'js/tabs/registry.js');
       const by = Object.fromEntries(R.navSections().map((/** @type {any} */ g) => [g.section.id, g.tabs.map((/** @type {any} */ t) => t.id)]));
       expect(by.debug.slice(0, 3).join()).toBe('investigation,explain,whatif');
-      expect(by.results[0]).toBe('overview');
+      expect(by.results[0]).toBe('scorecard');
       expect(by.workbench[0]).toBe('docs');
       const all = R.navSections().flatMap((/** @type {any} */ g) => g.tabs.map((/** @type {any} */ t) => t.id));
       expect(all.length).toBe(R.TABS.length);                       // every tab once
       expect(new Set(all).size).toBe(R.TABS.length);
     });
-    it('every tab sits in one known section; Run Control alone first, Workbench last at the bottom', async () => {
+    it('every tab sits in one known section; Run Control first with Debug under it, Workbench last at the bottom', async () => {
       const R = await import(base + 'js/tabs/registry.js');
       const { EMOJI } = await import(base + 'js/core/labels.js');
       const ids = R.SECTIONS.map((/** @type {any} */ s) => s.id);
       for (const t of R.TABS) expect(ids.includes(t.section)).toBe(true);
       const groups = R.navSections();
       expect(groups.length).toBe(R.SECTIONS.length);           // no empty section
-      expect(groups[0].tabs.map((/** @type {any} */ t) => t.id).join()).toBe('launcher');
+      expect(groups[0].tabs.map((/** @type {any} */ t) => t.id).join()).toBe('launcher,debug_runs');
       expect(groups[groups.length - 1].section.bottom).toBe(true);
       expect(groups.reduce((n, /** @type {any} */ g) => n + g.tabs.length, 0)).toBe(R.TABS.length);
       for (const t of R.TABS) {

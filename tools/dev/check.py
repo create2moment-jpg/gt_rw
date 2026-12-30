@@ -223,8 +223,9 @@ def run_frontend(browser: str, py: str) -> bool:
         dom = r.stdout.decode("utf-8", "replace")
         parsed = parse_frontend_title(dom)
         if parsed is None:
+            at = re.search(r"<title>(.*?)</title>", dom, re.S)  # runner.js names the test it is in
             err = "\n".join(r.stderr.decode("utf-8", "replace").splitlines()[-15:])
-            print(f"frontend: no PASS/FAIL title in the page (browser exit {r.returncode}); runner did not finish\n{err}")
+            print(f"frontend: no PASS/FAIL title in the page (browser exit {r.returncode}); runner did not finish{f' ({at.group(1).strip()})' if at else ''}\n{err}")
             return False
         ok, passed, total = parsed
         title = re.search(r"<title>(.*?)</title>", dom, re.S)

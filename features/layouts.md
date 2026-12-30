@@ -14,8 +14,8 @@ tab shown, the tabs draw exactly what they drew before. On: a small **layout** s
 ## Layouts you get
 | Id | Source | Shows |
 |---|---|---|
-| `full` | `config/layouts/full.toml` | every tab, the usual order (start: Overview) |
-| `focused` | `config/layouts/focused.toml` | Run Control, Model Forensic, Overview, Detections, Ref points, Settings (start: Run Control; it sets no display values) |
+| `full` | `config/layouts/full.toml` | every tab, the usual order (start: Scorecard) |
+| `focused` | `config/layouts/focused.toml` | Run Control, Model Forensic, Scorecard, Capture overview, Detections, Ref points, Settings (start: Run Control; it sets no display values) |
 
 The repo files are read-only in the tool. Your own layouts are one TOML each in the `layouts` folder **next to the user settings file**
 (`%APPDATA%\gt_workbench\layouts` on Windows, `~/.config/gt_workbench/layouts` elsewhere; env `GTWB_LAYOUTS_DIR` overrides). They are not in

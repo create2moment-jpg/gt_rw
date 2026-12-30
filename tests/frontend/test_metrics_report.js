@@ -54,6 +54,15 @@ export async function register(base) {
       expect(b.r.el.textContent).toBe('Report');
       b.end();
     });
+    it('the same page for an AI agent: a Markdown file, and only when the server gives one', async () => {
+      const b = button(() => ({ html: '<p>page</p>', markdown: '# one', name: 'report_one.html' }));
+      b.press('Report');
+      await until(() => b.r.el.querySelector('a[download$=".md"]'));
+      const file = /** @type {HTMLAnchorElement} */ (b.r.el.querySelector('a[download$=".md"]'));
+      expect([file.download, await (await fetch(file.href)).text()]).toEqual(['report_one.md', '# one']);
+      expect(b.r.el.textContent).toContain('Copy for AI agent');
+      b.end();
+    });
     it('Stop cancels the calculation and an answer that comes later is dropped', async () => {
       /** @type {(v: any) => void} */ let give = () => {};
       const b = button(() => new Promise((ok) => { give = ok; }));

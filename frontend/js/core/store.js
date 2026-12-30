@@ -67,7 +67,7 @@ export function initialState() {
     selectedGt: null,
     filters: defaultFilters(),
     layer: 3,
-    tab: 'overview',
+    tab: 'scorecard',
     doc: '',
     theme: 'dark',
     playing: false,

@@ -1,29 +1,29 @@
 // @ts-check
 /**
- * Overview, the results store: nothing yet, scene facts without a model, or the identity of a model (and of a second one to compare with) and what to
- * do next. Every button lands on the page that does it. Rules and sentences: overview_logic.js.
+ * Scorecard, the page: nothing yet, scene facts without a model, or the identity of a model (and of a second one to compare with) and what to
+ * do next. Every button lands on the page that does it. Rules and sentences: scorecard_logic.js.
  */
 import { h, clear } from '../core/util.js';
 import { badge } from '../components/ui.js';
-import { factsLine, notReady, notReadyLine } from './overview_logic.js';
+import { factsLine, notReady, notReadyLine } from './scorecard_logic.js';
 import { applyToLauncher as openFactsForm, formSplit } from './ext/scene_facts_logic.js';
 import { modelFolders } from './ext/overnight_logic.js';
 import { openPaths } from './settings_paths_logic.js';
 import { openCommand } from './ext/open_command.js';
 import { showRecording } from './ext/scene_facts_open.js';
 import { identityText, modelName } from './ext/identity.js';
-import { openCohorts, openWorstSequence } from './overview_go.js';
-import { createNumbers } from './overview_numbers.js';
+import { openCohorts, openWorstSequence } from './scorecard_go.js';
+import { createNumbers } from './scorecard_numbers.js';
 import { createReportButton } from './ext/metrics_report.js';
 import { SensorStateApi } from './ext/sensor_state_api.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
-/** @typedef {import('./overview_logic.js').OverviewState} OverviewState */
+/** @typedef {import('./scorecard_logic.js').ScorecardState} ScorecardState */
 
 /** @param {string} text @param {() => void} go @param {boolean} [primary] */
 export const button = (text, go, primary = false) => h('button', { class: `btn${primary ? ' btn-primary' : ''}`, type: 'button', onclick: go }, text);
 
-/** Why the results store is not shown, with the way to repair it. @param {AppContext} ctx @param {import('./overview_logic.js').Problem} problem @param {() => void} reload */
+/** Why the results store is not shown, with the way to repair it. @param {AppContext} ctx @param {import('./scorecard_logic.js').Problem} problem @param {() => void} reload */
 export function problemBox(ctx, problem, reload) {
   return h('div', { class: 'ov-problem', role: 'alert' }, h('span', null, problem.message),
     problem.action === 'folder' ? button('Check its folder', () => openPaths(ctx)) : null, button('Try again', reload));
@@ -42,7 +42,7 @@ function runModel(ctx, settings, facts) {
 
 /**
  * @param {HTMLElement} host
- * @param {{ctx: AppContext, view: OverviewState, input: any, choose: (patch: Record<string, any>) => void, reload: () => void}} o
+ * @param {{ctx: AppContext, view: ScorecardState, input: any, choose: (patch: Record<string, any>) => void, reload: () => void}} o
  * @returns {{unmount(): void}}
  */
 export function drawStore(host, o) {
@@ -107,7 +107,7 @@ function models(o, page, nameOf, late) {
   let kind = '';
   // two models: the one "compared with" is the reference and stands first (A), the selected one second (B)
   const runs = b ? [b, a] : [a];
-  const numbers = createNumbers({ ctx, model: a.id, reference: b ? b.id : null, kind: ctx.tabState('overview').kind || '', running: !!view.running,
+  const numbers = createNumbers({ ctx, model: a.id, reference: b ? b.id : null, kind: ctx.tabState('scorecard').kind || '', running: !!view.running,
     synthetic: runs.filter((m) => m.synthetic).map(nameOf), names: runs.map(nameOf), setKind: (k) => o.choose({ kind: k }),
     shown: (op, k) => {
       kind = k;
@@ -117,7 +117,7 @@ function models(o, page, nameOf, late) {
     } });
   page.append(h('div', { class: 'ov-pick' }, first.el, second ? second.el : null), identity, ...(identityB ? [identityB] : []), ...late(), numbers.el, next);
   const sets = runs.map((m) => ({ match_set_id: m.id, run_name: nameOf(m) }));
-  const report = createReportButton({ api: new SensorStateApi(ctx.client.base || ''), st: { a: runs[0].id, b: b ? a.id : '', set: '' }, sets: () => sets, me: `overview_report_${Math.random().toString(36).slice(2, 10)}` });
+  const report = createReportButton({ api: new SensorStateApi(ctx.client.base || ''), st: { a: runs[0].id, b: b ? a.id : '', set: '' }, sets: () => sets, me: `scorecard_report_${Math.random().toString(36).slice(2, 10)}` });
   report.el.classList.add('ov-report');
   if (b) next.append(button('Show what got worse', () => openCohorts(ctx, { a: b.id, b: a.id, mode: 'weak', kind, weakTab: 'changed' }), true), report.el,
     button('Open the worst sequence in the player', () => { openWorstSequence(ctx, a.id, kind); }));

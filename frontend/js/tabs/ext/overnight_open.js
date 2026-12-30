@@ -49,7 +49,7 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
       const can = host.canStart();
       return [
         ...next.steps.flatMap(({ step, label }, i) => (step === 'results'
-          ? [h('button', { type: 'button', class: 'btn btn-primary', title: 'Opens the situations that cost this model the most, in Weak spots & queries', onclick: () => open(/** @type {NightUse} */ (next.open)) }, label),
+          ? [h('button', { type: 'button', class: 'btn btn-primary', title: 'Opens the Scorecard of this model: how good it is, where it is weak and why', onclick: () => open(/** @type {NightUse} */ (next.open)) }, label),
             reportOf(run, /** @type {NightUse} */ (next.open))]
           : h('button', { type: 'button', class: `btn ${i ? '' : 'btn-primary'}`, disabled: !can.ok, title: can.ok ? TITLES[step] : can.why,
             onclick: () => once(() => host.night(run, step === 'continue' ? next.mode : step, step === 'continue')) }, label))),
@@ -105,12 +105,9 @@ function nightReport(ctx, use, api) {
 export async function openResults(ctx, use, api = new SensorStateApi(ctx.client.base || '')) {
   try {
     const set = await findResults(use, api);
-    const tab = ctx.tabState('cohorts');
-    tab.source = 'sensor_state';
-    // the weak spots of this run, not what was asked about another store
-    tab.metrics = { ...(tab.metrics || {}), a: set.match_set_id, b: '', mode: 'weak', text: '', name: '', list: '', why: '', run: 'a', page: 0, score: null, kind: '', set: '' };
+    Object.assign(ctx.tabState('scorecard'), { a: set.match_set_id, b: null, kind: '' });     // this run alone, not what was compared before
     forgetOldData(ctx);
-    ctx.navigate('cohorts');
+    ctx.navigate('scorecard');
     return true;
   } catch (err) {
     toast(`Cannot show the results: ${/** @type {any} */ (err).message || err}`, 'error');

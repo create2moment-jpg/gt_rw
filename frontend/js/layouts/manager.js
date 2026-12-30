@@ -129,7 +129,7 @@ export class LayoutManager {
     this.settings.setOverlay(L.overlay(this.active()));
     this._emit();
     const s = this.ctx.store.getState();
-    if (this.isHidden(s.tab)) { this.ctx.navigate(this.startTab('overview')); return; }   // the navigation builds the new tab from the new layout
+    if (this.isHidden(s.tab)) { this.ctx.navigate(this.startTab('scorecard')); return; }   // the navigation builds the new tab from the new layout
     this.notifySwitch();
   }
 

@@ -1,8 +1,8 @@
 // @ts-check
 /**
- * Overview: everything without a DOM. Which page is shown (nothing / scene facts / models / capture) and its sentences.
- * The data: GET /api/x/sensor_state, GET /api/x/result_layers/catalogue, the captures and the running commands.
- * Tests: tests/frontend/test_overview_logic.js. Design: worklog/gui_experience.md section 2.
+ * Scorecard: everything without a DOM. Which page is shown (nothing / scene facts / models) and its sentences.
+ * The data: GET /api/x/sensor_state, GET /api/x/result_layers/catalogue, and the running commands.
+ * Tests: tests/frontend/test_scorecard.js. Design: worklog/gui_experience.md section 2.
  */
 
 /** @typedef {import('./ext/result_layers_picker.js').Model} Model */
@@ -10,10 +10,8 @@
 /** @typedef {{name: string, command?: string, title?: string, status: string, started?: number}} Run a row of Run Control */
 /** @typedef {{message: string, action: 'folder' | 'again'}} Problem why the results store cannot be shown */
 /**
- * @typedef {Object} OverviewState
- * @property {'nothing' | 'facts' | 'one' | 'many' | 'capture'} state
- * @property {'store' | 'capture'} subject
- * @property {boolean} both  there are scene facts and captures: the page offers the switch
+ * @typedef {Object} ScorecardState
+ * @property {'nothing' | 'facts' | 'one' | 'many'} state
  * @property {Model[]} models  ready ones, newest first
  * @property {Model[]} other  matched with another data version only: listed, not selectable
  * @property {string | null} a
@@ -62,21 +60,19 @@ export function storeProblem(status, statusError, catalogueError) {
 }
 
 /**
- * @param {{status: any, statusError?: any, catalogue: Catalogue | null, catalogueError: any, captures: any[], live: Run[],
- *   choice?: {subject?: string, a?: string | null, b?: string | null}}} input  status null: the plug-in is off; choice: what the user picked
- * @returns {OverviewState}
+ * @param {{status: any, statusError?: any, catalogue: Catalogue | null, catalogueError: any, live: Run[],
+ *   choice?: {a?: string | null, b?: string | null}}} input  status null: the plug-in is off; choice: what the user picked
+ * @returns {ScorecardState}
  */
-export function overviewState({ status, statusError, catalogue, catalogueError, captures, live, choice = {} }) {
+export function scorecardState({ status, statusError, catalogue, catalogueError, live, choice = {} }) {
   const facts = !!(catalogue && catalogue.store && catalogue.store.facts);
-  const has = captures.length > 0;
   const models = readyModels(catalogue);
   const other = otherVersion(catalogue);
   const ids = models.map((m) => m.id);
   const a = choice.a && ids.includes(choice.a) ? choice.a : ids[0] || null;
   const b = choice.b && choice.b !== a && ids.includes(choice.b) ? choice.b : null;
-  const capture = facts ? has && choice.subject === 'capture' : has;
-  const state = capture ? 'capture' : !facts ? 'nothing' : !models.length ? 'facts' : models.length === 1 ? 'one' : 'many';
-  return { state, subject: capture ? 'capture' : 'store', both: facts && has, models, other, a, b, running: live[0] || null, problem: storeProblem(status, statusError, catalogueError) };
+  const state = !facts ? 'nothing' : !models.length ? 'facts' : models.length === 1 ? 'one' : 'many';
+  return { state, models, other, a, b, running: live[0] || null, problem: storeProblem(status, statusError, catalogueError) };
 }
 
 /** "Scene facts are ready: 340 sequences, 1,200 frames · name, version 1a2b3c4d". @param {Catalogue} catalogue */

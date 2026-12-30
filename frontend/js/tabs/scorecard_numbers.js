@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Overview, the numbers of one model or of two: how good it is, where it is weak, which class and why missed. Nothing is computed here: the
+ * Scorecard, the numbers of one model or of two: how good it is, where it is weak, which class and why missed. Nothing is computed here: the
  * numbers come from `metrics/run`, `metrics/why` and `metrics/weakspots`, as in "Weak spots & queries", and are drawn with its own pieces. With a
  * reference, it is run A and the selected model is run B, so that B − A above zero in recall says the selected model is better. One calculation at a
  * time: every start has a number, and an answer that is not the newest one is dropped; leaving the page stops it.
@@ -16,8 +16,8 @@ import { fineOf, groupsOf, whyBody } from './ext/metrics_why_logic.js';
 import { theme } from './ext/metrics_charts.js';
 import { followMatch, runningMatch } from './ext/metrics_match.js';
 import { barShare, changeText, clickStep, costScale, costText, mark, messagesOf, noRowsText, summaryText } from './ext/metrics_weak_logic.js';
-import { classCondition, classRows, labelKinds, topWeak } from './overview_logic.js';
-import { openCohorts } from './overview_go.js';
+import { classCondition, classRows, labelKinds, topWeak } from './scorecard_logic.js';
+import { openCohorts } from './scorecard_go.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 
@@ -36,7 +36,7 @@ export function createNumbers(o) {
   injectMetricsStyles();
   const { ctx } = o;
   const api = o.api || new SensorStateApi(ctx.client.base || '');
-  const me = `overview_${Math.random().toString(36).slice(2, 10)}`;
+  const me = `scorecard_${Math.random().toString(36).slice(2, 10)}`;
   const clients = [me, `${me}_why`, `${me}_weak`];
   const runs = o.reference ? [o.reference, o.model] : [o.model];
   const sel = runs.length - 1;                                   // the run of the selected model in every answer

@@ -163,18 +163,18 @@ export async function register(base) {
     /** @param {any} [o] */
     const fake = (o = {}) => {
       /** @type {any[]} */ const done = [];
-      /** @type {Record<string, any>} */ const tabs = { cohorts: { metrics: { text: 'old', score: 0.7, distance: 1 } }, player: {} };
+      /** @type {Record<string, any>} */ const tabs = { scorecard: { a: 'm2', b: 'm1', kind: 'auto' }, player: {} };
       const ctx = /** @type {any} */ ({ client: { base: '', invalidate: () => {} }, tabState: (/** @type {string} */ id) => tabs[id], data: { clearCaches: () => {} }, bus: { emit: () => {} }, navigate: (/** @type {string} */ t) => done.push(t) });
       const api = /** @type {any} */ ({ saveSettings: async (/** @type {any} */ v) => { done.push(v['sensor_state.store_folder']); }, status: async () => ({ store: { state: 'ok' } }),
         get: async () => ({ match_sets: [{ match_set_id: 'm2', run_name: 'model_b' }, { match_set_id: 'm1', run_name: 'night' }] }), ...o });
       return { done, tabs, ctx, api };
     };
     const use = { store: '/s', data: '/d', split: 'test', runs: ['night'] };
-    it('sets the store, then opens the weak spots of that run, not of the newest one', async () => {
+    it('sets the store, then opens the Scorecard of that run, not of the newest one', async () => {
       const f = fake();
       expect(await O.openResults(f.ctx, use, f.api)).toBe(true);
-      expect(f.done).toEqual(['/s', 'cohorts']);
-      expect(`${f.tabs.cohorts.source}|${f.tabs.cohorts.metrics.a}|${f.tabs.cohorts.metrics.mode}|${f.tabs.cohorts.metrics.text}|${f.tabs.cohorts.metrics.distance}`).toBe('sensor_state|m1|weak||1');
+      expect(f.done).toEqual(['/s', 'scorecard']);
+      expect(f.tabs.scorecard).toEqual({ a: 'm1', b: null, kind: '' });      // nothing of what was compared before
     });
     it('the row asks the log for the run: several checkpoints, or results kept from a run with another name', async () => {
       const line = (/** @type {string} */ name, /** @type {string} */ id) => `10:00:02 ${name}: {"match": "was already done", "run_id": "${id}", "run_name": "${name}"}`;
@@ -194,7 +194,7 @@ export async function register(base) {
       for (const o of [{ get: async () => ({ match_sets: [{ match_set_id: 'm2', run_name: 'night_b' }] }) }, { status: async () => ({ store: { state: 'problem', message: 'gone' } }) }]) {
         const f = fake(o);
         expect(await O.openResults(f.ctx, use, f.api)).toBe(false);
-        expect(f.done.includes('cohorts')).toBe(false);
+        expect(f.done.includes('scorecard')).toBe(false);
       }
     });
     it('"Report" beside "Show results": the page of that run by the route of Query & Cohorts; it survives a redraw; a failure says why; not for a check', async () => {

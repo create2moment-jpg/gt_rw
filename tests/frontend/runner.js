@@ -103,6 +103,7 @@ export async function run(out) {
   const results = [];
   for (const t of queue) {
     const t0 = performance.now();
+    document.title = `running ${results.length + 1}/${queue.length}: ${t.suite} > ${t.name}`;   // a test that never ends is named by it
     try {
       await t.fn();
       results.push({ suite: t.suite, name: t.name, ok: true, ms: performance.now() - t0 });
