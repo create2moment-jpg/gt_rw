@@ -1,5 +1,5 @@
 // @ts-check
-/** From which level on the log of a run shows its lines (js/tabs/ext/log_levels.js). */
+/** Which levels of the log of a run are shown (js/tabs/ext/log_levels.js). */
 import { describe, it, expect } from './runner.js';
 
 /** @param {string} base */
@@ -33,24 +33,35 @@ export async function register(base) {
       expect(V.logLevel('09:00:01   resolved settings', 'info')).toBe('info');
       expect(V.logLevel('09:00:01 [heartbeat] still running: 30s')).toBe('info');
     });
-    it('shows everything at first, then from the chosen level on, also for new lines', () => {
+    it('shows everything at first; every level is switched by itself, in any mix, also for new lines', () => {
       const t = setup(LOG);
       expect(t.shown()).toBe(8);
-      expect(`${t.chip('Warnings').textContent}|${t.chip('Errors').textContent}`).toBe('Warnings1|Errors3');
-      t.chip('Info').click(); expect(t.shown()).toBe(6);
-      t.chip('Warnings').click(); expect(t.shown()).toBe(4);
-      t.chip('Errors').click(); expect(t.shown()).toBe(3);
+      expect(['Debug', 'Info', 'Warnings', 'Errors'].map((x) => t.chip(x).textContent)).toEqual(['Debug2', 'Info2', 'Warnings1', 'Errors3']);
+      t.chip('Info').click(); t.chip('Warnings').click();   // debug and errors together
+      expect(t.shown()).toBe(5);
+      expect(t.state.logLevels).toEqual(['debug', 'error']);
+      expect(['All', 'Debug', 'Info', 'Warnings', 'Errors'].map((x) => t.chip(x).getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false', 'false', 'true']);
+      expect([...t.pre.children].filter((x) => getComputedStyle(x).display !== 'none').length).toBe(5);
       t.add(['09:14:00 plain', '09:14:01 ERROR late']);
-      expect(t.shown()).toBe(4);
-      expect(t.state.logLevel).toBe('error');
-      expect(t.chip('Errors').getAttribute('aria-checked')).toBe('true');
+      expect(t.shown()).toBe(6);
+      t.chip('Info').click(); expect(t.shown()).toBe(9);
+      t.chip('All').click(); expect(t.shown()).toBe(10);
       t.end();
     });
-    it('says when nothing of that level is there, and forgets the old log', () => {
-      const t = setup(['a', 'b'], { logLevel: 'error' });
-      expect(t.levels.el.textContent).toContain('No errors in the lines loaded');
+    it('a double-click shows only that level', () => {
+      const t = setup(LOG), c = t.chip('Errors');
+      c.click(); c.click(); c.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));   // as the browser sends it
+      expect(t.state.logLevels).toEqual(['error']);
+      expect(t.shown()).toBe(3);
+      t.end();
+    });
+    it('says when nothing of these levels is there or all are off, and forgets the old log', () => {
+      const t = setup(['a', 'b'], { logLevels: ['error'] });
+      expect(t.levels.el.textContent).toContain('No such lines');
       t.add(['ERROR x']);
-      expect(t.levels.el.textContent.includes('No errors')).toBe(false);
+      expect(t.levels.el.textContent.includes('No such lines')).toBe(false);
+      t.chip('Errors').click();
+      expect(t.levels.el.textContent).toContain('Every level is off');
       t.pre.replaceChildren(); t.levels.reset();
       expect(t.chip('Errors').textContent).toBe('Errors0');
       t.end();
@@ -58,18 +69,16 @@ export async function register(base) {
     it('the search looks only at the lines shown', () => {
       const t = setup(['09:00:00 DEBUG disk a', '09:00:01 WARNING disk b'], { logQ: 'disk' });
       expect(t.pre.querySelectorAll('.hit').length).toBe(2);
-      t.chip('Warnings').click();
+      t.chip('Debug').click();
       expect(t.pre.querySelectorAll('.hit').length).toBe(1);
       t.chip('Debug').click();
       expect(t.pre.querySelectorAll('.hit').length).toBe(2);
       t.end();
     });
-    it('arrow keys move the choice; a jump to a hidden line shows all lines', () => {
-      const t = setup(LOG, { logLevel: 'info' });
-      t.chip('Info').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-      expect(t.state.logLevel).toBe('warn');
-      t.levels.reveal(t.pre.children[4]); expect(t.state.logLevel).toBe('warn');
-      t.levels.reveal(t.pre.children[1]); expect(t.state.logLevel).toBe('debug');
+    it('a jump to a hidden line shows all lines, a jump to a line shown changes nothing', () => {
+      const t = setup(LOG, { logLevels: ['error'] });
+      t.levels.reveal(t.pre.children[4]); expect(t.state.logLevels).toEqual(['error']);
+      t.levels.reveal(t.pre.children[1]); expect(t.shown()).toBe(8);
       t.end();
     });
   });
