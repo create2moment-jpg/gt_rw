@@ -58,6 +58,8 @@ def main() -> int:
     Path("outputs/composed_config.yaml").write_text(loader + "runtime_environment: LOCAL\nbev_layout:\n  x_min: -32.0\n  x_max: 96.0\n" + (
         "task_configs:\n  sparse_detection:\n    metric_configs:\n      detection_kpis:\n        map_detection_ranges:\n"
         + "".join(f"          {x.replace('=', ': ')}\n" for x in ranges.split(",")) if ranges else ""), encoding="utf-8")
+    if os.environ.get("FAKE_CONFIG"):
+        Path("outputs/composed_config.yaml").write_text(Path(os.environ["FAKE_CONFIG"]).read_text(encoding="utf-8"), encoding="utf-8")
     Path("argv.json").write_text(json.dumps(argv), encoding="utf-8")
     hashes = re.findall(r'"([0-9a-f]{64})"', kv["loomy_data_config.recordings"])
     state = Path(os.environ.get("FAKE_STATE", ".")) / "marks"

@@ -516,6 +516,9 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_WORKERS", "Loader processes", "parallel", "auto", choices=PARALLEL_CHOICES, advanced=True,
                    help="they read and decode the data for the GPU. auto = as Tune found for this machine, config and dataset; without a tuning half of the processor threads, at most 12. "
                         "A number also counts for the build of the scene facts"),
+             Param("NIGHT_READ_AHEAD", "Read ahead into RAM", "choice", "auto", choices=("auto", "1", "0"), advanced=True, when="NIGHT_MODE!=tune",
+                   labels=("Automatic: when Tune found that the disk is the limit", "On", "Off"),
+                   help="while the GPU computes one part, the files of the next one are read into free memory (30 GB stay free). The results stay the same. The log says how much was ready in time"),
              Param("NIGHT_COPY_AHEAD", "Copy to the GPU ahead", "choice", "auto", choices=("auto", "1", "0"), advanced=True, labels=("Automatic: as the project does it", "On", "Off"),
                    help="the next batch is copied to the GPU while the one before is worked on. Tune says if it is faster here. Compare the results of one rehearsal with and without it first"),
              Param("NIGHT_PARALLEL", "Facts beside the GPU run", "bool", "0", advanced=True, when="NIGHT_MODE!=tune",

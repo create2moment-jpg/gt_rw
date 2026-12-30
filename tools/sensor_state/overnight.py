@@ -41,6 +41,7 @@ import log_follow as LF  # pyrefly: ignore[missing-import]
 import night_tuning as NT  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
 import profile_run as PR  # pyrefly: ignore[missing-import]
+import read_ahead as RA  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
 
 WS = Path(__file__).resolve().parents[2]
@@ -85,6 +86,8 @@ class Settings:
     chunk: int = 25
     batch: int = 8
     workers: str = "auto"
+    read_ahead: str = "auto"  # files of the next part into the free memory: auto (when Tune found that the disk is the limit) | 0 | 1. Speed only
+    slow_disk: bool = False  # from the saved tuning
     copy_ahead: str = "auto"  # copy batches to the GPU ahead: auto (as the project does it) | 0 | 1
     tuned_workers: int = 0  # from the saved tuning (``use_tuning``), 0 = none. Speed only: neither is part of ``signature`` or ``asked_key``
     tuning: str = ""  # what the log says about the saved tuning
@@ -155,6 +158,9 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.copy_ahead = _env("NIGHT_COPY_AHEAD", "auto") or "auto"
     if s.copy_ahead not in ("auto", "0", "1"):
         raise SystemExit("NIGHT_COPY_AHEAD must be auto, 0 or 1")
+    s.read_ahead = _env("NIGHT_READ_AHEAD", "auto") or "auto"
+    if s.read_ahead not in ("auto", "0", "1"):
+        raise SystemExit("NIGHT_READ_AHEAD must be auto, 0 or 1")
     s.run_name = _env("NIGHT_RUN_NAME", s.run_name)
     s.runs = _env("NIGHT_RUNS")
     if s.runs not in ("", "resume", "new"):
@@ -223,9 +229,13 @@ def settings_from_env(rehearse: bool) -> Settings:
 
 def use_tuning(s: Settings) -> None:
     """Loader processes on "auto": take what the tuning (``tune.py``) found for this machine, config and dataset. Nothing saved: nothing changes."""
-    if not s.data or s.workers != "auto":
+    if not s.data or (s.workers != "auto" and s.read_ahead != "auto"):
         return
-    found, s.tuning = NT.load(s.config, s.data)
+    found, note = NT.load(s.config, s.data)
+    s.slow_disk = found is not None and found.slow_disk
+    if s.workers != "auto":
+        return
+    s.tuning = note
     if found is not None:
         s.tuned_workers = found.workers
         s.tuning = f"settings from the tuning of {found.date}: {found.workers} loader processes" + (
@@ -1486,6 +1496,18 @@ def checkpoint_note(s: Any, mdl: dict[str, Any]) -> str:
     return f"checkpoint {base}" if base else ""
 
 
+def read_ahead_of(n: Night, parts: int) -> RA.ReadAhead | None:
+    """The read-ahead for the parts still open, when it is wanted and possible."""
+    s = n.s
+    if s.read_ahead == "0" or (s.read_ahead == "auto" and not s.slow_disk) or parts < 2:
+        return None
+    if not hasattr(os, "posix_fadvise"):
+        n.say("read ahead: off, it needs Linux")
+        return None
+    n.say("read ahead: on. While the GPU computes a part, the files of the next one are read into the free memory")
+    return RA.ReadAhead(RA.command(s.ss_python, s.eval_data, s.reader_split, s.dataset_name, s.dataset_version), n.env_for_ss(), n.work / "logs", say=n.say, debug=n.debug)
+
+
 def plan_block(n: Night, hashes: Sequence[str], parts: int) -> list[str]:
     """What this start does, for the debug lines: everything that decides the results or the speed."""
     s = n.s
@@ -1493,7 +1515,7 @@ def plan_block(n: Night, hashes: Sequence[str], parts: int) -> list[str]:
         ("config", s.config), *(("checkpoint", Path(path).name, name if len(s.checkpoints) > 1 else "") for name, path in s.checkpoints), ("dataset", s.dataset_name, f"version {s.dataset_version}"),
         ("split", s.split), ("cameras", s.cameras), ("recordings", len(hashes)), ("parts", parts, "for each model"), ("batch", s.batch, "batch_size_val"),
         ("loader processes", loader_workers(s), "num_workers_val" + (", chosen automatically" if s.workers == "auto" else "")), ("copy ahead", {"1": "on", "0": "off"}.get(s.copy_ahead, "as config"), "transfer_to_gpu"),
-        ("lowest score", s.score_min), ("own metrics", "on" if s.project_metrics else "off", "of the project, on the CPU"), ("overrides", " ".join(s.extra) or "none")], end=True)
+        ("read ahead", {"1": "on", "0": "off"}.get(s.read_ahead, "on, Tune found a slow disk" if s.slow_disk else "off, Tune did not find a slow disk"), "into free memory"), ("lowest score", s.score_min), ("own metrics", "on" if s.project_metrics else "off", "of the project, on the CPU"), ("overrides", " ".join(s.extra) or "none")], end=True)
 
 
 def part_block(s: Settings, title: str, recordings: int, batch: int, workers: int, fill: bool) -> list[str]:
@@ -2176,31 +2198,39 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     dead: set[str] = set()  # models whose evaluation does not work at all
     bad_now: set[str] = set()  # parts that failed since this start: an earlier start's failures are only work to do
     alike: list[str] = []  # the reasons of the last failures in a row, of one model
-    while open_jobs:
-        if STOP.is_set():
-            return stopped(n)
-        # the third try is a part from the far end: two neighbours can have the same bad recording, three such parts are no accident
-        job = open_jobs.pop(-1 if len(alike) == SAME_FAILURES - 1 and open_jobs[-1][1] == open_jobs[0][1] else 0)
-        name, cid = job[1], job[3]
-        done = sum(1 for c in n.state["chunks"].values() if c["status"] == "done")
-        n.status(f"evaluation: chunk {cid} ({done}/{total} done, {len(bad_now)} failed)")
-        do_job(job, job[4], retry=False)
-        rec = n.state["chunks"][cid]
-        if rec["status"] == "stopped":
-            continue
-        if rec["status"] != "done":
-            bad_now.add(cid)
-        works = bool(n.state["kept"].get(name)) or any(c.get("frames") for c in n.state["chunks"].values() if c.get("model") == name)
-        reason = FL.kind(rec["note"])
-        alike = [] if works or rec["status"] == "done" or (not rec["exit"] and not rec["reason"]) else [*(alike if alike and alike[-1] == reason else []), reason]
-        if rec.get("refused") or len(alike) >= SAME_FAILURES:
-            dead.add(name)
-            left = sum(1 for j in open_jobs if j[1] == name)
-            open_jobs = [j for j in open_jobs if j[1] != name]
-            n.say(f"{name}: the evaluation stops here, {'these options are refused for every part' if rec.get('refused') else f'{len(alike)} parts in a row failed for the same reason'}"
-                  f" and none gave a result; {left} part(s) were not tried. Reason: {rec['note']}", warn=True)
-        if not open_jobs or open_jobs[0][1] != name:
-            alike = []
+    ahead = read_ahead_of(n, len(open_jobs))
+    try:
+        while open_jobs:
+            if STOP.is_set():
+                return stopped(n)
+            # the third try is a part from the far end: two neighbours can have the same bad recording, three such parts are no accident
+            job = open_jobs.pop(-1 if len(alike) == SAME_FAILURES - 1 and open_jobs[-1][1] == open_jobs[0][1] else 0)
+            name, cid = job[1], job[3]
+            done = sum(1 for c in n.state["chunks"].values() if c["status"] == "done")
+            n.status(f"evaluation: chunk {cid} ({done}/{total} done, {len(bad_now)} failed)")
+            if ahead:
+                follow = open_jobs[0] if open_jobs else None
+                ahead.ask(cid, n.work / "chunks" / cid / "outputs" / "composed_config.yaml", job[4], follow[3] if follow else "", follow[4] if follow else [])
+            do_job(job, job[4], retry=False)
+            rec = n.state["chunks"][cid]
+            if rec["status"] == "stopped":
+                continue
+            if rec["status"] != "done":
+                bad_now.add(cid)
+            works = bool(n.state["kept"].get(name)) or any(c.get("frames") for c in n.state["chunks"].values() if c.get("model") == name)
+            reason = FL.kind(rec["note"])
+            alike = [] if works or rec["status"] == "done" or (not rec["exit"] and not rec["reason"]) else [*(alike if alike and alike[-1] == reason else []), reason]
+            if rec.get("refused") or len(alike) >= SAME_FAILURES:
+                dead.add(name)
+                left = sum(1 for j in open_jobs if j[1] == name)
+                open_jobs = [j for j in open_jobs if j[1] != name]
+                n.say(f"{name}: the evaluation stops here, {'these options are refused for every part' if rec.get('refused') else f'{len(alike)} parts in a row failed for the same reason'}"
+                      f" and none gave a result; {left} part(s) were not tried. Reason: {rec['note']}", warn=True)
+            if not open_jobs or open_jobs[0][1] != name:
+                alike = []
+    finally:
+        if ahead:
+            ahead.finish()
     # one more try for what failed, only the recordings that are missing
     for job in jobs:
         c = n.state["chunks"].get(job[3], {})

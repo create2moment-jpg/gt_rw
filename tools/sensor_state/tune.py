@@ -335,7 +335,7 @@ def disk_text(v: Verdict, dropped: bool) -> str:
     if v.disk is None or not dropped:
         return "What a faster disk would bring is not known: " + ("the trial with the data in memory gave no number." if dropped else "the files could not be taken out of the memory here.")
     if v.disk > v.limit:
-        return f"Your disk costs about {1 - 1 / (1 + v.disk):.0%} of the time: copying the test sequences to an SSD could make the predictions up to {1 + v.disk:.1f} times as fast."
+        return f"Your disk costs about {1 - 1 / (1 + v.disk):.0%} of the time: copying the test sequences to an SSD could make the predictions up to {1 + v.disk:.1f} times as fast. The night now reads the next part into free memory by itself (Read ahead into RAM)."
     return "The disk is not the limit: an SSD would bring little now."
 
 
@@ -521,7 +521,7 @@ def finish(n: Any, rows: list[Row], skipped: list[Trial], answered: list[tuple[T
     code = 130 if stopped else 0 if v else 1
     if v:
         better = v.best.id != "now"
-        file = NT.save(NT.Tuning(time.strftime("%Y-%m-%d"), v.best.workers, s.batch), NT.key_of(s.config, s.data))
+        file = NT.save(NT.Tuning(time.strftime("%Y-%m-%d"), v.best.workers, s.batch, v.disk is not None and v.disk > v.limit), NT.key_of(s.config, s.data))
         out += [f"FASTEST: {v.best.label}, {v.gains[v.best.id]:.0%} faster than now." if better else "FASTEST: as now. No other number of loader processes was clearly faster.",
                 f"The two trials 'as now' differ by {v.noise:.0%}: only a gain above {v.limit:.0%} counts.",
                 f"SAVED: {v.best.workers} loader processes, for this machine, config and dataset ({file}). The next rehearsal or night uses it when Loader processes is on auto.",

@@ -37,7 +37,7 @@ The A6000 machine has 10 cores (i9-10900X), 128 GB RAM and 48 GB GPU memory. The
 |---|---|---|---|
 | 1 | **Measure.** Run Control > *Overnight* > *What to do: Tune* tries the settings below on your machine, names the limit and saves the best number of loader processes. At most 90 minutes | ready, not yet run on the A6000 | no |
 | 2 | **When the disk is the limit:** copy the test sequences to an SSD and choose that folder as the dataset folder | possible today, if there is space | no |
-| 2b | **When the disk is the limit and there is no SSD:** read the files of the next part into the free memory while this part computes | plan, when the trial "data already in memory" is clearly faster | no |
+| 2b | **When the disk is the limit and there is no SSD:** read the files of the next part into the free memory while this part computes | built 2026-12-30 (`NIGHT_READ_AHEAD`, worklog/read_ahead.md): on by itself when Tune found that the disk is the limit; the gain is not measured yet | no |
 | 3 | More loader processes; on a spinning disk this can be slower | Tune tries fewer, the most the machine has room for, and one between; *Loader processes* in the Overnight form | no; more ends of recordings are evaluated a second time |
 | 4 | Copy batches to the GPU ahead of time (`loomy_data_config.transfer_to_gpu=true`) | Tune times it; *Copy to the GPU ahead* in the Overnight form | should not; compare the boxes of one part first |
 | 5 | Two evaluators at once: one computes while the other starts or writes. Later: start the second one only while GPU, memory and processor have room | after step 1 shows a gain | should not; compare the boxes |

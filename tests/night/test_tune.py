@@ -100,7 +100,7 @@ def test_a_whole_tuning(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pyt
     assert "WHAT HOLDS IT UP: the disk." in text and "SSD could make the predictions up to 2.0 times as fast" in text and text.strip() in said
     assert "FASTEST: 6 loader processes, 30% faster than now." in text and "Left out, no longer needed: batch 16" in text
     assert "Batch 24 fits: 900 MB of GPU memory at most." in text and "gives 10.0: faster. Not saved. A larger batch loses" in text
-    assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 6, 8)
+    assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 6, 8, slow_disk=True), "the read-ahead of the night goes by it"
     assert not list((here / "tmp").iterdir()), "the temporary folder is gone"
     debug = [line.split("DEBUG ", 1)[1] for line in said.splitlines() if "DEBUG " in line]
     assert any(line.split()[:6] == ["7", "24", "10", "1", "as", "config"] for line in debug), debug

@@ -28,6 +28,7 @@ class Tuning:
     date: str  # the day it was measured
     workers: int  # loader processes of the evaluator
     batch: int  # measured with this batch
+    slow_disk: bool = False  # with the data in the memory it was clearly faster
 
 
 def path() -> Path:
@@ -68,7 +69,7 @@ def _entries(file: Path) -> list[dict[str, Any]]:
 def _tuning(entry: dict[str, Any]) -> Tuning:
     v = entry.get("tuning")
     t = Tuning(**v) if isinstance(v, dict) else None
-    if t is None or type(t.workers) is not int or not 1 <= t.workers <= MAX_WORKERS or type(t.batch) is not int or not isinstance(t.date, str):
+    if t is None or type(t.workers) is not int or not 1 <= t.workers <= MAX_WORKERS or type(t.batch) is not int or type(t.slow_disk) is not bool or not isinstance(t.date, str):
         raise ValueError("a value is missing or not possible")
     return t
 
