@@ -1,7 +1,7 @@
 """Tune: which speed settings of the evaluator are the fastest on this machine, and what holds it up (``commands/63_overnight.sh --tune`` starts it).
 
 It evaluates the same few recordings again and again, each time with one setting changed, and times the batches in the steady middle part of each trial
-(``batch_marks.py``): not the start, and not the batches that were loaded before the first one was worked on. Speed only: the model, its thresholds and
+(``batch_marks.py``), large values first; what the results before a trial have answered is left out (``needless``). Timed is not the start, and not the batches that were loaded before the first one was worked on. Speed only: the model, its thresholds and
 the data stay as they are, and no predictions are kept. Settings: the ``NIGHT_*`` variables of the night, and NIGHT_TUNE_MINUTES (90), the limit for all.
 
 The best number of loader processes is saved for this machine, config and dataset (``night_tuning.py``); a night whose NIGHT_WORKERS is "auto" uses it.
@@ -37,6 +37,7 @@ MEASURE_S = 120.0  # a trial is timed at least so long
 TRIAL_LIMIT_S = 12 * 60
 FIRST_GUESS_S = 6 * 60  # a trial takes about so long: a guess, until the first one is done
 MOST_LOADERS = 18
+LARGE_BATCHES = (24, 16)  # the second one only when the first does not fit into the GPU memory
 CLEARLY = 0.05  # a gain below this is not called one, however small the noise
 FREE_GB = 2.0
 FORGET_S = 300
@@ -114,19 +115,40 @@ def read_marks(file: Path) -> list[float]:
 
 # ------------------------------------------------------------------------------------------------ one trial
 def trials_of(now: int, batch: int, threads: int) -> list[Trial]:
-    """The defined set, the most telling first: a short tuning ends early in this list."""
+    """What can be tried, in this order. Large values come before small ones: ``needless`` leaves out what the results before a trial have answered."""
     most = max(1, min(MOST_LOADERS, threads - 2))
-    counts = dict.fromkeys((max(1, round(0.6 * now)), most, (now + most) // 2))  # in the order of what they tell: fewer, the most, between
-    loaders = [Trial(f"loaders_{w}", f"{w} loader processes", w, batch) for w in counts if w != now and w <= most]
+    counts = dict.fromkeys((most, (now + most) // 2, max(1, round(0.6 * now))))
     half = max(1, most // 2)
     return [Trial("now", f"as now ({now} loader processes, batch {batch})", now, batch, needed=True),
             Trial("memory", "as now, data already in memory", now, batch, cached=True),
-            *loaders[:2],
             Trial("now_again", "as now, once more", now, batch, needed=True),
+            *(Trial(f"loaders_{w}", f"{w} loader processes", w, batch) for w in counts if w != now and w <= most),
+            *(Trial(f"batch_{b}", f"batch {b} ({now} loader processes)", now, b) for b in LARGE_BATCHES if b > batch),
             *([Trial("batch_1", f"batch 1 ({now} loader processes)", now, 1)] if batch > 1 else []),
-            *loaders[2:],
             Trial("copy_ahead", "copy to the GPU ahead", now, batch, copy=True),
             Trial("two", f"two evaluators at once ({half} loader processes each)", half, batch, evaluators=2)]
+
+
+def needless(t: Trial, rows: Sequence[Row]) -> str:
+    """Why the results so far make this trial unnecessary; "" = it has to be tried. A trial without a rate (it did not fit) answers nothing: then the next
+    smaller value has its turn."""
+    v = judge(rows)
+    if v is None or t.needed or t.cached:
+        return ""
+    now = next(r for r in rows if r.trial.id == "now")
+    if t.id.startswith("loaders_"):
+        for r in rows:
+            if r.trial.id in v.gains and r.trial.id.startswith("loaders_") and r.trial.workers > t.workers and v.gains[r.trial.id] >= -v.limit:
+                return f"{r.trial.workers} are {'faster than now' if v.gains[r.trial.id] > v.limit else 'as fast as now'}"
+    elif t.id.startswith("batch_"):
+        for r in rows:
+            if r.trial.id in v.gains and r.trial.id.startswith("batch_") and r.trial.batch > t.batch and (t.batch > 1 or v.gains[r.trial.id] > v.limit):
+                return f"batch {r.trial.batch} fits" + (" and is faster" if v.gains[r.trial.id] > v.limit else "")
+    elif v.disk is not None and v.disk > v.limit:
+        return "the disk is the limit"
+    elif t.evaluators > 1 and (now.of("gpu_pct") or 0) >= PT.BUSY:
+        return "the GPU is busy already"
+    return ""
 
 
 def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, rounds: int = 0) -> Row:
@@ -277,6 +299,10 @@ def advice(v: Verdict, rows: Sequence[Row]) -> list[str]:
     if v.gains.get("copy_ahead", 0) > v.limit:
         out.append(f"Copy to the GPU ahead is {v.gains['copy_ahead']:.0%} faster. Not saved: that the boxes stay the same is not checked yet. To try it: set 'Copy to the GPU ahead' to On "
                    "for one rehearsal and compare its results with one without.")
+    if big := next((r for r in rows if r.rate and r.trial.batch > by["now"].trial.batch), None):
+        word = "faster" if v.gains[big.trial.id] > v.limit else "not clearly faster"
+        out.append(f"Batch {big.trial.batch} fits: {big.gpu_mb} MB of GPU memory at most. It gives {big.rate:.1f} frames/s, batch {by['now'].trial.batch} gives {v.base:.1f}: {word}. Not saved. "
+                   "A larger batch loses the ends of more recordings, which are evaluated a second time." + (" To use it, set Batch in the form; rehearse first." if word == "faster" else ""))
     if "batch_1" in v.gains:
         now = by["now"].trial.batch
         out.append(f"Batch 1 gives {by['batch_1'].rate:.1f} frames/s, batch {now} gives {v.base:.1f}. Not saved. Batch {now} also pays for the recordings that lose their end and are evaluated a second "
@@ -357,8 +383,7 @@ def tune(n: Any, minutes: int) -> int:
     todo = trials_of(OV.loader_workers(s), s.batch, threads)
     if any(x.startswith(OV.COPY_AHEAD + "=") for x in s.extra) or s.copy_ahead == "1":
         todo = [t for t in todo if not t.copy]
-    if len(hashes) < 2 * s.batch:
-        todo = [t for t in todo if t.evaluators == 1]  # each needs a recording for every place of its batch
+    todo = [t for t in todo if len(hashes) >= t.batch * t.evaluators]  # each evaluator needs a recording for every place of its batch
     n.say(f"listing the files of the dataset, at most {FORGET_S // 60} minutes")
     until = time.time() + FORGET_S
     listed = LM.files_of(s.data, s.reader_split, lambda end=until: not OV.STOP.is_set() and time.time() < end)
@@ -369,10 +394,12 @@ def tune(n: Any, minutes: int) -> int:
     disk = LM.disk_of(Path(files[0] if files else s.data))
     ram = LM.free_ram_gb()
     n.say(f"disk under the dataset: {disk.kind}; {len(files)} files; free memory {'not known' if ram is None else f'{ram:.0f} GB'}; {threads} processor threads")
-    n.say(f"plan: up to {len(todo)} trials with the same {len(hashes)} recordings, each about {FIRST_GUESS_S // 60} minutes (a guess until the first is done) and at most "
-          f"{TRIAL_LIMIT_S // 60}: likely {min(minutes, len(todo) * FIRST_GUESS_S // 60)} minutes, never more than about {minutes} (NIGHT_TUNE_MINUTES)")
+    likely = max(3, len(todo) - 3)  # each result can make later trials unnecessary
+    n.say(f"plan: at most {len(todo)} trials, likely about {likely}, with the same {len(hashes)} recordings; what the results have answered is left out. Each takes about {FIRST_GUESS_S // 60} minutes (a guess until the first is done) and at most "
+          f"{TRIAL_LIMIT_S // 60}: likely {min(minutes, likely * FIRST_GUESS_S // 60)} minutes in all, never more than about {minutes} (NIGHT_TUNE_MINUTES)")
     rows: list[Row] = []
     skipped: list[Trial] = []
+    answered: list[tuple[Trial, str]] = []
     dropped = listed is not None
     if not dropped:
         n.say("the dataset has too many files to list in time: they stay in the memory once read, so nothing can be said about the disk and later trials may look faster", warn=True)
@@ -384,6 +411,10 @@ def tune(n: Any, minutes: int) -> int:
     for i, t in enumerate(todo, 1):
         if OV.STOP.is_set():
             break
+        if why := needless(t, rows):
+            answered.append((t, why))
+            n.say(f"left out: {t.label}: {why}")
+            continue
         took = max((r.seconds for r in rows), default=0.0)  # a new trial takes as long as the longest so far
         reserve = took if not t.needed and any(x.needed for x in todo[i:]) else 0.0
         if left() < max(took + reserve, 1.0):
@@ -407,10 +438,10 @@ def tune(n: Any, minutes: int) -> int:
         n.say(f"trial {i}: " + (f"{row.rate:.1f} frames/s, took {PT.seconds(row.seconds)}" if row.rate else f"no rate: {row.note}"), warn=not row.rate and row.note != "stopped")
         if t.id == "now" and not row.rate:
             break  # nothing to compare the others with: no hour of waiting for that
-    return finish(n, rows, skipped, threads, disk, dropped, size)
+    return finish(n, rows, skipped, answered, threads, disk, dropped, size)
 
 
-def finish(n: Any, rows: list[Row], skipped: list[Trial], threads: int, disk: LM.Disk, dropped: bool, size: int | None) -> int:
+def finish(n: Any, rows: list[Row], skipped: list[Trial], answered: list[tuple[Trial, str]], threads: int, disk: LM.Disk, dropped: bool, size: int | None) -> int:
     """The result in words and as a file, and what the next night uses."""
     s, stopped = n.s, OV.STOP.is_set()
     v = None if stopped else judge(rows)
@@ -418,6 +449,7 @@ def finish(n: Any, rows: list[Row], skipped: list[Trial], threads: int, disk: LM
     if v:
         out += [f"WHAT HOLDS IT UP: {bottleneck(v, rows, threads)}.", disk_text(v, dropped), ""]
     out += [f"Disk under the dataset: {disk.kind}" + (f", {size / 1e9:.0f} GB in the split" if size is not None else ""), *table(rows, v.base if v else None),
+            *([f"  Left out, no longer needed: {'; '.join(f'{t.label} ({why})' for t, why in answered)}."] if answered else []),
             *([f"  Not tried, the time was not enough: {', '.join(t.label for t in skipped)}. More time: NIGHT_TUNE_MINUTES"] if skipped else []), ""]
     code = 130 if stopped else 0 if v else 1
     if v:
@@ -442,7 +474,7 @@ def finish(n: Any, rows: list[Row], skipped: list[Trial], threads: int, disk: LM
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "tuning.txt").write_text(text, encoding="utf-8")
         (folder / "tuning.json").write_text(json.dumps({"schema": "gtwb.tuning_result/1", "disk": disk.kind, "threads": threads, "rows": [asdict(r) for r in rows],
-                                                        "skipped": [t.id for t in skipped], "verdict": asdict(v) if v else None}, indent=1), encoding="utf-8")
+                                                        "skipped": [t.id for t in skipped], "answered": {t.id: why for t, why in answered}, "verdict": asdict(v) if v else None}, indent=1), encoding="utf-8")
     OV.show(text)
     n.say("STATUS " + ("tuning stopped" if stopped else "tuning finished" if v else "tuning ended without a result"))
     return code

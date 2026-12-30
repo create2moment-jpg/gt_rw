@@ -66,3 +66,6 @@ Fake evaluator: six rows, fastest named, noise rule, two at once, time limit, fa
   8 minutes, start-up included: roughly 12 frames/s or more. Loader counts now follow the machine (3, 8, 6 there).
 - 2026-12-30, owner's ideas: automatic batch, more work when the GPU is free, use the free memory. Written into speed.md (steps 2b, 5 and the note on the batch). Decision: build none of them before Tune's
   table from the A6000 names the limit.
+- 2026-12-30, owner: Tune need not test everything. Now each result decides the next trial (`tune.needless`): most loader processes first, fewer only when that is slower; batch 24, then 16 only when 24 does not fit; batch 1
+  not when a larger one is faster; copy ahead and two evaluators not when the disk is the limit. "As now" is measured twice before anything is left out: that gives the noise the rules use. Fitting into memory is not
+  taken as faster. Usually about 7 of at most 11 trials.

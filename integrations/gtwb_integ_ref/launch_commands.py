@@ -481,7 +481,7 @@ CATALOG: tuple[Command, ...] = (
             "continues; finished chunks are not repeated. Guide: docs/runbooks/OVERNIGHT_A6000.md.",
             (Param("NIGHT_MODE", "What to do", "choice", "rehearse", role="mode", choices=("rehearse", "night", "tune", "check"),
                    labels=("Rehearse (a few recordings, own folders)", "Night (all recordings)", "Tune: find the fastest settings for this machine", "Only the checks and the estimate"),
-                   help="Tune tries a fixed set of speed settings on a few recordings, says what holds the evaluation up (disk, processor, GPU) and saves the best number of loader processes: "
+                   help="Tune tries speed settings on a few recordings, each result decides what is tried next. It says what holds the evaluation up (disk, processor, GPU) and saves the best number of loader processes: "
                         "the next night uses it. It never changes the model or its thresholds. 40 to 90 minutes, nothing to fill in but data, config and checkpoint"),
              Param("NIGHT_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (read only)"),

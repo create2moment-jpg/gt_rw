@@ -47,7 +47,7 @@ The A6000 machine has 10 cores (i9-10900X), 128 GB RAM and 48 GB GPU memory. The
 About 2b: the A6000 has about 120 GB of memory free and the split has 308 GB, so it fits part by part, not as a whole. Linux keeps files it has read in free memory by itself; 2b would only read them earlier, and one after the other. It
 cannot make the disk itself faster: if the disk needs longer to read a part than the GPU to compute it, the GPU still waits, and only an SSD or smaller files help. Limits to build in: read one part ahead at most, leave 30 GB free, stop with the night.
 
-A larger or automatic batch (12, 16) only helps when the GPU is the limit; Tune does not try one yet. It also cuts off the ends of more recordings.
+A larger or automatic batch only helps when the GPU is the limit. Tune tries batch 24 once and shows its GPU memory and speed. A larger batch also cuts off the ends of more recordings.
 
 Why 6 may bring much when the processor is the limit: the same 340 sequences are evaluated again and again, and each run decodes the same images again. The first run stays slow. It needs disk space: to be worked out before it is built.
 

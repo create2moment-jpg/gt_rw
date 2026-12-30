@@ -79,10 +79,10 @@ While a part runs, a `progress: part 3 of 15 ...` line comes every minute. The e
 `WHAT LIMITS IT: ...`. It only reports, it changes nothing. **Batch:** with a batch above 1 the project's loader drops the ends of some recordings, and these are evaluated a second time with
 batch 1. With `NIGHT_BATCH=1` every recording is complete at once. Which is faster on the A6000 is not measured yet: Tune shows both rates.
 
-**Tune, once per machine:** *What to do: Tune* in Run Control, or `sh commands/63_overnight.sh --tune`, tries a fixed set of speed settings on the same 96 recordings (only the first minutes of each trial), says first what holds
+**Tune, once per machine:** *What to do: Tune* in Run Control, or `sh commands/63_overnight.sh --tune`, tries speed settings on the same 96 recordings (only the first minutes of each trial): large values first, and what the results before have answered is left out (batch 16 only when 24 does not fit; two evaluators only when disk and GPU have room). It says first what holds
 the evaluation up (disk, processor, GPU) and saves the fastest number of loader processes for this machine, config and dataset. The next rehearsal or night uses it when *Loader processes*
 (`NIGHT_WORKERS`) is on auto, and says so in its log. It takes at most `NIGHT_TUNE_MINUTES` (90; with 40 the most important trials are done), needs no results folder and works in a temporary one.
-It never changes the model, its thresholds or the batch; batch 1, copying ahead (`NIGHT_COPY_AHEAD=1`) and two evaluators at once are only advice. The table is `report/tuning.txt` in the run folder.
+It never changes the model, its thresholds or the batch; batch 24, batch 1, copying ahead (`NIGHT_COPY_AHEAD=1`) and two evaluators at once are only advice. The table is `report/tuning.txt` in the run folder.
 
 **Which stage costs the time:** `RUN_PROFILER=1` (use it with the rehearsal) profiles the first part of a start: `profile_<part>.txt` with the report files of the run in Run Control lists
 the time per batch of each stage (waiting for data, moving to the GPU, model, metrics, decoding the boxes) and of the blocks of the model. The predictions stay the same.

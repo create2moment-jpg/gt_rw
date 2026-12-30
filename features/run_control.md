@@ -50,7 +50,7 @@ night: `overnight_{logic,open}.js`).
   that ended with problems or was stopped says so, names the first problem (a click shows its line in the log) and offers **Continue**; after a failed
   check there is nothing to continue, only the form to correct. The row of a night that ended with a warning still reads "failed" (exit code 1).
   When nothing was evaluated it says so with the reason, and **Evaluator log** opens the end of the log of the part that failed.
-- **Tune** (What to do, in Overnight): tries a fixed set of speed settings on a few recordings and says what holds the evaluation up; the form then asks for no results folder. The end of the log
+- **Tune** (What to do, in Overnight): tries speed settings on a few recordings, large values first, leaves out what the results before have answered, and says what holds the evaluation up; the form then asks for no results folder. The end of the log
   says the bottleneck and the fastest setting; the table is in the report `tuning.txt`. The number of loader processes is saved beside the settings of the workbench
   (`overnight_tuning.json`) and used by a rehearsal or night whose **Loader processes** is on auto. Code: `tools/sensor_state/tune.py`, `night_tuning.py`; tests: `tests/night/test_tune.py`.
 - **One folder per model**: with "Sensor state, read-only" the scene facts are never written, and everything of the model is in its results folder: deleting the folder
