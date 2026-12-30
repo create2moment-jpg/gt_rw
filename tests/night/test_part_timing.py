@@ -128,3 +128,15 @@ def test_fewer_recordings_than_the_batch_are_evaluated_with_batch_1(tmp_path: Pa
     r = drive(tmp_path, NIGHT_BATCH="8", NIGHT_CHUNK="8")
     assert "fewer than the batch of 8: evaluated with batch 1" in r.stdout, r.stdout[-3000:]
     assert {c["batch"] for c in state(tmp_path)["chunks"].values()} == {1}
+
+
+def test_the_debug_blocks_of_a_part() -> None:
+    timing = {"startup_s": 40.0, "warmup_s": 5.0, "predict_s": 100.0, "write_s": 3.0, "rest_s": 1.0, "gpu_pct": 61.0, "cpu_cores": 7.5, "main_cores": 0.9, "machine_cores": 8.0}
+    rec = {"status": "incomplete", "recordings": 24, "missing": ["a"], "frames": 1400, "boxes": 9, "gpu_peak_mb": 9000, "seconds": 149.0, "timing": timing}
+    lines = O.part_result("RESULT night_c001", rec, [100.0, 200.0], 4)
+    text = "\n".join(lines)
+    assert "23 of 24" in text and "14.0 frames/s" in text and "4 parts, about" in text and "61.0 %" in text and "2m29s" in text
+    empty = "\n".join(O.part_result("RESULT x", {**rec, "frames": 0, "gpu_peak_mb": 0, "timing": dict.fromkeys(timing)}, [], 0))
+    assert "speed             ?" in empty and "still to do" not in empty
+    block = O.part_block(O.Settings(), "PART 2 of 9: x", 5, 1, 5, True)
+    assert "<- instead of 8" in block[2] and "filled up" in block[4]

@@ -21,7 +21,7 @@ import { NIGHT_COMMAND, modelValues } from './overnight_logic.js';
 import { TAKE_COMMAND } from './take_run_logic.js';
 import { createNextSteps } from './next_steps.js';
 import { createTrainingRun } from './training_run.js';
-import { createLogLevels } from './log_levels.js';
+import { createLogLevels, oneTime } from './log_levels.js';
 import { createLogSearch } from './log_search.js';
 import { openBrowser } from './launcher_browse.js';
 import {
@@ -1604,7 +1604,7 @@ export function mount(root, ctx) {
     for (const line of text.split('\n')) {
       if (line === '') continue;
       const k = logLineKind(line);
-      frag.append(h('span', { class: k ? `ll ll-${k}` : 'll' }, `${line}\n`));   // with its line end: a hidden line leaves no gap
+      frag.append(h('span', { class: k ? `ll ll-${k}` : 'll' }, `${oneTime(line)}\n`));   // with its line end: a hidden line leaves no gap
     }
     const lines = /** @type {HTMLElement[]} */ ([...frag.children]);
     logPre.append(frag);

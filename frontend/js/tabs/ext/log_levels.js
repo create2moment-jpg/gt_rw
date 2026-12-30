@@ -17,6 +17,8 @@ export const LEVELS = [
 const rank = (/** @type {Level} */ level) => LEVELS.findIndex((x) => x.id === level);
 
 const TIME = /^(?:\[?(?:\d{4}-\d\d-\d\d[ T])?\d\d:\d\d:\d\d(?:[.,]\d+)?\]? ?)+/;     // the run log and the program both may write one
+/** The same time twice, from the run log and from the program: the first one is enough to read. @param {string} line */
+export const oneTime = (line) => line.replace(/^(\d\d:\d\d:\d\d )(?:\d\d:\d\d:\d\d )+/, '$1');
 const NAMED = /^\s*[[(]?(DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL|FATAL)\b/;
 const BY_NAME = /** @type {Record<string, Level>} */ ({ DEBUG: 'debug', INFO: 'info', WARN: 'warn', WARNING: 'warn', ERROR: 'error', CRITICAL: 'error', FATAL: 'error' });
 

@@ -33,6 +33,10 @@ export async function register(base) {
       expect(V.logLevel('09:00:01   resolved settings', 'info')).toBe('info');
       expect(V.logLevel('09:00:01 [heartbeat] still running: 30s')).toBe('info');
     });
+    it('the time of the program behind the time of the log is not shown twice', () => {
+      expect(V.oneTime('09:12:38 09:12:37 DEBUG   batch   8')).toBe('09:12:38 DEBUG   batch   8');
+      expect(V.oneTime('09:12:38 finished at 09:12:37')).toBe('09:12:38 finished at 09:12:37');
+    });
     it('shows everything at first; every level is switched by itself, in any mix, also for new lines', () => {
       const t = setup(LOG);
       expect(t.shown()).toBe(8);

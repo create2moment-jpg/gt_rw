@@ -129,6 +129,21 @@ def test_two_evaluators_are_left_out_when_the_gpu_is_busy() -> None:
     assert not T.needless(two, [T.Row(now, rate=10.0, load={"gpu_pct": 30}), T.Row(again, rate=10.0)])
 
 
+def test_a_trial_says_how_far_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, said = [1000.0], []
+    monkeypatch.setattr(T, "time", type("Clock", (), {"time": staticmethod(lambda: now[0])}))
+    night = type("N", (), {"debug_lines": True, "debug": staticmethod(said.extend)})()
+    meter = T.LM.Meter(lambda: (9000, 80), lambda: now[0], "", Path("/nowhere"))
+    marks: list[float] = []
+    p = T.Progress(night, T.trials_of(5, 8, 10)[0], meter, lambda: [marks])
+    for step, count in ((10, 0), (30, 0), (60, 6), (90, 21)):  # seconds, marks so far
+        now[0], marks[:] = 1000.0 + step, [float(i) for i in range(count)]
+        meter.tick(1)
+        p.tick()
+    assert [x.split()[0] for x in said] == ["time", "30s", "1m00s", "1m30s"] and "starting" in said[1] and "first batches" in said[2]
+    assert said[3].split() == ["1m30s", "timing", "20", "160", "4.0", "80.0", "9000", "?", "?", "?"] and len({len(x) for x in said}) == 1, said
+
+
 def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     now = [time.time()]
     monkeypatch.setattr(T, "time", type("Clock", (), {"time": staticmethod(lambda: now[0]), "strftime": staticmethod(time.strftime)}))

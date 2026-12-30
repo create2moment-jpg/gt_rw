@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the folder of the script out
+import debug_text as DT  # pyrefly: ignore[missing-import]
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
@@ -283,6 +284,11 @@ class Night:
             fh.write(line + "\n")
         if warn:
             self.warnings.append(text)
+
+    def debug(self, lines: Sequence[str]) -> None:
+        """Lines for "Debug" in Run Control: only there when its log level is on."""
+        for x in lines if self.debug_lines else ():
+            self.say("DEBUG " + x)
 
     def pass_on(self, line: str) -> None:
         """A line of another program (log_follow.py): only printed, ``night.log`` holds what the run says and the program has its own log."""
@@ -1480,6 +1486,36 @@ def checkpoint_note(s: Any, mdl: dict[str, Any]) -> str:
     return f"checkpoint {base}" if base else ""
 
 
+def plan_block(n: Night, hashes: Sequence[str], parts: int) -> list[str]:
+    """What this start does, for the debug lines: everything that decides the results or the speed."""
+    s = n.s
+    return DT.block("THIS RUN", [
+        ("config", s.config), *(("checkpoint", Path(path).name, name if len(s.checkpoints) > 1 else "") for name, path in s.checkpoints), ("dataset", s.dataset_name, f"version {s.dataset_version}"),
+        ("split", s.split), ("cameras", s.cameras), ("recordings", len(hashes)), ("parts", parts, "for each model"), ("batch", s.batch, "batch_size_val"),
+        ("loader processes", loader_workers(s), "num_workers_val" + (", chosen automatically" if s.workers == "auto" else "")), ("copy ahead", {"1": "on", "0": "off"}.get(s.copy_ahead, "as config"), "transfer_to_gpu"),
+        ("lowest score", s.score_min), ("own metrics", "on" if s.project_metrics else "off", "of the project, on the CPU"), ("overrides", " ".join(s.extra) or "none")], end=True)
+
+
+def part_block(s: Settings, title: str, recordings: int, batch: int, workers: int, fill: bool) -> list[str]:
+    """The settings of one evaluator run."""
+    return DT.block(title, [("recordings", recordings), ("batch", batch, f"<- instead of {s.batch}" if batch != s.batch else ""), ("loader processes", workers),
+                            ("last batch", "filled up" if batch == 1 and fill else "as config")])
+
+
+def part_result(title: str, rec: dict[str, Any], took: Sequence[float], to_go: int) -> list[str]:
+    """What one evaluator run gave. ``took``: seconds of the parts done so far; ``to_go``: parts after it."""
+    t = rec["timing"]
+    rate = round(rec["frames"] / t["predict_s"], 1) if rec["frames"] and (t.get("predict_s") or 0) >= 1 else None
+    missing = len(rec.get("missing") or [])
+    return DT.block(title, [
+        ("state", rec["status"]), ("recordings", f"{rec['recordings'] - missing} of {rec['recordings']}", "have results"), ("frames", rec["frames"]), ("boxes", rec["boxes"]),
+        ("speed", DT.of(rate, "frames/s")), ("GPU busy", DT.of(t.get("gpu_pct"), "%")), ("GPU memory", DT.of(rec["gpu_peak_mb"] or None, "MB at most")),
+        ("processor", DT.of(t.get("cpu_cores"), "cores, the evaluator")), ("  main process", DT.of(t.get("main_cores"), "of these")), ("  all programs", DT.of(t.get("machine_cores"), "cores")),
+        ("time", PT.seconds(rec["seconds"])), ("  start-up", PT.seconds(t.get("startup_s"))), ("  first batch", PT.seconds(t.get("warmup_s"))), ("  predictions", PT.seconds(t.get("predict_s"))),
+        ("  writing", PT.seconds(t.get("write_s"))), ("  end", PT.seconds(t.get("rest_s"))),
+        *([("still to do", f"{to_go} parts, about {fmt_s(sum(took) / len(took) * to_go)}")] if took and to_go else [])], end=True)
+
+
 def judged_range(n: Night, mdl: dict[str, Any], cids: Sequence[str]) -> tuple[list[str], str]:
     """(values for ``--evaluation-range``, where they are from) for a model; ([], why) = not known. By hand (NIGHT_EVAL_RANGE) goes before the settings
     the evaluator resolved for these chunks."""
@@ -1988,6 +2024,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.say(f"{name}: {len(kept)} of {len(hashes)} recordings have results of this checkpoint in the store; they are kept, not evaluated again")
     n.say(f"plan: {len(hashes)} recordings, {len(plan)} chunk(s) of about {len(plan[0])} per model, batch {s.batch}, "
           f"{len(s.checkpoints)} model(s), facts {'from the read-only store' if s.base else 'parallel' if s.parallel else 'first'}")
+    n.debug(plan_block(n, hashes, len(plan)))
 
     facts_proc: dict[str, Any] = {}
     fw = facts_workers(s)
@@ -2082,6 +2119,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         def evaluate(size: int, prof: bool = False) -> dict[str, Any]:
             same_checkpoint(s, path, shas[name], cid)
             number = next((i for i, j in enumerate(jobs, 1) if j[3] == cid), 0)
+            n.debug(part_block(s, f"PART {number} of {len(jobs)}: {cid}" if number else f"PART {cid}", len(hs), size, (0 if fill_ok[0] else workers) or loader_workers(s), fill_ok[0]))
             follower = LF.Follower(n.work / "chunks" / cid / "log.txt", "evaluator", n.pass_on)
             with part_progress(n, cid, number, len(jobs), s.progress_s), LF.following(follower):
                 got = run_chunk(n, mi, name, path, cid, hs, size, 0 if fill_ok[0] else workers, fill_ok[0], prof)
@@ -2113,6 +2151,9 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         rec.update(model=name, ingested=False, attempts=old.get("attempts", 0) + 1, hashes=hs)
         n.state["chunks"][cid] = rec
         n.save()
+        if rec["status"] != "stopped":
+            n.debug(part_result(f"RESULT {cid}", rec, [c["seconds"] for c in n.state["chunks"].values() if c.get("status") == "done" and c.get("frames")],
+                                sum(n.state["chunks"].get(j[3], {}).get("status") not in ("done", "incomplete") for j in jobs)))
         if rec["status"] != "done":
             n.say(failed_line(n, cid, rec), warn=True)
             if rec["status"] != "stopped":

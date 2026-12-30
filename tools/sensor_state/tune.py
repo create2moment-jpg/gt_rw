@@ -19,13 +19,14 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the folder of the script out
 import batch_marks as BM  # pyrefly: ignore[missing-import]
+import debug_text as DT  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
 import load_meter as LM  # pyrefly: ignore[missing-import]
 import night_tuning as NT  # pyrefly: ignore[missing-import]
@@ -35,6 +36,7 @@ import part_timing as PT  # pyrefly: ignore[missing-import]
 RECORDINGS = 96  # about 5800 frames: enough for MEASURE_S up to some 40 frames per second. A trial ends when it is timed, so more of them cost nothing
 MEASURE_S = 120.0  # a trial is timed at least so long
 TRIAL_LIMIT_S = 12 * 60
+PROGRESS_S = 30.0
 FIRST_GUESS_S = 6 * 60  # a trial takes about so long: a guess, until the first one is done
 MOST_LOADERS = 18
 LARGE_BATCHES = (24, 16)  # the second one only when the first does not fit into the GPU memory
@@ -151,12 +153,6 @@ def needless(t: Trial, rows: Sequence[Row]) -> str:
     return ""
 
 
-def debug(n: Any, lines: Sequence[str]) -> None:
-    """Lines for "Debug" in Run Control: only there when its log level is on."""
-    for x in lines if n.debug_lines else ():
-        n.say("DEBUG " + x)
-
-
 def copies(s: Any, t: Trial) -> str:
     given = next((x.split("=", 1)[1].lower() for x in s.extra if x.startswith(OV.COPY_AHEAD + "=")), "")
     return {"true": "on", "false": "off"}.get(given, given) or {"1": "on", "0": "off"}.get("1" if t.copy else s.copy_ahead, "as config")
@@ -164,29 +160,53 @@ def copies(s: Any, t: Trial) -> str:
 
 def plan_lines(s: Any, todo: Sequence[Trial], recordings: int) -> list[str]:
     """Everything that can be tried, as a table, and what is the same in all of it."""
-    out = ["---- WHAT CAN BE TRIED " + "-" * 57, f"{'#':>4}  {'batch':>5}  {'loaders':>7}  {'evaluators':>10}  {'copy ahead':>10}  {'data from':>9}  trial"]
-    out += [f"{i:>4}  {t.batch:>5}  {t.workers:>7}  {t.evaluators:>10}  {copies(s, t):>10}  {'memory' if t.cached else 'disk':>9}  {t.label}" for i, t in enumerate(todo, 1)]
+    widths = (4, 5, 7, 10, 10, 9, 0)
+    out = [DT.head("WHAT CAN BE TRIED"), DT.table_row(("#", "batch", "loaders", "evaluators", "copy ahead", "data from", "trial"), widths)]
+    out += [DT.table_row((i, t.batch, t.workers, t.evaluators, copies(s, t), "memory" if t.cached else "disk", t.label), widths) for i, t in enumerate(todo, 1)]
     same = {"config": s.config, "checkpoint": Path(s.checkpoints[0][1]).name, "split": s.split, "cameras": s.cameras, "recordings": recordings, "overrides": " ".join(s.extra) or "none"}
-    return [*out, "the same in every trial:", *(f"  {k:<12}{v}" for k, v in same.items()), "-" * 80]
+    return [*out, *DT.block("THE SAME IN EVERY TRIAL", same.items(), end=True)]
 
 
 def trial_lines(s: Any, i: int, t: Trial, now: Trial) -> list[str]:
     """The settings of a trial; what differs from "as now" is marked."""
     values = [("batch", t.batch, now.batch, "batch_size_val"), ("loader processes", t.workers, now.workers, "num_workers_val"), ("evaluators", t.evaluators, now.evaluators, ""),
               ("copy ahead", copies(s, t), copies(s, now), "transfer_to_gpu"), ("data from", "memory" if t.cached else "disk", "disk", "")]
-    return [f"---- TRIAL {i}: {t.label}", *(f"  {name:<18}{value!s:<11}{f'<- instead of {old}' if value != old else '':<27}{key}".rstrip() for name, value, old, key in values)]
+    return DT.block(f"TRIAL {i}: {t.label}", [(name, value, f"{f'<- instead of {old}' if value != old else '':<25}{key}") for name, value, old, key in values])
 
 
 def result_lines(i: int, r: Row) -> list[str]:
     """The numbers of a trial; ? = not measured."""
-    def of(value: Any, unit: str) -> str:
-        return "?" if value is None else f"{value} {unit}"
+    return DT.block(f"RESULT {i}: {r.trial.label}", [
+        ("speed", DT.of(None if r.rate is None else round(r.rate, 1), "frames/s")), ("GPU busy", DT.of(r.of("gpu_pct"), "%")), ("GPU memory", DT.of(r.gpu_mb or None, "MB at most")),
+        ("processor", DT.of(r.of("cpu_cores"), "threads, the evaluator")), ("  main process", DT.of(r.of("main_cores"), "of these")), ("  all programs", DT.of(r.of("machine_cores"), "threads")),
+        ("waiting for disk", DT.of(r.of("wait_pct"), "% of the processor time")), ("read from disk", DT.of(r.of("disk_mb_s"), "MB/s")),
+        ("start-up", DT.of(r.startup_s, "s")), ("timed for", DT.of(r.measured_s, "s"))], end=True)
 
-    values = [("speed", of(None if r.rate is None else round(r.rate, 1), "frames/s")), ("GPU busy", of(r.of("gpu_pct"), "%")), ("GPU memory", of(r.gpu_mb or None, "MB at most")),
-              ("processor", of(r.of("cpu_cores"), "threads, the evaluator")), ("  main process", of(r.of("main_cores"), "of these")), ("  all programs", of(r.of("machine_cores"), "threads")),
-              ("waiting for disk", of(r.of("wait_pct"), "% of the processor time")), ("read from disk", of(r.of("disk_mb_s"), "MB/s")),
-              ("start-up", of(r.startup_s, "s")), ("timed for", of(r.measured_s, "s"))]
-    return [f"---- RESULT {i}: {r.trial.label}", *(f"  {name:<18}{value}" for name, value in values), "-" * 80]
+
+class Progress:
+    """A debug line every PROGRESS_S while a trial runs: how far it is, and what the machine did since the line before."""
+    WIDTHS = (6, 13, 8, 8, 9, 6, 7, 11, 11, 9)
+    NAMES = ("time", "step", "batches", "frames", "frames/s", "GPU %", "GPU MB", "CPU threads", "disk wait %", "disk MB/s")
+
+    def __init__(self, n: Any, t: Trial, meter: LM.Meter, marks: Callable[[], list[list[float]]]) -> None:
+        self.n, self.t, self.meter, self.marks = n, t, meter, marks
+        self.began = self.last = time.time()
+        self.done = 0
+
+    def tick(self) -> None:
+        now = time.time()
+        if not self.n.debug_lines or now - self.last < PROGRESS_S:
+            return
+        if self.last == self.began:
+            self.n.debug([DT.table_row(self.NAMES, self.WIDTHS)])
+        marks = self.marks()
+        done = sum(max(0, len(m) - 1) for m in marks)  # a mark is a request for a batch: the last one is still worked on
+        step = "starting" if not all(marks) else "first batches" if any(len(m) <= 2 * self.t.workers for m in marks) else "timing"
+        load = self.meter.between(self.last, now)
+        rate = round((done - self.done) * self.t.batch / (now - self.last), 1) if done else None
+        cells = (PT.seconds(now - self.began), step, done, done * self.t.batch, rate, load["gpu_pct"], self.meter.peak_mb or None, load["machine_cores"], load["wait_pct"], load["disk_mb_s"])
+        self.n.debug([DT.table_row(cells, self.WIDTHS)])
+        self.last, self.done = now, done
 
 
 def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, rounds: int = 0) -> Row:
@@ -197,11 +217,16 @@ def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, ro
     folders = [n.work / "chunks" / (t.id if t.evaluators == 1 else f"{t.id}_{i + 1}") for i in range(t.evaluators)]
     meters = [LM.Meter(OV.gpu_now if i == 0 else lambda: (0, None), time.time, device) for i in range(t.evaluators)]  # the GPU is looked at once
     ended: list[tuple[int, str]] = [(-1, "")] * t.evaluators
+    progress = Progress(n, t, meters[0], lambda: [read_marks(f / "marks.txt") for f in folders])
     over = threading.Event()  # one of two ended: the other one alone says nothing
     began = time.time()
 
     def found() -> list[Window] | None:
         return windows([read_marks(f / "marks.txt") for f in folders], t.workers, rounds)
+
+    def look(pid: int) -> None:
+        meters[0].tick(pid)
+        progress.tick()
 
     def one(i: int) -> None:
         cdir = folders[i]
@@ -210,7 +235,7 @@ def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, ro
             (cdir / "dump").mkdir()
             cmd = OV.evaluate_command(s, hashes[i * share:(i + 1) * share], str(cdir / "out"), str(cdir / "dump"), s.checkpoints[0][1], t.batch, t.workers)
             env = {**OV.eval_env(s), BM.ENV_OUT: str(cdir / "marks.txt")}
-            ended[i] = n.run_proc([*cmd[:2], str(Path(BM.__file__).resolve()), *cmd[2:]], cdir / "log.txt", env=env, cwd=cdir, timeout_s=limit_s, watch=meters[i].tick,
+            ended[i] = n.run_proc([*cmd[:2], str(Path(BM.__file__).resolve()), *cmd[2:]], cdir / "log.txt", env=env, cwd=cdir, timeout_s=limit_s, watch=meters[i].tick if i else look,
                                   enough=lambda: over.is_set() or found() is not None or OV.saver_finished(cdir / "dump"))
         except OSError as exc:
             ended[i] = (-1, f"it could not be started: {exc}")
@@ -446,7 +471,7 @@ def tune(n: Any, minutes: int) -> int:
     def left() -> float:
         return t0 + minutes * 60 - time.time()
 
-    debug(n, plan_lines(s, todo, len(hashes)))
+    n.debug(plan_lines(s, todo, len(hashes)))
     for i, t in enumerate(todo, 1):
         if OV.STOP.is_set():
             break
@@ -472,12 +497,12 @@ def tune(n: Any, minutes: int) -> int:
                 n.say("the files of the dataset could not be taken out of the memory: later trials may look faster than they are", warn=True)
             elif not rows:
                 n.say(f"the files of the split: {size / 1e9:.0f} GB")
-        debug(n, trial_lines(s, i, t, todo[0]))
+        n.debug(trial_lines(s, i, t, todo[0]))
         row = run_trial(n, t, hashes, int(max(1, min(TRIAL_LIMIT_S, left()))), disk.device, rows[-1].rounds if t.cached else 0)
         rows.append(row)
         n.say(f"trial {i}: " + (f"{row.rate:.1f} frames/s, took {PT.seconds(row.seconds)}" if row.rate else f"no rate: {row.note}"), warn=not row.rate and row.note != "stopped")
         if row.rate:
-            debug(n, result_lines(i, row))
+            n.debug(result_lines(i, row))
         if t.id == "now" and not row.rate:
             break  # nothing to compare the others with: no hour of waiting for that
     return finish(n, rows, skipped, answered, threads, disk, dropped, size)

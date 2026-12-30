@@ -69,3 +69,6 @@ Fake evaluator: six rows, fastest named, noise rule, two at once, time limit, fa
 - 2026-12-30, owner: Tune need not test everything. Now each result decides the next trial (`tune.needless`): most loader processes first, fewer only when that is slower; batch 24, then 16 only when 24 does not fit; batch 1
   not when a larger one is faster; copy ahead and two evaluators not when the disk is the limit. "As now" is measured twice before anything is left out: that gives the noise the rules use. Fitting into memory is not
   taken as faster. Usually about 7 of at most 11 trials.
+- 2026-12-30, owner likes the formatted debug lines and wants more: a line every 30 s inside a trial of Tune (batches, frames/s, GPU, CPU, disk), and for a night "THIS RUN", "PART n", "RESULT" (`debug_text.py`,
+  shared). The log view shows the time once. Tune with v5.393 runs on the A6000 since 19:33.
+- Loader, read in the project (dataset.py, subscriber.py): the processes load while the GPU computes; each has 4 reading threads, up to 12 samples in work and 2 finished ones waiting. JPEGs are decoded by OpenCV, one by one.
