@@ -18,7 +18,7 @@ spec.loader.exec_module(night)
 
 
 def summary(tmp: Path, state: dict, ended: bool = True) -> str:
-    n = SimpleNamespace(state=state, s=SimpleNamespace(rehearse=False), t0=0.0, warnings=[], work=tmp)
+    n = SimpleNamespace(state=state, s=night.Settings(), t0=0.0, warnings=[], work=tmp)
     night.write_summary(n, {}, ended)
     return next(ln for ln in (tmp / "summary.txt").read_text(encoding="utf-8").splitlines() if ln.startswith("RECORDINGS"))
 
