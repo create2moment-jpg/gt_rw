@@ -24,6 +24,9 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
 2. Start the backend (`py -3.13 -I -B backend\run_backend.py`) and open the **Sensor Player** tab (`#/player?run=synthetic_sensors`).
 3. In the tab:
    - **Toolbar:** sensor toggles, colour-by per sensor (any raw or derived field; legend with editable range, "auto" = 2nd-98th percentile), size-by, point size, BEV + 3D / BEV / 3D, camera overlay.
+   - **What is drawn:** `lidar` and `radar` in the toolbar switch the points; with **Models** on, **GT** and **Predictions** in the bar below it switch the
+     labels (white, or black on a light background) and the boxes of the ticked models (in their colours). One ticked model: all its boxes are drawn.
+     Several: where all agree only the label is drawn, or their boxes when GT is off. A single model: its tick in the *Models* list.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
    - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset; the ego is a shaded premium coupé-SUV model that shrinks to a dot when far away; it hides the points behind it (a depth pre-pass in the GL and the Canvas 2D point paths, with a 4 cm bias so returns on its skin stay visible), boxes are drawn over it), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
    - **Bigger views:** drag the bottom edge of the BEV / 3D area to make it taller (kept while the tab is open). The

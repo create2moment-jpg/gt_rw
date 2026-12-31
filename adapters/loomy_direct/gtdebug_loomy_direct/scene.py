@@ -27,6 +27,7 @@ from .export import LIDAR_FIELD_INFO, RADAR_FIELD_INFO, _field_spec, infer_radar
 from .paths import long_path, read_bytes
 
 LIDAR_FIELDS = ("x", "y", "z", "intensity")
+RADAR_TRIES = 5              # recordings of a radar generation that may lack radar points before the dataset counts as one without radar
 RECORDING_CACHE = 3          # recordings whose sample lists stay in memory (the Delta tables themselves are cached by Catalog)
 
 
@@ -105,22 +106,26 @@ class SceneReader:
 
     def sensor_model(self) -> dict[str, Any]:
         """Classes, range, cameras and point sensors of the split (the ``model`` entry of an exported bundle). The radar fields and
-        mounts come from the first recording of each radar generation; the mounts are inferred from the points, not a calibration."""
+        mounts come from the first recording of each radar generation that has radar points; the mounts are inferred from the points, not a calibration."""
         cams: dict[str, dict[str, Any]] = {}
         fields: list[str] = []
         devices: list[dict[str, Any]] = []
-        seen: set[str] = set()
+        seen: dict[str, int] = {}                            # per radar generation: recordings looked at; RADAR_TRIES = done
         for r in self.recording_list():
-            if r["radar"] in seen:
+            if seen.get(r["radar"], 0) >= RADAR_TRIES:
                 continue
-            seen.add(r["radar"])
+            seen[r["radar"]] = seen.get(r["radar"], 0) + 1 if r["radar"] else RADAR_TRIES
             rec = self._recording(r["key"])
             for cid, s in dataset.CAMERAS:
                 if s in rec.streams and cid not in cams:
                     c = dataset.camera_calibration(rec.streams[s].row)
                     cams[cid] = {"id": cid, "model": c["model"], "image_size": c["image_size"], "stream": c["stream"], "sensor_name": c["sensor_name"]}
-            pts = self.points(r["key"], r["times"][0], "radar")
+            # the radar can start after the first label, or be missing in one recording: that must not hide it for the whole dataset
+            times = r["times"] if r["radar"] else []
+            tries = (self.points(r["key"], times[i], "radar") for i in sorted({0, len(times) // 2, len(times) - 1}) if times)
+            pts = next((p for p in tries if p is not None), None)
             if pts is not None:
+                seen[r["radar"]] = RADAR_TRIES
                 fields += [f for f in pts["columns"] if f not in fields]
                 x, y, role = (pts["columns"][n] for n in ("x", "y", "device_role"))
                 devices += infer_radar_devices([float(v) for v in role], [float(v) for v in x], [float(v) for v in y], rec.row.get("vehicle_details"))

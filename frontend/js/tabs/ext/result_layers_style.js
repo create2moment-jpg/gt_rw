@@ -14,6 +14,7 @@ export function injectResultLayersStyles() {
 .player.layers-on .ss-card-host { padding-top: 10px; }
 
 .rl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; font-size: var(--fs-sm); flex: none; }
+.rl-layers { display: inline-flex; gap: 6px; }
 .rl-bar .select { height: 24px; font-size: var(--fs-sm); }
 .rl-dialog { width: min(1080px, 92vw); max-height: 84vh; padding: 14px 18px 16px; border: 0.5px solid var(--border-strong); border-radius: 14px; background: var(--bg-1); color: var(--text); box-shadow: var(--shadow); font-size: var(--fs-sm); overflow: auto; }
 .rl-dialog::backdrop { background: rgba(0, 0, 0, .5); }

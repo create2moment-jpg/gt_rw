@@ -106,6 +106,18 @@ def test_the_export_pieces_the_view_shares_keep_their_shape():
     assert dataset.lidar_keep(cast(Any, Cloud())) == [0, 3]      # Cloud: a stand-in with the two attributes the cut reads
 
 
+def test_a_radar_that_starts_after_the_first_label_is_still_offered(tmp_path, monkeypatch):
+    pytest.importorskip("pyarrow")
+    import mini_dataset
+    src = SS.make_source(str(mini_dataset.write(tmp_path / "d")), "train")
+    (rec,) = src.recordings()
+    real, first = src._reader.points, rec.frame_times_ns[0]
+    monkeypatch.setattr(src._reader, "points", lambda key, t, sensor: None if sensor == "radar" and t == first else real(key, t, sensor))
+    assert [s["id"] for s in src.model()["sensors"]] == ["lidar", "radar", "fc1"]
+    monkeypatch.setattr(src._reader, "points", lambda key, t, sensor: None if sensor == "radar" else real(key, t, sensor))
+    assert [s["id"] for s in src.model()["sensors"]] == ["lidar", "fc1"]
+
+
 def test_a_recording_in_the_dataset_format_becomes_frames_labels_and_points(tmp_path):
     pytest.importorskip("pyarrow")
     import mini_dataset

@@ -35,7 +35,7 @@ class LayersApi extends SensorStateApi {
 export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }) {
   injectResultLayersStyles();
   /** kept while the page lives; results by their run family, which stays when a run grows or the recording changes (the model key is only for the look)
-   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own'}} */
+   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own', gt?: boolean, pred?: boolean}}  gt, pred: false = not drawn */
   const st = (ts.resultLayers = ts.resultLayers ?? { on: false, shown: {}, limits: {}, diff: false, solo: '', distance: 2, scope: 'common' });
   const api = new LayersApi(ctx.client.base || '');
   const life = new AbortController();
@@ -250,7 +250,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (!base || !ready() || !set || !ev) return base;
     const f = at();
     if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
-    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(),
+    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), gt: st.gt !== false || set.labelFree, pred: st.pred !== false,
       dash: (i) => DASHES[lineOf(i)] });
     const asked = (/** @type {any[]} */ xs) => xs.filter((x) => x.tag && !x.pick);                 // the box the metrics view asked for stays
     renderFrame();
@@ -355,9 +355,12 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       known ? null : h('option', { value: String(st.distance), disabled: true }, `${st.distance} m (not matched)`), have.map((d) => h('option', { value: String(d) }, `${d} m`))));
     within.value = String(st.distance);
     const count = !set ? '' : n ? `${event >= 0 ? `${event + 1} of ` : ''}${n} ${n === 1 ? 'difference' : 'differences'}` : 'no difference';
+    const layer = (/** @type {'gt' | 'pred'} */ k, /** @type {string} */ text, /** @type {string} */ title) => { const on = st[k] !== false;
+      return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), title: `${title}. Click to ${on ? 'hide' : 'show'} them`, onclick: () => { st[k] = st[k] === false; changed(); } }, text); };
     patchRegion(bar, [
+      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT', 'The labelled boxes (white, or black on a light background)'), layer('pred', 'Predictions', 'The boxes of the ticked models, in their colours')),
       h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
-        class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where all models agree only the label is drawn (key d)',
+        class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
         onclick: () => { st.diff = v === 'diff'; st.solo = ''; changed(); } }, t))),
       h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: 'Previous difference (Shift n)', 'aria-label': 'Previous difference', onclick: () => step(-1) }, '‹'),
         h('span', { role: 'status' }, count),

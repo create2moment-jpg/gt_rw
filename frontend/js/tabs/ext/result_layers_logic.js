@@ -424,9 +424,10 @@ const CODE_FALSE = 1 << BOX.FALSE, CODE_COUNTED = (1 << BOX.FALSE) | (1 << BOX.H
 /**
  * What to draw in one frame (section 3). normal: labels with found-by mask; model boxes only for labels found by some, and every false box (one per
  * layer of a shared cluster, `shared` = count tag). solo (opts.solo = layer index): that layer alone, all its hit and false boxes. diff: only what
- * the selected layers do not agree on (labels found by some, false boxes not held by every covering layer). opts.showBelow adds boxes under the limit.
+ * the selected layers do not agree on (labels found by some, false boxes not held by every covering layer). opts.showBelow adds boxes under the limit,
+ * opts.showHits (normal) the box of every found label too.
  * @param {LayerSet} set @param {Evaluation} ev @param {number} sel visible layers @param {number} frame
- * @param {'normal' | 'solo' | 'diff'} [mode] @param {{solo?: number, showBelow?: boolean}} [opts]
+ * @param {'normal' | 'solo' | 'diff'} [mode] @param {{solo?: number, showBelow?: boolean, showHits?: boolean}} [opts]
  * @returns {FrameDraw}
  */
 export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
@@ -459,7 +460,7 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
     for (let k = ly.start[frame]; k < ly.start[frame + 1]; k++) {
       const b = ly.order[k], c = st[b], l = ly.box.label[b];
       if (c === BOX.HIT) {
-        if (solo || states.get(l) === 'some') out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
+        if (solo || states.get(l) === 'some' || (opts.showHits && mode === 'normal')) out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
       } else if (c === BOX.BELOW && opts.showBelow) {
         out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
       }

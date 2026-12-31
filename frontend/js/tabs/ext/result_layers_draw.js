@@ -42,16 +42,19 @@ export function labelPips(ev, layers, label, color) {
  * @param {number} o.mask layers that are shown @param {number} o.frame position in the frames of the recording
  * @param {'normal' | 'solo' | 'diff'} o.mode @param {number} [o.solo] @param {Selection | null} o.sel
  * @param {(label: number) => {center: number[], size: number[], yaw: number}} o.labelBox
+ * @param {boolean} [o.gt] the labels and their marks @param {boolean} [o.pred] the boxes of the models and what they found
  * @param {(i: number) => string} o.color @param {(i: number) => number[] | undefined} o.dash @param {'dark' | 'light'} o.theme
  */
-export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme }) {
+export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme, gt = true, pred = true }) {
   /** @type {any[]} */ const bev = [];
   /** @type {any[]} */ const boxes = [];
   /** @type {any[]} */ const cam = [];
   /** @type {Mark[]} */ const marks = [];
   const shown = mode === 'solo' && solo !== undefined ? 1 << solo : mask;
   const layers = bitsOf(shown), g = set.labels, ink = NEUTRAL[theme];
-  const draw = frameDraw(set, ev, mask, frame, mode, { solo });
+  // one model: its boxes beside the labels. Several: where all agree only the label is drawn, or their boxes when the labels are off
+  const draw = frameDraw(set, ev, mask, frame, mode, { solo, showHits: layers.length === 1 || !gt });
+  if (!pred) draw.boxes = [];
   const away = (/** @type {boolean} */ mine) => (sel && !mine ? 0.3 : 1);
 
   /** @param {{center: number[], size: number[], yaw: number}} b @param {string} stroke @param {any} look */
@@ -78,10 +81,11 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
   if (sel && sel.kind === 'label' && !labels.some((l) => l.label === sel.ref) && g.frame[sel.ref] === frame) labels.push(/** @type {any} */ ({ label: sel.ref, state: 'some' }));
   for (const l of labels) {
     const b = labelBox(l.label), mine = !!sel && sel.kind === 'label' && sel.ref === l.label, a = away(mine);
-    const quiet = !loud(l) && !mine;
-    const under = l.state === 'some' && !mine;         // a soft wide band, so that the line of the model on it keeps its hue and dash
+    if (!gt && !mine) continue;
+    const quiet = (!loud(l) || !pred) && !mine;
+    const under = l.state === 'some' && !mine && pred;         // a soft wide band, so that the line of the model on it keeps its hue and dash
     put(b, withAlpha(ink, (quiet ? 0.5 : under ? 0.34 : 0.85) * a), { width: quiet ? 1.2 : under ? 4.4 : mine ? 1.4 : 2.2, selected: mine, dash: l.state === 'open' ? [4, 4] : undefined, pick: { type: 'layer', label: l.label }, priority: mine ? 2 : 0, heading: true, camera: quiet ? 1 : 0.8 });
-    marks.push({ ...b, pips: labelPips(ev, layers, l.label, color), cross: null, slash: l.state === 'none' && layers.length > 0, quiet, alpha: a });
+    if (pred) marks.push({ ...b, pips: labelPips(ev, layers, l.label, color), cross: null, slash: l.state === 'none' && layers.length > 0, quiet, alpha: a });
   }
 
   // ---------------------------------------------------------------- boxes of the models
@@ -112,7 +116,7 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
   }
 
   // ---------------------------------------------------------------- the selected object: the box of every model, also those under the limit
-  if (sel) {
+  if (sel && pred) {
     const facts = pairFacts(set, ev, frame, sel.kind === 'label' ? { label: sel.ref } : { cluster: sel.ref });
     const members = facts.members.filter((m) => hasBit(shown, m.layer) && set.layers[m.layer].box.frame[m.box] === frame);
     const pick = sel.kind === 'label' ? { type: 'layer', label: sel.ref } : { type: 'layer', cluster: sel.ref };

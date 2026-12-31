@@ -86,6 +86,7 @@ const pr = (row) => [row.tp, row.fn, row.fp];
 export async function register(base) {
   const L = await import(base + 'js/tabs/ext/result_layers_logic.js');
   const S = await import(base + 'js/tabs/ext/result_layers_strip.js');
+  const D = await import(base + 'js/tabs/ext/result_layers_draw.js');
   const mk = () => L.makeLayerSet(fixture(), INFOS);
 
   describe('result layers: layer set', () => {
@@ -297,6 +298,18 @@ export async function register(base) {
       expect(d.boxes.map((b) => [b.layer, b.box, b.status])).toEqual([[0, 0, 0], [0, 2, 0], [0, 3, 1], [1, 0, 0], [1, 1, 0], [1, 2, 1], [2, 1, 0], [2, 2, 1]]);
       const shared = d.boxes.filter((b) => b.status === L.BOX.FALSE);
       expect(shared.every((b) => b.shared === 3 && b.mask === 7 && b.cluster === 100)).toBe(true);
+    });
+    it('GT and Predictions each on or off: with one model every box of it is drawn beside the labels, also the found ones', () => {
+      const set = mk(), ev = L.evaluate(set, LIM);
+      const at = (/** @type {number} */ mask, /** @type {any} */ o = {}) => D.buildScene({ set, ev, mask, frame: 0, mode: 'normal', sel: null, theme: 'light', labelBox: () => ({ center: [0, 0, 0], size: [4, 2, 1.6], yaw: 0 }),
+        color: () => '#112233', dash: () => undefined, ...o });
+      const n = (/** @type {any} */ s) => [s.draw.labels.length, s.draw.boxes.length, s.boxes.length, s.marks.length].join();
+      expect(n(at(1))).toBe('4,4,8,5');                                   // A in frame 0: 4 labels; found L0, L2, L8 and one false box
+      expect(n(at(1, { gt: false }))).toBe('4,4,4,1');                    // the boxes, and the mark of the false one
+      expect(n(at(1, { pred: false }))).toBe('4,0,4,0');
+      expect(n(at(1, { gt: false, pred: false }))).toBe('4,0,0,0');
+      expect(at(ALL).draw.boxes.some((/** @type {any} */ b) => b.label === 8)).toBe(false);              // all three agree: only the label
+      expect(at(ALL, { gt: false }).draw.boxes.filter((/** @type {any} */ b) => b.label === 8).length).toBe(3);
     });
     it('normal: a label missed by all is drawn as a label only; a false box of one layer has count 1', () => {
       const set = mk(), ev = L.evaluate(set, LIM), d = L.frameDraw(set, ev, ALL, 2, 'normal');
