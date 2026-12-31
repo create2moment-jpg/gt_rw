@@ -1027,7 +1027,7 @@ class NightForm(unittest.TestCase):
         lc = L.Launcher(root, own_pgid=-1)
         d = os.path.join(lc.runs_root(), "20260101_000008_63_overnight")
         os.makedirs(d)
-        want = {"mode": "rehearse", "store": "/res/my store", "data": "/data/set", "split": "TEST", "name": "set_a", "version": "14", "labels": "label_dyo", "run": "night", "base": "/res/facts", "runs": "resume"}
+        want = {"mode": "rehearse", "store": "/res/my store", "data": "/data/set", "split": "TEST", "name": "set_a", "version": "14", "labels": "label_dyo", "run": "night", "base": "/res/facts", "runs": "resume", "config": "config_a"}
         with open(os.path.join(d, "command.txt"), "w", encoding="utf-8") as f:
             f.write("".join(f"# {n}={want[g]}\n" for g, n in LC.RUN_FACTS["overnight"].items()) + "python -I -B /ws/tools/sensor_state/overnight.py --rehearse\n")
         shutil.copy(os.path.join(WS, "commands", "63_overnight.sh"), os.path.join(root, "commands"))
@@ -1075,7 +1075,7 @@ class NightForm(unittest.TestCase):
             m = LC.RUN_FACTS_LINE["scene_facts"].search(line)
             assert m
             self.assertEqual((m["version"], m["labels"], m["sequences"]), ("14", labels, ""))
-        old = "".join(f"# {n}=x\n" for g, n in LC.RUN_FACTS["overnight"].items() if g not in ("labels", "base", "runs"))
+        old = "".join(f"# {n}=x\n" for g, n in LC.RUN_FACTS["overnight"].items() if g not in ("labels", "base", "runs", "config"))
         m = LC.RUN_FACTS_LINE["overnight"].search(old)
         assert m
         self.assertIsNone(m["labels"])

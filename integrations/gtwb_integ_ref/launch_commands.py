@@ -774,7 +774,7 @@ BY_ID = {c.id: c for c in CATALOG}
 RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data": "FACTS_DATA", "split": "FACTS_SPLIT",
                              "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION", "labels": "FACTS_LABELS"},
              "overnight": {"mode": "NIGHT_MODE", "store": "NIGHT_STORE", "data": "NIGHT_DATA", "split": "NIGHT_SPLIT",
-                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME", "base": "NIGHT_BASE", "runs": "NIGHT_RUNS"},
+                           "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME", "base": "NIGHT_BASE", "runs": "NIGHT_RUNS", "config": "NIGHT_CONFIG"},
              "take_run": {"mode": "TAKE_MODE", "from": "TAKE_FROM", "store": "TAKE_STORE", "run": "TAKE_RUN", "base": "TAKE_BASE"}}
 # the same names from command.txt of a run started in a terminal: the command line of 64_scene_facts.sh (in its order), and the
 # "# NIGHT_..." lines 63_overnight.sh writes there (its settings are environment variables, not arguments)
@@ -782,7 +782,7 @@ RUN_FACTS_LINE = {
     "scene_facts": re.compile(
         r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
         r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) (?:--labels (?P<labels>\S+) )?--sequences (?P<sequences>.*?) ?--groups "),
-    "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g in ("labels", "base", "runs") else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
+    "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g in ("labels", "base", "runs", "config") else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
     "take_run": re.compile(r"take_run\.py --mode (?P<mode>take|match) --run (?P<run>\S+) --store (?P<store>.+?) --base (?P<base>.+?) --from (?P<from>.*?) ?--python "),
 }
 

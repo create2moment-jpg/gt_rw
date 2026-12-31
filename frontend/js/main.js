@@ -14,6 +14,7 @@ import { badgeState } from './tabs/update_logic.js';
 import { meters as loadMeters, details as loadDetails } from './core/meters.js';
 import { frameList, stepFrame, modelInfo, normalizeNav } from './core/frameIndex.js';
 import { reloadData, firstFrameOf, createRunPicker } from './core/reload.js';
+import { createNightMenu } from './tabs/ext/night_menu.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
 import { tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
@@ -321,7 +322,12 @@ async function boot() {
   };
 
   const pickRun = createRunPicker({ data, store });      // known manifest: the frame is corrected in the same update; the latest pick wins
-  runSel.addEventListener('change', () => { pickRun(runSel.value || null); });
+  const nights = createNightMenu(ctx, () => updateTopbar());
+  runSel.addEventListener('change', () => {
+    if (nights.open(runSel.value)) runSel.value = store.getState().run || '';      // the run on screen stays
+    else pickRun(runSel.value || null);
+  });
+  runSel.addEventListener('pointerenter', () => { void nights.refresh(); });       // a night that ended meanwhile
   runBSel.addEventListener('change', () => store.set({ runB: runBSel.value || null }));
   seqSel.addEventListener('change', () => store.set({ seq: seqSel.value || null }));
   /** Sequence by position: -1 / +1 = previous / next (wraps), 0 = a random other one. @param {number} d */
@@ -368,14 +374,19 @@ async function boot() {
 
   /**
    * @param {HTMLSelectElement} sel
-   * @param {Array<{value: string, label: string, disabled?: boolean}>} opts
+   * @param {Array<{value: string, label: string, disabled?: boolean, group?: string}>} opts  those of one group follow each other
    * @param {string | null} value
    */
   const fillSelect = (sel, opts, value) => {
-    const sig = opts.map((o) => `${o.value}|${o.label}|${o.disabled ? 1 : 0}`).join(';');
+    const sig = opts.map((o) => `${o.value}|${o.label}|${o.disabled ? 1 : 0}|${o.group || ''}`).join(';');
     if (sel.dataset.sig !== sig) {
       clear(sel);
-      for (const o of opts) sel.append(h('option', { value: o.value, disabled: o.disabled || false }, o.label));
+      /** @type {HTMLElement} */ let into = sel;
+      for (const o of opts) {
+        if (!o.group) into = sel;
+        else if (into === sel || into.getAttribute('label') !== o.group) sel.append(into = h('optgroup', { label: o.group }));
+        into.append(h('option', { value: o.value, disabled: o.disabled || false }, o.label));
+      }
       sel.dataset.sig = sig;
     }
     sel.value = value ?? '';
@@ -388,7 +399,10 @@ async function boot() {
       if (r.source_kind === 'original') return { value: r.run_id, label: `Original data · ${r.run_id.replace(/^original\./, '')} (read only)` };
       return { value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : (cfg ? `${r.run_id} — ${cfg}` : r.run_id) + radarKLabel(r), disabled: !!r.error };
     });
-    fillSelect(runSel, runOpts.length ? runOpts : [{ value: '', label: 'no runs' }], s.run);
+    const night = nights.options();
+    const isData = (/** @type {{value: string}} */ o) => o.value.startsWith('original.');
+    const grouped = !night.length ? runOpts : [...night, ...runOpts.filter(isData).map((o) => ({ ...o, group: 'Original data' })), ...runOpts.filter((o) => !isData(o)).map((o) => ({ ...o, group: 'Captures of a few sequences' }))];
+    fillSelect(runSel, grouped.length ? grouped : [{ value: '', label: 'no runs' }], s.run);
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
     const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x, /** @type {number} */ i) => ({ value: x.id, label: `#${i + 1} ${x.name ? `${x.id} · ${x.name}` : x.id}` })) : [];
     fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
@@ -521,6 +535,7 @@ async function boot() {
   // ensureValid also defaults run B once to another valid run (handy for Compare / Overview deltas).
   await ensureValid();
   updateTopbar();
+  void nights.refresh();
 
   // ---------------- navigation + tabs ----------------
   // Sidebar: sections (registry SECTIONS) with a small header each, collapsible (remembered in this browser; the

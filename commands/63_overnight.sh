@@ -113,8 +113,8 @@ start_run
 case "$_flag" in "") _what=night ;; *) _what="${_flag#--}" ;; esac
 {
   printf '# NIGHT_MODE=%s\n# NIGHT_STORE=%s\n# NIGHT_DATA=%s\n# NIGHT_SPLIT=%s\n' "$_what" "${NIGHT_STORE:-}" "$NIGHT_DATA" "${NIGHT_SPLIT:-TEST}"
-  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n# NIGHT_BASE=%s\n# NIGHT_RUNS=%s\n' \
-    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}" "${NIGHT_BASE:-}" "${NIGHT_RUNS:-}"
+  printf '# NIGHT_DATASET_NAME=%s\n# NIGHT_DATASET_VERSION=%s\n# NIGHT_LABELS=%s\n# NIGHT_RUN_NAME=%s\n# NIGHT_BASE=%s\n# NIGHT_RUNS=%s\n# NIGHT_CONFIG=%s\n' \
+    "${NIGHT_DATASET_NAME:-dyo_ground_truth}" "${NIGHT_DATASET_VERSION:-14}" "${NIGHT_LABELS:-auto}" "${NIGHT_RUN_NAME:-night}" "${NIGHT_BASE:-}" "${NIGHT_RUNS:-}" "${NIGHT_CONFIG:-}"
 } >> "$RUN_DIR/command.txt"
 if [ "$_flag" = "--tune" ]; then
   echo "+ python tools/sensor_state/tune.py" | tee -a "$LOG"
