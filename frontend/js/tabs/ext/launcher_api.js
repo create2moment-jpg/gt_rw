@@ -59,6 +59,15 @@ export class LauncherApi {
   stop(run) { return this.call('POST', 'stop', { run }); }
   /** @param {string} job */
   dismissJob(job) { return this.call('POST', 'dismiss_job', { job }); }
+  /** What each overnight run evaluated and where it is: {nights: {name: {folder, recordings, evaluated, left_out, frames, boxes, models, can_delete, why}}} */
+  nights() { return this.call('GET', 'nights'); }
+  /** The results folder of a night to the trash beside it; first with dryRun: its size. @param {string} run @param {boolean} [dryRun] */
+  nightTrash(run, dryRun = true) { return this.call('POST', 'night_trash', { run, dry_run: dryRun }); }
+  /** @param {string} run @param {string} trashId */
+  nightRestore(run, trashId) { return this.call('POST', 'night_restore', { run, trash_id: trashId }); }
+  nightTrashList() { return this.call('GET', 'night_trash'); }
+  /** Without a token the preview. @param {string} [confirm] */
+  nightTrashEmpty(confirm) { return this.call('POST', 'night_trash_empty', confirm ? { confirm } : {}); }
   processes() { return this.call('GET', 'processes'); }
   stopStale() { return this.call('POST', 'processes/stop_stale', {}); }
   /** @param {string} run @param {string} capture */

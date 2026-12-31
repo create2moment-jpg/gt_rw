@@ -29,6 +29,11 @@ Routes
   GET  run_values?run=<name>       the options a run was started with -> {"run", "command", "values"}, to put them into
                                    the form; same gate and guard as the setups
   POST delete                      {"runs": [...], "include_data": false, "dry_run": true} -> what is / would be removed
+  GET  nights                      what each overnight run evaluated, its results folder, and whether it can be deleted
+  GET  night_trash                 the trashed results folders of nights
+  POST night_trash                 {"run", "dry_run": true} -> its size; dry_run false: moved to _trash beside it -> "trash_id"
+  POST night_restore               {"run", "trash_id"} -> moved back
+  POST night_trash_empty           {} -> preview with "token"; {"confirm": token} -> deleted for good
   GET  browse_roots                the folders the file browser may show (env.local.sh and recent values, the
                                    model.checkpoint_roots setting, home, artifacts/) -> {"allowed", "roots", ...}
   GET  browse?path=<abs>&sort=&dir=&q=&only=&hidden=&offset=&limit=
@@ -84,7 +89,7 @@ def launch_allowed(app) -> tuple[bool, str]:
     return True, ""
 
 
-BROWSE_ROUTES = ("browse_roots", "browse", "checkpoints")
+BROWSE_ROUTES = ("browse_roots", "browse", "checkpoints", "nights", "night_trash")
 SETUPS_ROUTES = ("setups", "setups/pin", "setups/forget", "setups/import")   # paths of Recent setups: same guard
 VALUES_ROUTES = ("run_values",)                                              # the options of a run hold paths too
 
@@ -202,6 +207,11 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
                 if "facts" in r:
                     r["facts"] = {"mode": r["facts"].get("mode", "")}
         return out
+    if route in ("nights", "night_trash") and read:   # names folders of the model machine: the same gate as the file browser
+        ok, why = browse_allowed(app)
+        if not ok:
+            raise Forbidden(why)
+        return lc.nights() if route == "nights" else lc.night_trash_list()
     if route == "run_values" and read:
         ok, why = browse_allowed(app)
         if not ok:
@@ -270,6 +280,13 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
             raise Forbidden("deleting runs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
         return lc.delete(b.get("runs") or [], include_data=b.get("include_data") is True,
                          dry_run=b.get("dry_run") is not False)
+    if route in ("night_trash", "night_restore", "night_trash_empty"):   # results folders of nights (night_results.py)
+        if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+            raise Forbidden("deleting results needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
+        run = str(b.get("run") or "")
+        if route == "night_trash":
+            return lc.night_trash(run, dry_run=b.get("dry_run") is not False)
+        return lc.night_restore(run, str(b.get("trash_id") or "")) if route == "night_restore" else lc.night_trash_empty(str(b.get("confirm") or ""))
     if route == "dismiss_job":  # in-memory only; same guard as delete
         if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
             raise Forbidden("dismissing jobs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")

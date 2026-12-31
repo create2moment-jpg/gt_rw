@@ -216,6 +216,29 @@ export async function register(base) {
       });
     });
 
+    it('results of nights in the trash get their own card; they are deleted only after the confirmation, with the token of the preview', async () => {
+      const item = { trash_id: '2026_12_31_185800__20270101T080000', run: 'n1', folder: '/results/2026_12_31_185800', bytes: 4000, complete: true, trashed: '2027-01-01T08:00:00Z' };
+      /** @type {Array<[string, string]>} */ const posts = [];
+      await withTab((u, o) => {
+        if (!u.includes('/night_')) return jsonRes(DOC);
+        if (!o || o.method !== 'POST') return jsonRes({ items: [item], count: 1, bytes: 4000 });
+        posts.push([u, o.body]);
+        return jsonRes(JSON.parse(o.body).confirm ? { deleted: 1, bytes: 4000, failed: [] } : { items: [item], count: 1, bytes: 4000, complete: true, token: 'tok2' });
+      }, async (root) => {
+        await wait(() => (root.textContent || '').includes('Trash: results of nights'));
+        expect(root.textContent).toContain('2026_12_31_185800');
+        button(root, 'Delete for good').click();
+        await wait(() => !!root.querySelector('dialog[open]'));
+        const dlg = /** @type {Element} */ (root.querySelector('dialog'));
+        expect(dlg.textContent).toContain('results of 1 overnight run (4.0 KB): 2026_12_31_185800');
+        expect(posts.map((p) => p[1])).toEqual(['{}']);
+        button(dlg, 'Delete 1 for good').click();
+        await wait(() => posts.length > 1);
+        expect(posts[1]).toEqual(['/api/x/launcher/night_trash_empty', '{"confirm":"tok2"}']);
+        await wait(() => !root.querySelector('dialog[open]'));
+      });
+    });
+
     it('a backend refusal is shown, not swallowed, and the tab says when the add-on is switched off', async () => {
       await withTab(() => jsonRes({ error: { code: 'not_found', message: 'storage is switched off (setting storage.enabled)' } }, 404), async (root) => {
         await wait(() => (root.textContent || '').includes('switched off'));

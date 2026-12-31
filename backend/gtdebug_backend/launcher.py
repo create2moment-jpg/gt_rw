@@ -33,6 +33,7 @@ from typing import Any
 from . import launcher_browse as B
 from . import launcher_memory as M
 from . import launcher_stop as ST
+from . import night_results as NR
 from . import plugins, procrun
 from . import replay_presets as RP
 from .paths_page import variables as PV
@@ -851,6 +852,47 @@ class Launcher:
         written = getattr(commands_data(), "written_store", None)
         facts = self._run_facts(command_id, {"command": command_id, "params": params})
         return _real(written(command_id, facts)) if written is not None and facts is not None else ""
+
+    def _night_folders(self) -> list[tuple[str, str]]:
+        """(run, the results folder it says it wrote) of the overnight runs, newest first."""
+        return [(str(r["name"]), str(r["facts"]["folder"])) for r in self.runs(limit=500)["runs"]
+                if r.get("command") == "overnight" and (r.get("facts") or {}).get("folder") and not r.get("is_workbench")]
+
+    def _night_folder(self, run: str) -> str:
+        folder = next((f for name, f in self._night_folders() if name == run), "")
+        if not folder:
+            raise NotFound(f"no overnight run {run!r} with a results folder of its own")
+        return folder
+
+    def _night_refusal(self, folder: str, live: set[str]) -> str:
+        return "it is running: stop it first" if _real(folder) in live else NR.refusal(folder)
+
+    def _live_nights(self) -> set[str]:
+        return {_real(r["facts"]["folder"]) for r in self.runs(limit=500)["runs"] if r["status"] in ("running", "stopping") and (r.get("facts") or {}).get("folder")}
+
+    def nights(self) -> dict[str, Any]:
+        """What each overnight run has evaluated and where it is, and whether it can go to the trash."""
+        live, out = self._live_nights(), {}
+        for name, folder in self._night_folders():
+            why = self._night_refusal(folder, live)
+            out[name] = {**NR.summary(folder), "can_delete": not why, "why": why}
+        return {"nights": out}
+
+    def night_trash(self, run: str, dry_run: bool = True) -> dict[str, Any]:
+        folder = self._night_folder(run)
+        if why := self._night_refusal(folder, self._live_nights()):
+            raise BadRequest(why)
+        return {"run": run, **NR.trash(folder, dry_run)}
+
+    def night_restore(self, run: str, trash_id: str) -> dict[str, Any]:
+        return NR.restore(self._night_folder(run), trash_id)
+
+    def night_trash_list(self) -> dict[str, Any]:
+        items = NR.listing(self._night_folders())
+        return {"items": items, "count": len(items), "bytes": sum(x["bytes"] for x in items)}
+
+    def night_trash_empty(self, confirm: str = "") -> dict[str, Any]:
+        return NR.empty(self._night_folders(), confirm)
 
     def _store_in_use(self, store: str) -> str | None:
         """The live run that writes to this results store (its name, else its title); a second one would share its work files."""

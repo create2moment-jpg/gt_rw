@@ -7,6 +7,7 @@
  */
 import { h, clear, isAbortError } from '../../core/util.js';
 import { card, empty, errorBox, loading, badge, toast } from '../../components/ui.js';
+import { LauncherApi } from './launcher_api.js';
 import { StorageApi } from './storage_api.js';
 import { mountResultsStore } from './storage_results.js';
 import { PARTS, ageText, breakdown, diskView, emptyConfirm, locationRows, rowActions, runRows, scanText, sizeText, slimConfirm, sortRows } from './storage_logic.js';
@@ -26,6 +27,8 @@ export function mount(root, ctx) {
   /** @type {ReturnType<typeof setTimeout> | null} */ let timer = null;
   /** @type {AbortController | null} */ let ctl = null;
   let disposed = false;
+  const launcher = new LauncherApi(ctx.client.base || '');
+  /** @type {{items: any[], count: number, bytes: number} | null} results of nights in their own trash; null = not known here */ let nights = null;
 
   const top = h('div', null), resultsHost = h('div', null), body = h('div', null);        // the card in the middle keeps its state when the rest is drawn again
   const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'st-dialog', 'aria-label': 'Confirm' }));
@@ -134,6 +137,26 @@ export function mount(root, ctx) {
       { subtitle: `${t.count} item(s), ${sizeText(t.bytes)}`, actions: [h('button', { class: 'btn btn-sm rs-danger', type: 'button', disabled: !t.count, onclick: () => { emptyTrash(); } }, 'Empty trash…')] });
   };
 
+  /** Results of nights lie beside their results folder, so they have a trash of their own; the card is there only when something is in it. */
+  const nightTrashCard = () => {
+    const t = nights;
+    if (!t || !t.count) return null;
+    const list = h('div', { class: 'st-trash' }, t.items.map((i) => h('div', { class: 'st-trash-row', title: i.folder }, h('b', { class: 'mono' }, i.folder.split(/[\\/]/).pop()), ` ${sizeText(i.bytes)} · trashed ${ageText(i.trashed)} `,
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { act(async () => { await launcher.nightRestore(i.run, i.trash_id); await loadNights(); }, 'Results restored'); } }, 'Restore'))));
+    return card('Trash: results of nights', [list, h('div', { class: 'hint' }, 'The boxes and scores of these overnight runs. Emptying deletes them for good: getting them back means a new GPU run.')],
+      { subtitle: `${t.count} item(s), ${sizeText(t.bytes)}`, actions: [h('button', { class: 'btn btn-sm rs-danger', type: 'button', onclick: () => { emptyNights(); } }, 'Delete for good…')] });
+  };
+
+  async function emptyNights() {
+    let p;
+    try { p = await launcher.nightTrashEmpty(); } catch (e) { toast(msg(e), 'error'); return; }
+    if (!p.count) { nights = p; draw(); return; }
+    if (!p.complete) { toast('The size could not be measured completely: nothing can be deleted now.', 'warn'); return; }
+    const names = p.items.map((/** @type {any} */ i) => i.folder.split(/[\\/]/).pop()).join(', ');
+    confirmDialog('Delete these results for good?', `Permanently delete the results of ${p.count} overnight run${p.count === 1 ? '' : 's'} (${sizeText(p.bytes)}): ${names}? This cannot be undone.`, `Delete ${p.count} for good`,
+      () => act(async () => { const r = await launcher.nightTrashEmpty(p.token); await loadNights(); if (r.failed.length) throw new Error(`Not deleted: ${r.failed.join('; ')}`); }, 'Results deleted'));
+  }
+
   const locationsCard = () => {
     const rows = locationRows(doc && doc.inventory);
     const list = h('div', { class: 'st-locs' });
@@ -168,7 +191,7 @@ export function mount(root, ctx) {
     if (failure) { body.append(errorBox(failure, () => { load(); })); return; }
     if (!doc) { body.append(loading('Reading the storage inventory')); return; }
     top.append(headCard());
-    body.append(runsCard(), checkpointCard(), trashCard(), locationsCard());
+    body.append(runsCard(), checkpointCard(), trashCard(), ...[nightTrashCard()].filter((c) => !!c), locationsCard());
   }
 
   function follow() {
@@ -192,11 +215,20 @@ export function mount(root, ctx) {
     follow();
   }
 
+  /** Apart from load(): the folders are measured now, which takes its time on a slow disk. */
+  async function loadNights() {
+    const got = await launcher.nightTrashList().catch(() => null);      // refused, or an older server: no card
+    if (disposed) return;
+    nights = got;
+    if (doc && !dialog.open) draw();
+  }
+
   async function startScan() {
     try { await api.scan(); } catch (e) { toast(msg(e), 'error'); }
     await load();
   }
 
+  void loadNights();
   (async () => {
     await load();
     if (!disposed && !failure && doc && doc.scan && doc.scan.state === 'idle') startScan();     // the first visit measures once
