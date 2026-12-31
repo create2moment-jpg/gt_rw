@@ -76,7 +76,7 @@ Order: first look at how busy the GPU is **in training**. If it waits there too,
 
 ## The whole chain and a better design (2026-12-31)
 
-Status: design, nothing built. Numbers marked *est.* are calculated from Tune's table (worklog/speed_a6000.md), not measured.
+Status: step 1 built 2026-12-31 (`NIGHT_LEAN`, `tools/sensor_state/lean_run.py`; on the development PC, CPU tensors, the project's saver went from 12.2 to 1.9 ms per 100 boxes with the same boxes); not measured on the A6000 yet. Numbers marked *est.* are calculated from Tune's table (worklog/speed_a6000.md), not measured.
 
 **A night of 340 recordings (about 20400 frames) today:** predictions about 23 min (15 frames/s), start-ups about 24 min (14 x 1m45s), and on top the ends of recordings that the loader dropped, again with batch 1.
 
@@ -100,3 +100,13 @@ The main process is alone at the bottom; the other three are level at three to f
 
 **Estimated:** steps 1 and 2 at 40 frames/s: about 9 min predictions + 7 min starts, instead of about 47.
 **Rules:** each step has a switch, is applied from our side without changing the project, and must give the same boxes as before on a rehearsal. One change, one measurement.
+
+**What else the main process does per frame** (Fable read the code on 2026-12-31; sizes are guesses):
+
+| What | Guess | State |
+|---|---|---|
+| Two `.npz` files per frame, for the project's metrics only (`NumpyBevBox3DSaver`) | 5 to 12 ms | left out with `NIGHT_LEAN` |
+| Radar voxeliser: a loop per frame and radar with several waits for the GPU (`pypillars_voxelizer.py:463`, `radar_pypillars_voxelizer.py:161`) | 3 to 8 ms | open: part of the model, only after a measurement on the A6000, with a check that old and new mask are equal |
+| Rest of the box saver (a dict per box) | 1 to 2 ms | open, small |
+
+About 18 ms per frame are real work of the GPU, which no change here removes: about 55 frames/s at most.

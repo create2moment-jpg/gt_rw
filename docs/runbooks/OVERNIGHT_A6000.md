@@ -84,6 +84,10 @@ the evaluation up (disk, processor, GPU) and saves the fastest number of loader 
 (`NIGHT_WORKERS`) is on auto, and says so in its log. It takes at most `NIGHT_TUNE_MINUTES` (90; with 40 the most important trials are done), needs no results folder and works in a temporary one.
 It never changes the model, its thresholds or the batch; batch 24, batch 1, copying ahead (`NIGHT_COPY_AHEAD=1`) and two evaluators at once are only advice. The table is `report/tuning.txt` in the run folder.
 
+**Lighter main process** (`NIGHT_LEAN`, on by default): the evaluator's main process was the limit on the A6000. The boxes of a batch are now copied from the GPU at once instead of value by value, and
+the project's metrics are not updated in every batch when nobody wants them. The boxes are the same (tested with the project's own saver). `LEAN:` lines in the evaluator log say what is on. Off = exactly as
+the project has it, to compare. **Fewer starts:** for a new night *Recordings per evaluator run* = 100 needs 4 starts for 340 recordings instead of 14.
+
 **Read ahead into RAM** (`NIGHT_READ_AHEAD`: auto, 1, 0): while the GPU computes one part, the files of the next one are read into free memory; 30 GB stay free. Only speed, the predictions
 stay the same. auto = on when Tune (this version or later) measured that the disk is the limit. The log says per part how much was read, how fast, and how much was ready when the part began. If something
 is missing it switches itself off with the reason, and the night goes on.

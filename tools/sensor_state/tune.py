@@ -235,6 +235,7 @@ def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, ro
             (cdir / "dump").mkdir()
             cmd = OV.evaluate_command(s, hashes[i * share:(i + 1) * share], str(cdir / "out"), str(cdir / "dump"), s.checkpoints[0][1], t.batch, t.workers)
             env = {**OV.eval_env(s), BM.ENV_OUT: str(cdir / "marks.txt")}
+            cmd = OV.lean(s, cmd, env)
             ended[i] = n.run_proc([*cmd[:2], str(Path(BM.__file__).resolve()), *cmd[2:]], cdir / "log.txt", env=env, cwd=cdir, timeout_s=limit_s, watch=meters[i].tick if i else look,
                                   enough=lambda: over.is_set() or found() is not None or OV.saver_finished(cdir / "dump"))
         except OSError as exc:

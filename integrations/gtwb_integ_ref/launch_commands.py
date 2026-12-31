@@ -502,7 +502,8 @@ CATALOG: tuple[Command, ...] = (
                    help="the training the checkpoint is from (Azure ML job name). It is noted with the results. Empty = a file of your own, below"),
              Param("NIGHT_BATCH", "Batch (recordings at once)", "int", "8"),
              Param("NIGHT_CHUNK", "Recordings per evaluator run", "int", "25", when="NIGHT_MODE!=tune",
-                   help="rounded to a multiple of the batch; a crash costs one chunk"),
+                   help="each run starts the evaluator again (1 to 2 minutes). For a new night with many recordings 100 saves most of these starts; a crash then costs up to 100 recordings. "
+                        "A night that goes on must keep its number. Rounded to a multiple of the batch"),
              Param("NIGHT_LABELS", "Labels", "choice", "auto", choices=LABELS, labels=LABEL_NAMES,
                    help="which labels count as the truth. Automatic takes what the dataset has (the log says which); with both, the ground truth labels"),
              Param("NIGHT_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth",
@@ -516,6 +517,9 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_WORKERS", "Loader processes", "parallel", "auto", choices=PARALLEL_CHOICES, advanced=True,
                    help="they read and decode the data for the GPU. auto = as Tune found for this machine, config and dataset; without a tuning half of the processor threads, at most 12. "
                         "A number also counts for the build of the scene facts"),
+             Param("NIGHT_LEAN", "Lighter main process", "bool", "1", advanced=True,
+                   help="on (default): the boxes of a batch are copied from the GPU at once instead of value by value, and metrics nobody reads are not updated. The boxes stay the same. "
+                        "Off: the evaluator exactly as the project has it, to compare"),
              Param("NIGHT_READ_AHEAD", "Read ahead into RAM", "choice", "auto", choices=("auto", "1", "0"), advanced=True, when="NIGHT_MODE!=tune",
                    labels=("Automatic: when Tune found that the disk is the limit", "On", "Off"),
                    help="while the GPU computes one part, the files of the next one are read into free memory (30 GB stay free). The results stay the same. The log says how much was ready in time"),

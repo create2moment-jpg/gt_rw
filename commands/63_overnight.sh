@@ -26,6 +26,7 @@
 #   NIGHT_BATCH           recordings per forward (default 8)       NIGHT_CHUNK  recordings per evaluator run (default 25, rounded to a multiple of the batch)
 #   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator (auto: as --tune found, else half of the processor threads, at most 12)
 #                         and processes of the facts
+#   NIGHT_LEAN            1 (default): boxes copied from the GPU at once, no unused metrics per batch | 0: the evaluator as the project has it. Speed only
 #   NIGHT_READ_AHEAD      auto (default: when --tune found that the disk is the limit) | 1: the files of the next part are read into free memory | 0: never. Speed only
 #   NIGHT_COPY_AHEAD      auto (default: as the project does it) | 1: the next batch is copied to the GPU while the one before is worked on | 0: never. Speed only
 #   NIGHT_TUNE_MINUTES    --tune: the longest time for all trials together (default 90; 40 is enough for the most important ones)

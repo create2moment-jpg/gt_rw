@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the
 import debug_text as DT  # pyrefly: ignore[missing-import]
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
+import lean_run as LR  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
 import night_tuning as NT  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
@@ -88,6 +89,7 @@ class Settings:
     workers: str = "auto"
     read_ahead: str = "auto"  # files of the next part into the free memory: auto (when Tune found that the disk is the limit) | 0 | 1. Speed only
     slow_disk: bool = False  # from the saved tuning
+    lean: bool = True  # less work in the main process of the evaluator (lean_run.py). Speed only
     copy_ahead: str = "auto"  # copy batches to the GPU ahead: auto (as the project does it) | 0 | 1
     tuned_workers: int = 0  # from the saved tuning (``use_tuning``), 0 = none. Speed only: neither is part of ``signature`` or ``asked_key``
     tuning: str = ""  # what the log says about the saved tuning
@@ -161,6 +163,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.read_ahead = _env("NIGHT_READ_AHEAD", "auto") or "auto"
     if s.read_ahead not in ("auto", "0", "1"):
         raise SystemExit("NIGHT_READ_AHEAD must be auto, 0 or 1")
+    s.lean = _env("NIGHT_LEAN", "1") in ("1", "yes", "on")
     s.run_name = _env("NIGHT_RUN_NAME", s.run_name)
     s.runs = _env("NIGHT_RUNS")
     if s.runs not in ("", "resume", "new"):
@@ -540,6 +543,14 @@ def evaluate_command(s: Settings, hashes: list[str], out_dir: str, dump_dir: str
     if s.input_folder:
         cmd += ["--input_folder", s.input_folder]
     return [*cmd, "--overrides", *evaluate_overrides(s, hashes, dump_dir, ckpt, batch, workers, fill), *copy_override(s)]
+
+
+def lean(s: Settings, cmd: list[str], env: dict[str, str]) -> list[str]:
+    """The command with less work in the main process (``Settings.lean``)."""
+    if not s.lean:
+        return cmd
+    env[LR.ENV] = LR.BOXES if s.project_metrics else f"{LR.BOXES},{LR.METRICS}"
+    return [*cmd[:2], str(Path(LR.__file__).resolve()), *cmd[2:]]
 
 
 def eval_env(s: Settings) -> dict[str, str]:
@@ -1325,6 +1336,7 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     dump.mkdir(parents=True)
     cmd = evaluate_command(s, hashes, str(out), str(dump), ckpt, batch, workers or loader_workers(s), fill)
     env = eval_env(s)
+    cmd = lean(s, cmd, env)
     if profiled:
         cmd = [*cmd[:2], str(Path(PR.__file__).resolve()), *cmd[2:]]
         env[PR.ENV_OUT] = str(cdir / "profile.json")
@@ -1515,7 +1527,7 @@ def plan_block(n: Night, hashes: Sequence[str], parts: int) -> list[str]:
         ("config", s.config), *(("checkpoint", Path(path).name, name if len(s.checkpoints) > 1 else "") for name, path in s.checkpoints), ("dataset", s.dataset_name, f"version {s.dataset_version}"),
         ("split", s.split), ("cameras", s.cameras), ("recordings", len(hashes)), ("parts", parts, "for each model"), ("batch", s.batch, "batch_size_val"),
         ("loader processes", loader_workers(s), "num_workers_val" + (", chosen automatically" if s.workers == "auto" else "")), ("copy ahead", {"1": "on", "0": "off"}.get(s.copy_ahead, "as config"), "transfer_to_gpu"),
-        ("read ahead", {"1": "on", "0": "off"}.get(s.read_ahead, "on, Tune found a slow disk" if s.slow_disk else "off, Tune did not find a slow disk"), "into free memory"), ("lowest score", s.score_min), ("own metrics", "on" if s.project_metrics else "off", "of the project, on the CPU"), ("overrides", " ".join(s.extra) or "none")], end=True)
+        ("lighter main process", "on" if s.lean else "off", "boxes copied at once" + ("" if s.project_metrics else ", no metrics per batch")), ("read ahead", {"1": "on", "0": "off"}.get(s.read_ahead, "on, Tune found a slow disk" if s.slow_disk else "off, Tune did not find a slow disk"), "into free memory"), ("lowest score", s.score_min), ("own metrics", "on" if s.project_metrics else "off", "of the project, on the CPU"), ("overrides", " ".join(s.extra) or "none")], end=True)
 
 
 def part_block(s: Settings, title: str, recordings: int, batch: int, workers: int, fill: bool) -> list[str]:
