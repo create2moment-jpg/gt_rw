@@ -29,7 +29,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, needsText,
+  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, onlyChoice, needsText,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -422,6 +422,8 @@ export function mount(root, ctx) {
     }
     if (p.kind === 'bool') {
       input = h('input', { id, type: 'checkbox', role: 'switch', class: 'sx-switch', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
+    } else if (onlyChoice(p)) {
+      input = h('div', { id, class: 'lc-fixed' }, (p.labels && p.labels[0]) || p.choices[0]);
     } else if (p.kind === 'choice') {
       const cur = v[p.name] || p.default || '';
       const byRun = /** @type {any} */ (p).by_run;

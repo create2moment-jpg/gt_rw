@@ -109,10 +109,14 @@ _P_LOG = Param("RUN_LOG_LEVEL", "Log level", "choice", "debug", choices=("debug"
                help="what is written into the log. The buttons above the log choose what of it is shown")
 _P_HB = Param("HEARTBEAT_S", "Heartbeat seconds (0 = off)", "int", "30", advanced=True)
 # in sight where a run is long, under the advanced options of the short ones; not where no Python program is measured (tests/profiling/test_form.py)
-_P_PROF = Param("RUN_PROFILER", "Run time profiler", "bool", "0",
+_P_PROF = Param("RUN_PROFILER", "Run time profiler", "bool", "0", role="profile",
                 help="shows where the time goes: which functions work and what they wait for. The report is in the run's report files (list above the log); "
                      "the run gets a little slower")
 _P_PROF_ADV = replace(_P_PROF, advanced=True)
+_P_PROF_NIGHT = replace(_P_PROF, label="Profiling", kind="choice", default="basic", when="NIGHT_MODE!=tune", choices=("basic", "short", "full"), was=(("0", "basic"), ("1", "full")),
+                        labels=("Basic: speed, GPU use, start-up times", "Short: also which code takes the time (2 minutes)", "Full: the whole first part, and the build of the scene facts"),
+                        help="every run writes a report for the page Performance; this sets how much is in it. Basic costs no time. Short and Full look into the evaluator during the "
+                             "first part of this start; it is a little slower while they look. The predictions stay the same")
 
 _P_VSEQ = Param("VAL_SEQUENCES", "Sequences", "sequences", "1",
                 help="per data capture: a number (the first N sequences) or comma-separated names; time grows with "
@@ -514,9 +518,9 @@ CATALOG: tuple[Command, ...] = (
                         "on a finished night, starting again then only matches again, without the GPU"),
              Param("NIGHT_TUNE_MINUTES", "Longest time (minutes)", "int", "90", when="NIGHT_MODE=tune", min_value=1,
                    help="for all trials together. When it gets short, the less important trials are left out and named. 40 is enough for the most important ones"),
-             Param("NIGHT_TUNE_LOOK", "Run time profiler", "bool", "1", when="NIGHT_MODE=tune",
-                   help="on (default): the last step looks inside the evaluator with the best setting, and the page Performance shows which code takes the time. The trials before it "
-                        "run without the profiler, so their speeds stay true. Off: a few minutes shorter, without the functions"),
+             Param("NIGHT_TUNE_LOOK", "Profiling", "choice", "1", when="NIGHT_MODE=tune", role="profile", choices=("1",), labels=("Always on for Tune: its last step, about 2 minutes",),
+                   help="the last step looks inside the evaluator with the best setting, and the page Performance shows which code takes the time. The trials before it "
+                        "run without the profiler, so their speeds stay true."),
              Param("NIGHT_WORKERS", "Loader processes", "parallel", "auto", choices=PARALLEL_CHOICES, advanced=True,
                    help="they read and decode the data for the GPU. auto = as Tune found for this machine, config and dataset; without a tuning half of the processor threads, at most 12. "
                         "A number also counts for the build of the scene facts"),
@@ -534,7 +538,7 @@ CATALOG: tuple[Command, ...] = (
                    help="off (default): the evaluator ends when its predictions are written. On: it also calculates the project's metrics, often 10 minutes and more on the CPU "
                         "for every part. The workbench calculates its own from the predictions and does not read them"),
              Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True, when="NIGHT_MODE!=tune"), _P_LOG, _P_PY,
-             replace(_P_PROF, when="NIGHT_MODE!=tune"), _P_HB),
+             _P_PROF_NIGHT, _P_HB),
             _GPU, "hours",
             daily=True,
             goal="The whole test set in one job: facts, model results, matches and tables",

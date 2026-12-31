@@ -110,6 +110,7 @@ class Settings:
     input_folder: str = ""
     eval_data: str = ""
     extra: list[str] = field(default_factory=list)
+    profile_s: int = 0  # RUN_PROFILER=short: the profiler ends after so many seconds, the part goes on without it; 0 = it stays for the whole part
     profiler: bool = False  # RUN_PROFILER: note which stage of the evaluator costs the time, in the first part of this start (profile_run.py)
     project_metrics: bool = False  # let the evaluator calculate its own metrics after the predictions: minutes on the CPU for every part, and nothing here reads them
     plugin: str = "sensor_state_loomy"
@@ -141,6 +142,15 @@ def _int(name: str, default: int) -> int:
         return int(raw)
     except ValueError:
         raise SystemExit(f"{name} must be a whole number (got '{raw}')") from None
+
+
+def profiling() -> str:
+    """How much is measured: basic | short | full. The switch of the other commands (0 / 1) is understood too."""
+    level = _env("RUN_PROFILER", "basic").lower()
+    level = {"": "basic", "0": "basic", "no": "basic", "off": "basic", "1": "full", "yes": "full", "on": "full"}.get(level, level)
+    if level not in ("basic", "short", "full"):
+        raise SystemExit(f"RUN_PROFILER={level}: use basic, short or full")
+    return level
 
 
 def settings_from_env(rehearse: bool) -> Settings:
@@ -193,7 +203,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.extra = [x.strip() for x in _env("NIGHT_OVERRIDES").split(";") if x.strip()]
     s.project_metrics = _env("NIGHT_PROJECT_METRICS", "0") in ("1", "yes", "on")
     s.profile = _env("NIGHT_PROFILE", s.profile)
-    s.profiler = _env("RUN_PROFILER", "0") in ("1", "yes", "on")
+    s.profiler, s.profile_s = profiling() != "basic", PR.SHORT_S if profiling() == "short" else 0
     s.cameras = _env("NIGHT_CAMERAS", s.cameras)
     s.ss_python = _env("NIGHT_SS_PYTHON", sys.executable)
     s.eval_python = _env("NIGHT_EVAL_PYTHON", s.ss_python)
@@ -405,7 +415,7 @@ class Night:
 def facts_profile() -> Path | None:
     """The folder for the profile of the facts build (tools/profiling/sampler.py), with the reports of the run in Run Control; None = not asked for."""
     folder = _env("RUN_DIR")
-    if not folder or _env("RUN_PROFILER", "0") not in ("1", "yes", "on"):
+    if not folder or profiling() != "full":
         return None
     out = Path(folder) / "report" / "facts"
     (out / "profile.json").unlink(missing_ok=True)  # of a first try
@@ -1344,6 +1354,8 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
         cmd = [*cmd[:2], str(Path(PR.__file__).resolve()), *cmd[2:]]
         env[PR.ENV_OUT] = str(cdir / "profile.json")
         env[PR.ENV_SKIP] = str(2 * (workers or loader_workers(s)))
+        if s.profile_s:
+            env[PR.ENV_SECONDS] = str(s.profile_s)
     n.gpu_peak_mb = 0
     last: list[tuple[int, int | None]] = [(0, None)]
 

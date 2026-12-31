@@ -9,10 +9,12 @@
 ## How to get a report
 | Run | The report has |
 |---|---|
-| **Tune** | everything: its trials, then a look inside the evaluator with the best setting (about 2 minutes of measuring and one start; its **Run time profiler** is on by default) |
-| Rehearsal or night with **Run time profiler** on | the look inside, from its first part, and the times of all parts |
-| Any other night or rehearsal | speed, how busy the GPU was, start-ups against predictions |
+| **Tune** | everything: its trials, then a look inside the evaluator with the best setting (about 2 minutes of measuring and one start; **Profiling** is always on for Tune) |
+| Rehearsal or night with **Profiling** on Short (2 minutes) or Full (the whole first part) | the look inside, from its first part, and the times of all parts |
+| Any other night or rehearsal (**Basic**, the default) | speed, how busy the GPU was, start-ups against predictions |
 | A Tune of a version before this one | its table of trials |
+
+**A report is always written.** The line *Profiling* only sets how much is in it: Basic, Short or Full.
 
 ## How to read it
 1. **The answer** in one sentence, with "Measured" or "Likely" and the reason for a doubt. Below it what to change next; **Set in the form** fills the Overnight form and starts nothing.

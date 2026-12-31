@@ -20,7 +20,7 @@ def test_every_command_is_decided() -> None:
     assert {c for c, p in fields.items() if p and not p[0].advanced} == IN_SIGHT
     assert {c for c, p in fields.items() if p and p[0].advanced} == ADVANCED
     assert {c for c, p in fields.items() if not p} == WITHOUT   # a new command: put it where it belongs
-    assert all(p[0].default == "0" and p[0].kind == "bool" and p[0].help for p in fields.values() if p)
+    assert all((p[0].default, p[0].kind) == (("basic", "choice") if c == "overnight" else ("0", "bool")) and p[0].help for c, p in fields.items() if p)
 
 
 def test_there_is_one_field_for_one_thing() -> None:

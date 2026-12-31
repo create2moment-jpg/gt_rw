@@ -29,9 +29,14 @@ export function initialValues(cmd, saved) {
     const last = /** @type {any} */ (p).last;
     out[p.name] = saved && typeof saved[p.name] === 'string' ? saved[p.name]
       : typeof last === 'string' ? last : (p.default ?? '');   // the values of the last Start (form memory)
+    // a value of an older version, or nothing to choose
+    if (p.kind === 'choice' && p.choices && p.choices.length && !p.choices.includes(out[p.name]) && (p.default || onlyChoice(p))) out[p.name] = p.choices.includes(p.default) ? p.default : p.choices[0];
   }
   return out;
 }
+
+/** A choice with one answer: shown as a fact, not as a control. @param {any} p @returns {boolean} */
+export const onlyChoice = (p) => p.kind === 'choice' && (p.choices || []).length === 1;
 
 /** The defaults (env.local.sh / Settings / script), not the last run's values: what Reset goes back to. @param {LCommand} cmd */
 export function defaultValues(cmd) {

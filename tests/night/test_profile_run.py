@@ -69,6 +69,25 @@ def test_without_lightning_the_script_runs_as_always(tmp_path: Path) -> None:
     assert f"__main__ ['--a', '1'] {tmp_path}" in r.stdout
 
 
+def test_a_short_look_ends_and_leaves_the_evaluator_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    now, waits = [0.0], [0]
+    monkeypatch.setenv(PR.ENV_SECONDS, "30")
+    w = PR.Watch(str(tmp_path / "p.json"), 0.0, lambda: now[0])
+    monkeypatch.setattr(w, "wait", lambda: waits.__setitem__(0, waits[0] + 1))
+    monkeypatch.setattr(w, "_look_at_functions", lambda: None)
+    gpu_stage = "x." + PR.STEP
+    seen = []
+    for _ in range(PR.BLOCKS_TO + 60):
+        for name in ("x" + PR.NEXT, gpu_stage):
+            w.guard(w.start, name)
+            now[0] += 1
+            w.guard(w.stop, name)
+        seen.append(waits[0])
+    doc = json.loads((tmp_path / "p.json").read_text(encoding="utf-8"))
+    assert 30 <= doc["counted"] * doc["batch_ms"] / 1000 < 34 and capsys.readouterr().out.count("PROFILER: done after 30 s") == 1
+    assert seen[-1] == seen[-20] > 0 and not w._block_hooks, "after the look nothing waits for the GPU"
+
+
 def test_an_error_in_the_profiler_switches_it_off(capsys: pytest.CaptureFixture[str]) -> None:
     w = PR.Watch("nowhere", 0.0)
     w.guard(lambda: (_ for _ in ()).throw(OSError("/a/path")))
@@ -101,6 +120,20 @@ def test_the_first_part_of_a_night_is_profiled_and_its_report_is_in_run_control(
     # switched off for the second start: the same night goes on, nothing is evaluated again
     again = drive(tmp_path)
     assert "done in" not in again.stdout and "profile" not in again.stdout, again.stdout[-3000:]
+
+
+def test_a_short_look_is_asked_for_in_the_first_part_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    import overnight as OV  # pyrefly: ignore[missing-import]
+
+    for value, want in {"": (False, 0), "0": (False, 0), "basic": (False, 0), "short": (True, PR.SHORT_S), "full": (True, 0), "1": (True, 0)}.items():
+        monkeypatch.setenv("RUN_PROFILER", value)
+        s = OV.settings_from_env(False)
+        assert (s.profiler, s.profile_s) == want
+        monkeypatch.setenv("RUN_DIR", "x")
+        assert (OV.facts_profile() is not None) is (value in ("1", "full")), "the facts are measured by the full one only"
+    monkeypatch.setenv("RUN_PROFILER", "everything")
+    with pytest.raises(SystemExit, match="use basic, short or full"):
+        OV.profiling()
 
 
 def test_a_part_that_fails_with_the_profiler_runs_once_more_without(tmp_path: Path) -> None:

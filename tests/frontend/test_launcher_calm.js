@@ -123,6 +123,18 @@ export async function register(base) {
       expect(names('scene')).toBe('EVAL_DATA,EVAL_SCENE,LOCAL_DATA_ROOT');
       expect(names('remote')).toBe('EVAL_DATA,EVAL_SPLIT,SPLIT_SHA,LOCAL_DATA_ROOT');
     });
+    it('the profiler has a line of its own before the options; a fixed one is a fact and an old value does not count', () => {
+      const c = cmd('n', { params: [P({ name: 'M', label: 'What to do', kind: 'choice', role: 'mode', choices: ['night', 'tune'], default: 'night' }), P({ name: 'C', kind: 'config', role: 'config' }), P({ name: 'B', kind: 'bool' }),
+        P({ name: 'LOOK', kind: 'choice', role: 'profile', choices: ['1'], labels: ['Always on'], default: '1', last: '0', when: 'M=tune' }),
+        P({ name: 'PROF', kind: 'choice', role: 'profile', choices: ['basic', 'short'], labels: ['Basic', 'Short'], default: 'basic', last: '1', when: 'M!=tune' })] });
+      expect(keys(C.runRows(c, vals(c)))).toBe('mode,config,profile,options');
+      expect(says(c, 'profile').text + says(c, 'profile', { PROF: 'short' }).text + says(c, 'profile', { M: 'tune' }).text).toBe('BasicShortAlways on');
+      expect(rowOf(c, vals(c), 'profile').label).toBe('Profiling');
+      expect(L.initialValues(c, { LOOK: '0' }).LOOK + L.initialValues(c, undefined).LOOK).toBe('11');
+      expect(L.initialValues(c, undefined).PROF + L.initialValues(c, { PROF: 'short' }).PROF).toBe('basicshort');   // '1' is the switch of an older version
+      const one = cmd('e', { params: [P({ name: 'C', kind: 'config', role: 'config' }), P({ name: 'R', kind: 'bool', role: 'profile' })] });
+      expect(says(one, 'profile').text + says(one, 'profile', { R: '1' }).text).toBe('offon');
+    });
     it('a switch never gets a line of its own, a required folder does', () => {
       const c = cmd('n', { params: [P({ name: 'C', kind: 'config', role: 'config' }), P({ name: 'NIGHT_STORE', label: 'Result folder', kind: 'dir', required: true }), P({ name: 'B', kind: 'bool' })] });
       expect(keys(C.runRows(c, {}))).toBe('config,p:NIGHT_STORE,options');

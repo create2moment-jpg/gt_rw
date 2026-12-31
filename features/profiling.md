@@ -7,15 +7,15 @@ post-processing on the CPU, or in the model forward, and which code should be lo
 (see "Open points"). L1 / L2 (hooks, modules, GPU) are not built.
 
 ## One switch for every command
-Tick **Run time profiler** in the form of Run Control (short commands: under the advanced options), or set `RUN_PROFILER=1` in a terminal. Off by default; then nothing changes.
+Open the line **Profiling** in the form of Run Control (short commands: *Run time profiler* under the advanced options), or set `RUN_PROFILER=1` in a terminal. Off by default; then nothing changes.
 The log says at the start which profiler is used. The report is in the run folder under `report/`; Run Control lists it above the log ("report (n files)").
 
 | Command | Profiler | Report | It answers |
 |---|---|---|---|
 | Evaluate a checkpoint, AEB overnight (each of its captures) | the capture's own (L0, rest of this page) | `report.html`, `report.md` | data, forward, CPU work or writing, per forward |
-| Overnight | the evaluator's own, first part of a start | page **Performance**, `performance.json`, `profile_<part>.txt` | stages, functions, blocks of the model |
-| Overnight, Tune | the same, on by default, as its last step | page **Performance**, `performance.json` | the same, beside the trials |
-| Scene facts, and the facts of an overnight run | `tools/profiling/sampler.py` in front of the build | `facts/profile.txt` | which function in the workers the time goes to |
+| Overnight: Short or Full | the evaluator's own, first part of a start: 2 minutes (`RUN_PROFILER=short`) or the whole part (`full`, or `1`); Basic measures without it | page **Performance**, `performance.json`, `profile_<part>.txt` | stages, functions, blocks of the model |
+| Overnight, Tune | the same, always, as its last step | page **Performance**, `performance.json` | the same, beside the trials |
+| Scene facts, and the facts of an overnight run with Full | `tools/profiling/sampler.py` in front of the build | `facts/profile.txt` | which function in the workers the time goes to |
 | every other Python command, and sensor exports | `tools/profiling/sampler.py` (and `sampler_watch.py`) | `profile.txt`, `profile.json` | which function of ours the time goes to, and what it waits for |
 
 - The first line of `profile.txt` is the answer, e.g. `Most time: reading files (os.read called from lidar.py:load_points), 62 % of 14 min`. It is written again every minute, so a stopped run has a report too.

@@ -124,7 +124,7 @@ def test_the_look_inside_comes_last_and_its_report_names_the_function(here: Path
     assert T.main() == 0
     said = capsys.readouterr().out
     doc = json.loads((here / "run" / "report" / "performance.json").read_text(encoding="utf-8"))
-    assert said.index("SAVED: ") < said.index("STATUS a look inside") < said.index("PERFORMANCE: The main process is the limit") < said.index("STATUS tuning finished"), said[-3000:]
+    assert said.index("SAVED: ") < said.index("STATUS profiling, the last step") < said.index("PERFORMANCE: The main process is the limit") < said.index("STATUS tuning finished"), said[-3000:]
     assert doc["schema"] == "gtwb.performance/1" and doc["kind"] == "tune" and doc["answer"]["limit"] == "main" and "Saver.decode (saver.py), 60 % of the time" in doc["answer"]["sentence"]
     assert doc["functions"]["top"][0] == {"name": "xtorch_extensions/saver.py:Saver.decode", "stage": "Saver: on_predict_batch_end", "ms": 300, "share": 0.6, "call": "values.item", "call_ms": 250}
     assert doc["speed"]["frames_s"] == pytest.approx(20, rel=0.02) and doc["speed"]["profiled_frames_s"] == 16.0 and doc["speed"]["with_profiler"] is False, "the speed is that of the trials"
@@ -142,7 +142,7 @@ def test_without_a_look_inside_the_tuning_stands_and_the_report_says_why(here: P
         monkeypatch.setenv("NIGHT_TUNE_LOOK", "0")
     assert T.main() == 0
     said = capsys.readouterr().out
-    assert ("STATUS a look inside" in said) is (why != "off")
+    assert ("STATUS profiling, the last step" in said) is (why != "off")
     doc = json.loads((here / "run" / "report" / "performance.json").read_text(encoding="utf-8"))
     assert "no look inside: " in said and "STATUS tuning finished" in said and NT.path().exists()
     assert "batch" not in doc and doc["answer"]["sentence"].startswith("The limit: the disk") and doc["trials"]["disk_gain"] == pytest.approx(1, rel=0.05)

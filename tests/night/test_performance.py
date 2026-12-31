@@ -79,7 +79,7 @@ def test_a_night_without_the_profiler_shows_its_parts_and_the_starts() -> None:
     chunks = {f"c{i:03d}": {"status": "done", "frames": 1650, "recordings": 24, "batch": 8, "timing": dict(timing)} for i in range(5)}
     d = PF.document("night", "v1", SETTINGS, parts=PF.parts_of(chunks), said="The GPU waits.", left_out="off")
     assert d["speed"] == {"frames_s": 15.0, "gpu_pct": 27} and d["answer"]["sentence"] == "The GPU waits." and not d["answer"]["sure"]
-    assert d["next"][0]["set"] == {"NIGHT_CHUNK": "100"} and d["next"][-1]["set"] == {"NIGHT_MODE": "rehearse", "RUN_PROFILER": "1"}
+    assert d["next"][0]["set"] == {"NIGHT_CHUNK": "100"} and d["next"][-1]["set"] == {"NIGHT_MODE": "rehearse", "RUN_PROFILER": "short"}
     json.dumps(d)
 
 

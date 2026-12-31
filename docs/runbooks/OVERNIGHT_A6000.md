@@ -93,7 +93,7 @@ the project has it, to compare. **Fewer starts:** for a new night *Recordings pe
 stay the same. auto = on when Tune (this version or later) measured that the disk is the limit. The log says per part how much was read, how fast, and how much was ready when the part began. If something
 is missing it switches itself off with the reason, and the night goes on.
 
-**Which stage costs the time:** `RUN_PROFILER=1` (use it with the rehearsal) profiles the first part of a start: `profile_<part>.txt` with the report files of the run in Run Control lists
+**Which stage costs the time:** the line *Profiling* of the form: always on for Tune; for a rehearsal or night Basic (speed, GPU use, start-ups; always there), Short (`RUN_PROFILER=short`: 2 minutes of the first part) or Full (`full`: the whole first part and the facts): `profile_<part>.txt` with the report files of the run in Run Control lists
 the time per batch of each stage (waiting for data, moving to the GPU, model, metrics, decoding the boxes) and of the blocks of the model. The predictions stay the same.
 Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo only compact and export: `sh commands/63_overnight.sh --export`.
 

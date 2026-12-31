@@ -46,7 +46,7 @@ CLEARLY = 0.05  # a gain below this is not called one, however small the noise
 FREE_GB = 2.0
 FORGET_S = 300
 GPU_BUSY_MB = 3000
-LOOK_S = 120  # the look inside at the end counts so long
+LOOK_S = PR.SHORT_S  # the look inside at the end counts so long
 
 
 @dataclass(frozen=True)
@@ -550,7 +550,7 @@ def tune(n: Any, minutes: int) -> int:
             return {}, "time"
         end = time.time() + min(FORGET_S, left())
         memory = not dropped or LM.forget_files(files, lambda: not OV.STOP.is_set() and time.time() < end) is None
-        n.say(f"STATUS a look inside: which code takes the time ({t.label}); at most {PT.seconds(left())} left for all")
+        n.say(f"STATUS profiling, the last step: which code takes the time ({t.label}); at most {PT.seconds(left())} left for all")
         return look_inside(n, t, hashes, int(max(1, min(TRIAL_LIMIT_S, left()))), disk.device, "memory" if memory else "disk", rate)
 
     return finish(n, rows, skipped, answered, threads, disk, dropped, size, look)

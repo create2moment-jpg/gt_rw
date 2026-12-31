@@ -1059,8 +1059,12 @@ class NightForm(unittest.TestCase):
         self.assertEqual(lc.build("overnight", {**v, "NIGHT_MODE": "tune"})[2]["NIGHT_STORE"], "")
         # Tune measures by default, a night only when asked; each has its own switch and the other one is not sent as on
         self.assertEqual((env["NIGHT_TUNE_LOOK"], env.get("RUN_PROFILER") == "1"), ("1", False))
-        night = lc.build("overnight", {**v, "RUN_PROFILER": "1", "NIGHT_TUNE_LOOK": "1"})[2]
-        self.assertEqual((night["RUN_PROFILER"], night.get("NIGHT_TUNE_LOOK") == "1"), ("1", False))
+        night = lc.build("overnight", {**v, "RUN_PROFILER": "short", "NIGHT_TUNE_LOOK": "1"})[2]
+        self.assertEqual((night["RUN_PROFILER"], night.get("NIGHT_TUNE_LOOK") == "1"), ("short", False))
+        for old, now in {"0": "basic", "1": "full", "": ""}.items():   # "run again" of a run of an older version
+            self.assertEqual(lc.build("overnight", {**v, "RUN_PROFILER": old})[2]["RUN_PROFILER"], now)
+        with self.assertRaises(BadRequest):   # Tune always measures
+            lc.build("overnight", {**v, "NIGHT_MODE": "tune", "NIGHT_TUNE_LOOK": "0"})
         with self.assertRaises(BadRequest):
             lc.build("overnight", {**v, "NIGHT_STORE": ""})
         self.assertFalse(os.path.exists(data + "/results"))   # asking makes nothing
@@ -1158,7 +1162,8 @@ class RecentSetups(unittest.TestCase):
         roles = set(L.SETUP_ROLES + L.CARD_ROLES)
         for c in LC.CATALOG:
             seen = [p.role for p in c.params if p.role]
-            self.assertEqual(len(seen), len(set(seen)), f"{c.id}: a role twice")
+            once = [r for r in seen if r != "profile"]   # Tune and the nights have a field each, never both at once
+            self.assertEqual(len(once), len(set(once)), f"{c.id}: a role twice")
             self.assertTrue(set(seen) <= roles, c.id)
             if c.hidden:
                 continue
@@ -1250,7 +1255,7 @@ class RecentSetups(unittest.TestCase):
         val = next(c for c in cat["commands"] if c["id"] == "validate")
         self.assertEqual({p["name"]: p["role"] for p in val["params"] if p["role"]},
                          {"VAL_CONFIG": "config", "VAL_DATA": "source", "VAL_SPLIT": "split", "VAL_CHECKPOINT_PATH": "checkpoint",
-                          "SPLIT_SHA": "split_sha", "LOCAL_DATA_ROOT": "data_root"})
+                          "SPLIT_SHA": "split_sha", "LOCAL_DATA_ROOT": "data_root", "RUN_PROFILER": "profile"})
         self.assertIsInstance(val["last_at"], float)
         self.assertIsNone(next(c for c in cat["commands"] if c["id"] == "eval_capture")["last_at"])
         self.assertEqual(cat["source_by_config"][CFG]["source"], "local")

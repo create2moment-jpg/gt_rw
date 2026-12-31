@@ -30,6 +30,7 @@ del sys.path[0]
 
 ENV_OUT = "GTWB_PART_PROFILE"
 ENV_SECONDS = "GTWB_PROFILE_SECONDS"
+SHORT_S = 120  # a short look: enough batches for the functions, a small part of a night
 ENV_SKIP = "GTWB_PROFILE_SKIP"  # count only after so many batches: the loader's stock from before the first one is used up by then
 MAX_BATCHES = 5000  # kept one by one; the sums go on
 WARMUP = 5  # batches: kernels, caches and the loader's start
@@ -162,6 +163,9 @@ class Watch:
                 self.guard_functions(self._look_at_functions)
             if self.limit_s and self.stages.whole >= self.limit_s:
                 self.write()
+                self._remove_blocks()
+                self.on = False  # from here on nothing waits for the GPU any more
+                print(f"PROFILER: done after {self.limit_s:.0f} s, the rest runs without it", flush=True)
         elif name.endswith("on_predict_epoch_end"):
             self.write()  # before the saver writes: who started this process may end it soon after that
         elif self.stages.batch >= 0:

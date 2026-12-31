@@ -78,6 +78,7 @@ class Param:
                                       # (kind run) parameter (replay_presets); a choice the run cannot do is refused
     minus_one: bool = False           # kind int: -1 is accepted too (meaning "no limit": EVAL_FRAMES of the eval capture only)
     min_value: int = 0                # kind int: numeric lower bound (the live server's EVAL_FRAMES: 1, it caches that many frames)
+    was: tuple[tuple[str, str], ...] = ()   # values of older versions and what they are now: a saved run starts again, an old env.local.sh still counts
     max_value: int = 0                # kind int: numeric upper bound (0 = up to 6 digits; the seeds: 2**32 - 1)
 
 
@@ -157,7 +158,7 @@ RECENT_MAX = M.RECENT_MAX
 # Recent setups (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load
 # the last one"): a setup is the combination of these roles of a command's parameters, recorded at every Start.
 SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha", "scene_file")
-CARD_ROLES = ("mode", "store", "runs", "training_run")   # roles that are not part of a setup: "What to do", the results store, what happens to earlier runs in it, and the training run
+CARD_ROLES = ("mode", "store", "runs", "training_run", "profile")   # roles that are not part of a setup: "What to do", the results store, what happens to earlier runs in it, the training run, and the profiler (a line of its own)
 
 
 
@@ -803,7 +804,7 @@ class Launcher:
             # for Model Python, where empty means "as in Settings".
             if p.name in own and (p.name not in values or (p.name == "GTVAL_PYTHON" and not str(values[p.name] or "").strip())):
                 raw = own[p.name]
-            v = self.check_value(p, raw)
+            v = self.check_value(p, dict(p.was).get(str(raw), raw))
             if p.by_run and v:   # refused at start: the choice needs a sensor the chosen run does not have
                 why = RP.problem(v, self._export_model(str(values.get(p.by_run, env_local.get(p.by_run, "")) or "").strip()))
                 if why:
