@@ -204,8 +204,13 @@ def test_doubled_data_is_never_imported_and_a_late_failure_and_missing_weights_a
 
 
 def test_a_recording_the_project_leaves_out_costs_one_retry_not_the_whole_chunk_on_every_start(tmp_path):
-    flags = {"NIGHT_BATCH": "2", "NIGHT_CHUNK": "2", "FAKE_LEAVE": "b"}
-    assert drive(tmp_path, **flags).returncode == 1
+    config = tmp_path / "config.yaml"  # what the ground truth config asks for: both recordings have it
+    config.write_text("loomy_data_config:\n  input_stream_configs:\n  - batch_key: CAMERA_FC1\n    data_loader_config:\n      input_columns:\n      - image_fc1\n"
+                      "  - batch_key: ODOM\n    data_loader_config: {}\n  task_stream_configs:\n    sparse_detection:\n    - batch_key: boxes\n      data_loader_config:\n"
+                      "        input_stream_name: label_dyo_ground_truth\n", encoding="utf-8")
+    flags = {"NIGHT_BATCH": "2", "NIGHT_CHUNK": "2", "FAKE_LEAVE": "b", "FAKE_CONFIG": str(config)}
+    r = drive(tmp_path, **flags)
+    assert r.returncode == 1 and "the dataset does not explain it" in r.stdout, "the sample has all sensors: nothing may be explained away" + r.stdout
     st = state(tmp_path)
     first = next(c for k, c in st["chunks"].items() if not k.endswith("_retry"))
     assert first["status"] == "incomplete" and first["attempts"] == 2 and [h[0] for h in first["missing"]] == ["b"]

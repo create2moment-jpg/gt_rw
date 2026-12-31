@@ -763,6 +763,13 @@ CATALOG: tuple[Command, ...] = (
             (), "seconds", daily=True,
             goal="Is the running overnight job working or hanging?",
             keywords="debug progress stuck hang silent log running overnight rehearsal status"),
+    Command("debug_left_out", "debug/03_why_left_out.sh", "Why were recordings left out? (overnight)", "Debug",
+            "Names the reason for every recording of the newest overnight run that has no result: not labelled for the task, a missing sensor, no moment with "
+            "all sensors, or not explained. It reads the index of the dataset, not the sensor files. Press Start without filling in anything.",
+            (Param("DEBUG_FOLDER", "Results folder", "dir", "", advanced=True, help="empty = the one of the newest overnight run"),),
+            (), "1 to 3 min", daily=True,
+            goal="The reason for each recording without a result",
+            keywords="debug missing recordings left out skipped no result why overnight incomplete problems"),
     Command("list_stages", "90_list_stages.sh", "List validation stages", "Setup and checks",
             "The validation stages, their checks and time estimates.", (_P_HB,), (), "seconds",
             goal="The list of validation stages with their checks and times",

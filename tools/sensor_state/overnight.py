@@ -38,6 +38,7 @@ import debug_text as DT  # pyrefly: ignore[missing-import]
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
 import lean_run as LR  # pyrefly: ignore[missing-import]
+import left_out as LO  # pyrefly: ignore[missing-import]
 import load_meter as LM  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
 import night_tuning as NT  # pyrefly: ignore[missing-import]
@@ -1474,6 +1475,35 @@ def performance_report(n: Night) -> None:
         n.say(f"no performance report: {type(e).__name__}: {e}")
 
 
+def explain_left_out(n: Night) -> set[str]:
+    """Which recordings without a result does the project leave out by its own rules (``left_out.py``)? They are noted with the reason and did not fail: a part
+    that lacks only such recordings is done. Returns them. A check that is not possible changes nothing."""
+    if not LO.sets_of(n.state)[0]:
+        return set()
+    out, log = n.work / "left_out.json", n.work / "logs" / "left_out.log"
+    out.unlink(missing_ok=True)
+    n.status("why recordings have no result")
+    rc, _ = n.run_proc([n.s.ss_python, "-B", str(Path(LO.__file__).resolve()), "--work", str(n.work), "--json", str(out)], log, env=n.env_for_ss(), cwd=WS, timeout_s=1800)
+    found = RF.read_json(out)
+    if rc != 0 or not found:
+        n.say(f"why recordings have no result could not be checked; log: {log}")
+        return set()
+    known = {h: str(why) for h, why in found.items() if why != LO.NOT_EXPLAINED}
+    n.state["left_out"] = known
+    for cid, c in n.state["chunks"].items():
+        if c["status"] in ("failed", "incomplete") and c.get("missing") and not c.get("mixed") and known.keys() >= set(c["missing"]):
+            c.update(status="done", note="")
+            n.warnings = [w for w in n.warnings if not w.startswith(f"{cid}: ")]
+    n.save()
+    if known:
+        n.say(f"{len(known)} recordings are left out by the rules of the project, not by an error:")
+        for line in LO.lines_of(known):
+            n.say("  " + line)
+    if rest := len(found) - len(known):
+        n.say(f"{rest} recordings have no result and the dataset does not explain it", warn=True)
+    return set(known)
+
+
 def failed_line(n: Night, cid: str, rec: dict[str, Any]) -> str:
     """What the log says about a part that is not done: the reason first, then what is missing, then where to read more."""
     return (f"{cid}: {rec['status']}: {rec['note']}. {len(rec['missing'])} of {rec['recordings']} recordings missing. "
@@ -2041,11 +2071,13 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
         ran = {str(c["model"]): {} for c in chunks.values() if c.get("model")}  # a model whose chunks all failed has no recs
         for model, recs in sorted({**ran, **st.get("recs", {})}.items()):
             cnt = {k: sum(1 for v in recs.values() if v["status"] == k) for k in ("complete", "caught_up", "fewer")}
-            rest = max(0, st.get("n_recordings", len(recs)) - len(recs) - len(st.get("kept", {}).get(model, [])))
+            skipped = {h for c in chunks.values() if c.get("model") == model for h in c.get("missing", [])} & st.get("left_out", {}).keys()
+            rest = max(0, st.get("n_recordings", len(recs)) - len(recs) - len(st.get("kept", {}).get(model, [])) - len(skipped))
             lost = sum(v["missing"] for v in recs.values() if v["status"] == "fewer")
             lines.append(f"RECORDINGS {model}: {cnt['complete']} complete, {cnt['caught_up']} caught up with batch 1, {cnt['fewer']} with fewer "
-                         f"frames, {rest} {'failed' if ended else 'not evaluated yet'}; labelled frames not evaluated: {lost}"
+                         f"frames, {f'{len(skipped)} left out by the project, ' if skipped else ''}{rest} {'failed' if ended else 'not evaluated yet'}; labelled frames not evaluated: {lost}"
                          f" (plus those of the {'failed' if ended else 'other'} recordings)")
+    lines += [f"LEFT OUT {x.strip()}" for x in LO.lines_of(st.get("left_out", {}))]
     lines.append(f"peak GPU memory: {max([c.get('gpu_peak_mb', 0) for c in chunks.values()] or [0])} MB")
     lines += PT.table(chunks)
     if limit := PT.limit_text(chunks, batch=n.s.batch, workers=loader_workers(n.s), cores=PT.cores_here(), rehearsal=n.s.rehearse):
@@ -2330,11 +2362,12 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     finally:
         if ahead:
             ahead.finish()
+    explained = explain_left_out(n)
     # one more try for what failed, only the recordings that are missing
     for job in jobs:
         c = n.state["chunks"].get(job[3], {})
         if job[1] not in dead and c.get("status") in ("failed", "incomplete", "timeout") and c.get("attempts", 1) < 2 and not c.get("mixed") and not STOP.is_set():
-            miss = c.get("missing") or job[4]
+            miss = [h for h in c.get("missing") or job[4] if h not in explained]
             n.status(f"retry of {job[3]} ({len(miss)} recordings)")
             if c.get("status") == "incomplete":  # keep the first part: the retry gets its own chunk id
                 rid = job[3] + "_retry"
