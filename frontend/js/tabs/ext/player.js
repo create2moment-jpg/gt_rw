@@ -609,6 +609,7 @@ export function mount(root, ctx) {
     main.classList.toggle('one-view', ts.view !== 'both');
     bevHost.hidden = ts.view === '3d';
     orbitHost.hidden = ts.view === 'bev';
+    stage.size();
     refreshViews();
     renderLegends();
   }

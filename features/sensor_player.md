@@ -37,6 +37,9 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      goes before "score too low" here; the Scorecard names the low score first, so its "wrong class" count can be smaller.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
    - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset; the ego is a shaded premium coupé-SUV model that shrinks to a dot when far away; it hides the points behind it (a depth pre-pass in the GL and the Canvas 2D point paths, with a 4 cm bias so returns on its skin stay visible), boxes are drawn over it), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
+   - **Size of every pane (sensor state on):** drag the small bars between camera and bird's-eye view, between camera and 3D view, and between the views
+     and the facts. The picture keeps its shape, so a wider camera column also makes it taller. Double-click a bar for the usual size; with the keyboard the
+     arrow keys. The sizes stay in this browser. **3D** or **BEV** alone stands beside the camera in full height.
    - **Bigger views:** drag the bottom edge of the BEV / 3D area to make it taller (kept while the tab is open). The
      ⛶ button on BEV, 3D and each camera maximises that view to the whole browser window; Esc or ✕ restores it. With
      the browser's own full screen (F11) the view then fills the screen. Arrow keys still step frames while maximised.

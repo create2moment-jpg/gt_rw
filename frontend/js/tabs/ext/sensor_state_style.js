@@ -12,13 +12,25 @@ export function injectSensorStateStyles() {
 .player.stage.show-controls .tab-toolbar { display: flex; }
 .player.stage:not(.show-controls) .player-toolbar .adv { display: none; }
 .player.stage .player-body { overflow-y: auto; min-height: 0; flex: 1; padding: 8px 10px 10px; }
-.player-main.player-stage { display: grid; resize: none; gap: 8px; grid-template-columns: minmax(0, var(--stage-cam, 1.55fr)) minmax(0, 1fr) minmax(300px, 340px);
-  grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "cam bev side" "orbit bev side"; flex: none; }
-.player-main.player-stage.one-view { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(300px, 340px); }
-.player-main.player-stage.no-orbit { grid-template-areas: "cam bev side" ". bev side"; }
-.player-main.player-stage.no-bev { grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); grid-template-areas: "cam side" "orbit side"; }
+.player-main.player-stage { display: grid; resize: none; gap: 8px; grid-template-columns: minmax(0, var(--stage-cam, 1.55fr)) minmax(0, 1fr) var(--stage-side, 340px);
+  grid-template-rows: var(--stage-row, auto) minmax(0, 1fr); grid-template-areas: "cam bev side" "orbit bev side"; flex: none; }
+.player-main.player-stage.one-view .stage-orbit { grid-area: bev; }
 .player-main.player-stage.player-split { display: block; }
-.player-main.player-stage.player-split .player-views { grid-template-columns: minmax(0, var(--stage-cam, 1.55fr)) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "cam bev" "orbit bev"; }
+.player-main.player-stage.player-split .player-views { grid-template-columns: minmax(0, var(--stage-cam, 1.55fr)) minmax(0, 1fr); grid-template-rows: var(--stage-row, auto) minmax(0, 1fr); grid-template-areas: "cam bev" "orbit bev"; }
+/* dividers: they lie in the gaps of the grid */
+.pane-grip { display: none; z-index: 4; touch-action: none; border-radius: 4px; outline: none; position: relative; }
+.player-stage .pane-grip { display: block; }
+.pane-grip::after, .player-stage > .split-pane > .split-handle::after { content: ''; position: absolute; inset: 0; margin: auto; width: 3px; height: 36px; border-radius: 2px; background: var(--border-strong); transition: background .12s; }
+.pane-grip-row::after { width: 36px; height: 3px; }
+.pane-grip:hover::after, .pane-grip:focus-visible::after, .pane-grip.dragging::after { background: var(--accent); }
+.pane-grip:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.pane-grip-cam { grid-area: 1 / 1 / -1 / 2; justify-self: end; width: 8px; margin-right: -8px; cursor: col-resize; }
+.pane-grip-row { grid-area: cam; align-self: end; height: 8px; margin-bottom: -8px; cursor: row-resize; }
+.pane-grip-side { grid-area: side; justify-self: start; width: 8px; margin-left: -8px; cursor: col-resize; }
+.player-stage.one-view .pane-grip-row { display: none; }
+.player-stage > .split-pane > .split-handle { position: relative; background: transparent; }
+.player-stage > .split-pane > .split-handle:hover::after, .player-stage > .split-pane > .split-handle:focus-visible::after, .player-stage > .split-pane.dragging > .split-handle::after { background: var(--accent); }
+.stage-cam .cam:not(.is-maximized) { max-width: var(--stage-image, none); margin-inline: auto; }
 .player.stage .player-focus .field { display: none; }
 .player-stage .stage-cam { grid-area: cam; min-width: 0; position: relative; }
 .player-stage .stage-bev { grid-area: bev; }

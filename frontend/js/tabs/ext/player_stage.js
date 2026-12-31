@@ -5,6 +5,7 @@
  * player.js draws. Off, the player looks as before.
  */
 import { h } from '../../core/util.js';
+import { createPanes, paneSizes } from './player_panes.js';
 import { FC1_VIEWS, isFc1View } from '../../components/cameraDock_logic.js';
 
 /**
@@ -30,6 +31,7 @@ export function createStage({ ctx, ts, inspector, below }) {
     h('summary', { hidden: true }, 'All cameras, point statistics, sensor health, boxes table'), h('div', { class: 'player-more-body' }, below)));
   const playing = () => ctx.store.getState().playing;
   const ro = new ResizeObserver(() => size());
+  const panes = createPanes({ changed: () => size() });
 
   /** The stage fills what the bar and the table leave of the tab; the camera takes the width its image needs. */
   function size() {
@@ -40,16 +42,21 @@ export function createStage({ ctx, ts, inspector, below }) {
     const H = Math.max(env.ss.tableOpen() ? 260 : 420, body.clientHeight - used);     // the table needs rows to show: the views give way
     main.style.height = `${H}px`;
     const c = ((b && b.frame.cameras) || []).find((/** @type {any} */ x) => x.id === stage.camId);
-    const width = views === main ? main.clientWidth - side.offsetWidth - 16 : views.clientWidth - 8;
-    const want = c ? (c.image_size[0] / c.image_size[1]) * H * 0.5 : width * 0.6;
-    views.style.setProperty('--stage-cam', `${Math.round(Math.max(320, Math.min(width * 0.68, want)))}px`);
+    const own = views === main;                                              // else the facts have the divider of the layout
+    const stacked = !main.classList.contains('one-view');                    // one view alone stands beside the camera
+    const px = paneSizes({ width: own ? main.clientWidth : views.clientWidth - 4, height: H, aspect: c ? c.image_size[0] / c.image_size[1] : null, stacked, sideWidth: own ? 340 : null }, panes.shares);
+    const put = (/** @type {string} */ name, /** @type {number | null} */ v) => (v === null ? views.style.removeProperty(name) : views.style.setProperty(name, `${v}px`));
+    put('--stage-cam', px.cam);
+    put('--stage-side', px.side);
+    put('--stage-row', px.row);
+    put('--stage-image', px.image);
   }
 
   const stage = {
     on: false,
     /** camera on the stage @type {string | null} */
     camId: null,
-    cam, side, more,
+    cam, side, more, size,
 
     /** @param {StageEnv} e */
     wire(e) {
@@ -59,6 +66,8 @@ export function createStage({ ctx, ts, inspector, below }) {
       const layers = e.rl ? [e.rl.bar, e.rl.stripHost] : [];
       if (e.rl) { e.body.insertBefore(e.rl.bar, e.main); e.body.insertBefore(e.rl.stripHost, more); side.prepend(e.rl.panel); }
       e.body.insertBefore(e.ss.tableHost, more);
+      e.views.append(panes.cam, panes.row);
+      if (e.views === e.main) e.main.append(panes.side);
       side.insertBefore(e.ss.cardHost, e.rl ? e.rl.panel.nextSibling : side.firstChild);
       [e.body, ...layers, e.ss.bar, e.ss.setupHost, e.ss.tableHost].forEach((x) => ro.observe(x));
     },
