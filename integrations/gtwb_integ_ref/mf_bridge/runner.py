@@ -72,19 +72,23 @@ class Busy(ValueError):
     """A download is already running (a conflict, 409)."""
 
 
-def child_env() -> dict[str, str]:
+def child_env(folder: str = "") -> dict[str, str]:
     """The environment of the process: ours (the Azure login lives in it or in the user's az / MF config), plus quiet-output settings and, when
-    nothing else. The standard traceback keeps a crash from printing local variables (which could hold secrets)."""
+    ``folder`` is a Model Forensic folder, its source first on PYTHONPATH: the code of that folder runs, whichever environment supplies the python
+    (one may hold an older install, or none). The standard traceback keeps a crash from printing local variables (which could hold secrets)."""
     env = dict(os.environ)
     env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1", "TERM": "dumb",
                 "_TYPER_STANDARD_TRACEBACK": "1"})
+    source = os.path.join(folder, "backend", "src")
+    if folder and os.path.isdir(os.path.join(source, "model_forensic")):
+        env["PYTHONPATH"] = os.pathsep.join(x for x in (source, env.get("PYTHONPATH", "")) if x)
     return env
 
 
 def _popen(argv: list[str], cwd: str) -> subprocess.Popen:
     """The one place a process is started: argument list, no shell, stdin closed, output merged, its own session / process group (killable as a tree)."""
     kw: dict[str, Any] = {"start_new_session": True} if sys.platform != "win32" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    return subprocess.Popen(argv, cwd=cwd, env=child_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=False, **kw)
+    return subprocess.Popen(argv, cwd=cwd, env=child_env(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=False, **kw)
 
 
 def pid_alive(pid: int) -> bool:

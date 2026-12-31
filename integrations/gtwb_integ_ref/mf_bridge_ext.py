@@ -132,7 +132,17 @@ def route_guard(app, method: str, parts: list[str], headers) -> None:
 
 def _confirm_info(app, b: D.Bridge) -> dict:
     needs, ok = S.confirm_state(S.read_local(S.local_file(app.workspace_root))[0], b)
-    return {"needs_confirm": needs, "confirmed": ok, "program": b.argv[0] if b.argv else ""}
+    state, text = S.state_of(b, needs, ok)
+    return {"needs_confirm": needs, "confirmed": ok, "program": b.argv[0] if b.argv else "", "state": state, "state_text": text}
+
+
+def _environment(app, b: D.Bridge) -> dict | None:
+    """Which of the three environments of the tab is in use, ``{id, path, how}``; id "other": $VIRTUAL_ENV, the PATH or a command set elsewhere."""
+    if not b.argv:
+        return None
+    local = S.read_local(S.local_file(app.workspace_root))[0]
+    row = next((r for r in S.environments(b.path, S.command_candidates(b.path), local, b) if r["selected"]), None)
+    return {"id": row["id"] if row else "other", "path": row["path"] if row else V.venv_of_program(b.argv[0]), "how": "python" if V.MODULE in b.argv else "mf"}
 
 
 def _require_confirmed(app, b: D.Bridge, program: str, force: bool = False) -> None:
@@ -162,7 +172,8 @@ def _setup_doc(app, folder_q: str = "") -> dict:
             folder = S.check_folder(folder_q)
         except S.SetupError as e:
             folder, preview_problem = "", str(e)
-    cands = [S.public_candidate(c) for c in S.command_candidates(folder)] if folder else []
+    found = S.command_candidates(folder) if folder else []
+    cands = [S.public_candidate(c) for c in found]
     cur = b.argv[0] if b.argv else ""
     for c in cands:
         c["selected"] = bool(cur) and c["program"] == cur
@@ -171,7 +182,7 @@ def _setup_doc(app, folder_q: str = "") -> dict:
     return {"workspace": app.workspace_root, "sibling": os.path.abspath(os.path.join(app.workspace_root, os.pardir, D.SIBLING)),
             "local_file": path, "local": {k: local.get(k, "") for k in S.KEYS if isinstance(local.get(k, ""), str)}, "local_error": lerr,
             "locations": S.locations(app.workspace_root, local, os.environ, b), "shadowed": S.shadowed(local, os.environ),
-            "env": S.env_report(os.environ), "candidates": cands, "candidates_for": folder, "preview_problem": preview_problem,
+            "env": S.env_report(os.environ), "candidates": cands, "environments": S.environments(folder, found, local, b) if folder else [], "candidates_for": folder, "preview_problem": preview_problem,
             "cache_auto": {"path": auto_cache[0], "source": auto_cache[1], "exists": bool(auto_cache[0]) and os.path.isdir(auto_cache[0])},
             "venv_problem": V.venv_problem(chosen_venv) if chosen_venv else "",
             "cache_dir_exists": bool(b.cache_dir) and os.path.isdir(b.cache_dir), "status": {**b.public(), **_confirm_info(app, b)}, **_launch_info(app)}
@@ -215,8 +226,8 @@ def _setup_write(app, body: dict) -> dict:
             venv: str | None = None
             if "venv" in body:
                 if body["venv"].strip():
-                    venv, program = S.check_venv(body["venv"])
-                    cmd = json.dumps([program])
+                    venv, argv = S.check_venv(body["venv"])
+                    cmd = json.dumps(argv)
                 else:
                     cmd = None
             else:
@@ -513,7 +524,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return {**b.public(), "orphan": r.orphan(), "orphan_unverified": r.unverified, "mf_wrote_to": r.last_folder,
                 "cache_has_runs": bool(b.cache_dir) and os.path.isdir(os.path.join(b.cache_dir, "runs")),
                 "mf_default_dir": default, "mf_default_has_runs": bool(default) and os.path.isdir(os.path.join(default, "runs")),
-                "single_file": r.single_file_support(b.argv[0]) if b.argv else None, **_launch_info(app), **_confirm_info(app, b)}
+                "single_file": r.single_file_support(b.argv[0]) if b.argv else None, "environment": _environment(app, b), **_launch_info(app), **_confirm_info(app, b)}
     if parts == ["downloads"]:
         if method == "POST":
             return _start(app, _body(body))

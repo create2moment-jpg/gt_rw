@@ -51,6 +51,7 @@ class Bridge:
     version: str = ""
     argv: tuple[str, ...] | None = None
     command_source: str = ""
+    broken: bool = False        # there is a program, but it cannot start: ``reason`` says why
     auto_confirm: bool = False  # the automatic choice took an environment outside the MF folder (a parent .venv, $VIRTUAL_ENV): confirm it like a GUI choice
     cache_dir: str = ""
     cache_source: str = ""
@@ -64,7 +65,7 @@ class Bridge:
 
     @property
     def runnable(self) -> bool:
-        return self.available and self.argv is not None
+        return self.available and self.argv is not None and not self.broken
 
     def public(self) -> dict[str, Any]:
         return {"enabled": self.enabled, "found": self.found, "available": self.available, "runnable": self.runnable,
@@ -191,7 +192,7 @@ def _command(cfg: Config, folder: str, environ: Mapping[str, str] | None = None)
     chosen, warn = V.auto_choice(V.command_candidates(folder, shutil.which, environ))      # the first one that can start, not just the first that exists
     if chosen:
         outside = chosen["id"].startswith(("parent_venv_", "virtual_env_"))
-        return (chosen["program"],), _AUTO_SOURCE.get(chosen["id"], chosen["label"]), warn, outside
+        return tuple(chosen["argv"]), _AUTO_SOURCE.get(chosen["id"], chosen["label"]), warn, outside
     return None, "", "no 'mf' program: create the Model Forensic .venv (see its README) or choose a program or Python environment in the Model Forensic tab (Setup)", False
 
 
@@ -266,5 +267,5 @@ def discover(cfg: Config, workspace_root: str, environ: Mapping[str, str] | None
         return Bridge(enabled=True, found=False, source=source, reason=problem, timeout_s=cfg.timeout_s)
     argv, csrc, cproblem, outside = _command(cfg, folder, env)
     cdir, dsrc = cache_dir(cfg, folder, env)
-    return Bridge(enabled=True, found=True, path=folder, source=source, reason=cproblem, version=_version(Path(folder)), argv=argv,
+    return Bridge(enabled=True, found=True, path=folder, source=source, reason=cproblem, version=_version(Path(folder)), argv=argv, broken=bool(argv and cproblem),
                   command_source=csrc, auto_confirm=outside, cache_dir=cdir, cache_source=dsrc, cache_explicit=bool(cfg.cache_dir), checkpoint_dir=cfg.checkpoint_dir, timeout_s=cfg.timeout_s)

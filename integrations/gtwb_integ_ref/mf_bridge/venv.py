@@ -4,20 +4,33 @@
 A venv ``mf`` is a script whose first line names the venv's python (``#!/venv/bin/python``). When the venv was moved or built on another
 machine that python is missing and the shell answers exit code 127 - ``shebang_problem`` finds that before anything is run, so the automatic
 choice can skip such a candidate and the tab can say "broken (interpreter X missing)".
+
+An environment whose ``mf`` script is missing or broken can still start Model Forensic: its own python with ``-m model_forensic.cli.main``
+(``start_of``). That is the case after the project folder was renamed (the script keeps the old path, the python is a link to one outside) and for
+the environment of a monorepo that has the packages but not ``mf``. The runner puts the source of the chosen MF folder first on PYTHONPATH, so the
+environment gives only the interpreter and the packages, never another copy of Model Forensic.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 SCRIPTS = tuple(f".venv/{r}" for r in (("Scripts/mf.exe", "bin/mf") if os.name == "nt" else ("bin/mf", "Scripts/mf.exe", "Scripts/mf")))
 _BIN_SCRIPTS = ("Scripts/mf.exe", "bin/mf") if os.name == "nt" else ("bin/mf", "Scripts/mf.exe", "Scripts/mf")   # Windows: mf.exe first, never an extensionless Scripts/mf
-MAX_PARENTS = 6
+MAX_PARENTS = 12
+MODULE = "model_forensic.cli.main"
+_PYTHONS = ("Scripts/python.exe", "bin/python") if os.name == "nt" else ("bin/python", "bin/python3", "Scripts/python.exe")
+MIN_PYTHON = (3, 10)
+# what the commands used here import (download, search, sync, doctor), by the name pip knows; the packages of MF's own web server are not needed
+PACKAGES = {"typer": "typer", "pydantic": "pydantic", "numpy": "numpy", "pyyaml": "yaml", "httpx": "httpx", "azure-ai-ml": "azure/ai/ml",
+            "azure-identity": "azure/identity", "azure-storage-blob": "azure/storage/blob"}
 _RISKY_NAMES = ("downloads", "desktop", "temp", "tmp", "dropbox", "google drive", "googledrive", "icloud drive", "iclouddrive", "box", "box sync", "pcloud")
 
 
@@ -128,9 +141,74 @@ def _inside(child: str, parent: str) -> bool:
     return c == p or c.startswith(p.rstrip(os.sep) + os.sep)
 
 
+def python_in(venv: str) -> str:
+    """The python of a venv folder that can be started, '' when there is none (a link whose target is gone counts as none)."""
+    return next((p for p in (os.path.join(venv, *rel.split("/")) for rel in _PYTHONS) if _interpreter_ok(p)), "")
+
+
+def program_inside(program: str, venv: str) -> bool:
+    """Is ``program`` one of ``venv``? The ``mf`` script by its real path. A venv's python is normally a link to one outside, so for it the folder
+    it lies in counts; which file it leads to is part of what the owner confirms (``setup.program_identity``)."""
+    is_python = os.path.basename(program).lower().removesuffix(".exe") in ("python", "python3")
+    return _inside(os.path.dirname(program) if is_python else program, venv)
+
+
+def _config(venv: str) -> dict[str, str]:
+    try:
+        with open(os.path.join(venv, "pyvenv.cfg"), encoding="utf-8", errors="replace") as fh:
+            rows = [line.split("=", 1) for line in fh.read(20_000).splitlines() if "=" in line]
+    except OSError:
+        return {}
+    return {k.strip().lower(): v.strip() for k, v in rows}
+
+
+def missing_packages(venv: str) -> list[str]:
+    """The packages of ``PACKAGES`` that are not in the environment, by a look at its folders. [] also when it uses the packages of the system
+    (they are somewhere else: the Test tells)."""
+    if _config(venv).get("include-system-site-packages", "").lower() == "true":
+        return []
+    sites = [os.path.join(venv, "Lib", "site-packages")]
+    with contextlib.suppress(OSError):
+        sites += [os.path.join(venv, "lib", x, "site-packages") for x in os.listdir(os.path.join(venv, "lib")) if x.startswith("python")]
+    return [name for name, rel in PACKAGES.items() if not any(os.path.exists(os.path.join(s, *rel.split("/"))) for s in sites)]
+
+
+@dataclass(frozen=True)
+class Start:
+    """How an environment starts Model Forensic. ``problem`` is "" or why it cannot; ``how``: "mf" (its script) | "python" (its python, -m)."""
+    argv: tuple[str, ...] = ()
+    how: str = ""
+    problem: str = ""
+    note: str = ""
+    missing: tuple[str, ...] = ()
+
+
+def start_of(venv: str) -> Start:
+    """The ``mf`` script of ``venv`` when it can start, else its python. Looks at files only. ``venv`` is a real environment (the caller checked)."""
+    script = script_in(venv)
+    if script and not _inside(script, venv):
+        return Start((script,), "mf", f"{script} points outside {venv}")
+    why = shebang_problem(script) if script else ""
+    if script and not why:
+        return Start((script,), "mf")
+    python = python_in(venv) if os.path.isfile(os.path.join(venv, "pyvenv.cfg")) else ""
+    if not python or not program_inside(python, venv):
+        return Start((script,), "mf", why) if script else Start(problem=f"no 'mf' program and no working python in {venv}")
+    argv = (python, "-m", MODULE)
+    cfg = _config(venv)
+    version = re.match(r"(\d+)\.(\d+)", cfg.get("version_info") or cfg.get("version") or "")
+    if version and (int(version[1]), int(version[2])) < MIN_PYTHON:
+        return Start(argv, "python", f"its Python {version[0]} is too old: Model Forensic needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer")
+    missing = tuple(missing_packages(venv))
+    if missing:
+        return Start(argv, "python", f"packages missing: {', '.join(missing)}" + (f"; its mf script: {why}" if why else ""), missing=missing)
+    return Start(argv, "python", note="its mf script names a Python that is gone (was the folder moved?), so it is started through its Python" if script
+                 else "mf is not installed there; its Python runs the code of the Model Forensic folder")
+
+
 def venv_problem(venv: str) -> str:
-    """Why ``venv`` is not a usable Python environment with an ``mf`` program, '' when it is: pyvenv.cfg, the program, its real path inside
-    the folder (a symlink out of it is refused), the owner (POSIX) and the interpreter named by the program."""
+    """Why ``venv`` cannot start Model Forensic, '' when it can: a local folder with pyvenv.cfg, yours (POSIX), and a way to start (``start_of``:
+    its ``mf``, whose real path must stay inside the folder, or its python with the packages needed)."""
     if is_special(venv):
         return "network (UNC) and device paths are not accepted: use a local folder"
     if not os.path.isdir(venv):
@@ -139,15 +217,12 @@ def venv_problem(venv: str) -> str:
         hint = os.path.join(venv, ".venv")
         more = f" (did you mean {hint}?)" if os.path.isfile(os.path.join(hint, "pyvenv.cfg")) else ""
         return f"{venv} is not a Python environment: no pyvenv.cfg{more}"
-    prog = script_in(venv)
-    if not prog:
-        return f"no 'mf' program in {venv} (bin/mf or Scripts/mf.exe): install Model Forensic into this environment"
-    if not _inside(prog, venv):
-        return f"{prog} points outside {venv}"
     if not owned_by_me(venv):
         return f"{venv} belongs to another user: the programs in it would run as you"
-    bad = shebang_problem(prog)
-    return f"broken ({bad})" if bad else ""
+    s = start_of(venv)
+    if not s.problem or not s.argv or "points outside" in s.problem:
+        return s.problem
+    return s.problem if s.missing else f"broken ({s.problem})"
 
 
 # ------------------------------------------------------------------------------------------------ candidates
@@ -158,7 +233,23 @@ def candidate_id(prefix: str, path: str) -> str:
 def _program_candidate(cid: str, label: str, program: str, venv: str = "", trust: bool = False) -> dict[str, Any]:
     exists = bool(program) and (trust or os.path.isfile(program))         # trust: the PATH lookup already said it exists
     broken = shebang_problem(program) if exists else ""
-    return {"id": cid, "label": label, "program": program, "exists": exists, "broken": broken, "venv": venv, "argv": [program] if exists else []}
+    return {"id": cid, "label": label, "program": program, "exists": exists, "broken": broken, "venv": venv, "argv": [program] if exists else [], "how": "mf", "note": "", "missing": []}
+
+
+def _venv_candidate(cid: str, label: str, venv: str) -> dict[str, Any]:
+    """The candidate of an environment folder: its script or its python, see ``start_of``."""
+    s = start_of(venv)
+    return {"id": cid, "label": label, "program": s.argv[0] if s.argv else os.path.join(venv, *_BIN_SCRIPTS[0].split("/")), "exists": bool(s.argv),
+            "broken": s.problem if s.argv else "", "venv": venv, "argv": list(s.argv), "how": s.how, "note": s.note, "missing": list(s.missing)}
+
+
+def project_root(folder: str, home: str | None = None) -> str:
+    """The folder of the project ``folder`` lies in: the nearest parent below HOME with a ``.venv``, else the outermost one with ``.git`` (tools are
+    often repositories of their own inside the project), else ''."""
+    parents = [os.path.dirname(v) for v in _parent_venvs(folder, os.path.expanduser("~") if home is None else home)][:-1]      # the last one is HOME
+    with_env = [p for p in parents if os.path.isfile(os.path.join(p, ".venv", "pyvenv.cfg"))]
+    repos = [p for p in parents if os.path.exists(os.path.join(p, ".git"))]
+    return with_env[0] if with_env else repos[-1] if repos else ""
 
 
 def _parent_venvs(folder: str, home: str) -> list[str]:
@@ -207,21 +298,22 @@ def command_candidates(folder: str, which: Callable[[str], str | None] = shutil.
 
     for cid, label, base in (("folder_venv", "the .venv of the MF folder", ""), ("backend_venv", "the .venv of MF's backend folder", "backend")):
         v = os.path.join(folder, *([base] if base else []), ".venv")
-        found = script_in(v)
-        shown = os.path.join(v, *_BIN_SCRIPTS[0].split("/"))
-        add(_program_candidate(cid, label, found or shown, v if found else ""))
+        usable = os.path.isdir(v) and owned_by_me(v)
+        add(_venv_candidate(cid, label, v) if usable else _program_candidate(cid, label, os.path.join(v, *_BIN_SCRIPTS[0].split("/"))))
 
     def real(v: str) -> bool:
         if is_special(v):
             return False
-        return os.path.isfile(os.path.join(v, "pyvenv.cfg")) and not risky(v) and not risky(os.path.realpath(v)) and owned_by_me(v) and bool(script_in(v)) and _inside(script_in(v), v)
+        if not (os.path.isfile(os.path.join(v, "pyvenv.cfg")) and not risky(v) and not risky(os.path.realpath(v)) and owned_by_me(v)):
+            return False
+        return _inside(script_in(v), v) if script_in(v) else bool(start_of(v).argv)
 
     for v in _parent_venvs(folder, home):
         if real(v):
-            add(_program_candidate(candidate_id("parent_venv", v), f"the .venv of {os.path.dirname(v)}", script_in(v), v))
+            add(_venv_candidate(candidate_id("parent_venv", v), f"the .venv of {os.path.dirname(v)}", v))
     ve = (env.get("VIRTUAL_ENV") or "").strip()
     if ve and real(os.path.abspath(ve)):
-        add(_program_candidate(candidate_id("virtual_env", ve), "the active environment ($VIRTUAL_ENV)", script_in(os.path.abspath(ve)), os.path.abspath(ve)))
+        add(_venv_candidate(candidate_id("virtual_env", ve), "the active environment ($VIRTUAL_ENV)", os.path.abspath(ve)))
     w = which("mf")
     if w and is_special(w):
         w = None                                              # a PATH entry on a network share: never opened
@@ -231,7 +323,7 @@ def command_candidates(folder: str, which: Callable[[str], str | None] = shutil.
     elif w:
         add(_program_candidate("path", "mf on the PATH of the backend", w, trust=True))
     else:
-        out.append({"id": "path", "label": "mf on the PATH of the backend", "program": "mf", "exists": False, "broken": "", "venv": "", "argv": []})
+        out.append({"id": "path", "label": "mf on the PATH of the backend", "program": "mf", "exists": False, "broken": "", "venv": "", "argv": [], "how": "mf", "note": "", "missing": []})
     return out
 
 

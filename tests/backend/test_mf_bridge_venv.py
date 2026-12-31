@@ -55,7 +55,7 @@ def _no_risky(monkeypatch):
 # ------------------------------------------------------------------------------------------------ validation
 def test_valid_venv_gives_its_own_program(tmp_path):
     v, prog = make_venv(tmp_path)
-    assert S.check_venv(v) == (os.path.abspath(v), prog)
+    assert S.check_venv(v) == (os.path.abspath(v), [prog])
 
 
 @pytest.mark.parametrize("what", ["no_cfg", "no_program", "not_a_folder"])
@@ -440,3 +440,128 @@ def test_a_confirmation_without_an_identity_does_not_count(env):
     assert S.confirm_state({"confirmed_command": sys.executable}, b) == (True, False)
     local = {"confirmed_command": sys.executable, "confirmed_identity": S.program_identity(sys.executable)}
     assert S.confirm_state(local, b) == (True, True)
+
+
+# ------------------------------------------------------------------------------------------------ started through the python of the environment
+SITE = ("Lib", "site-packages") if os.name == "nt" else ("lib", "python3.12", "site-packages")
+PY = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+MOVED = "#!/old/place/.venv/bin/python\n"
+
+
+def add_python(v, without=()):
+    """A python and the packages Model Forensic needs, as empty folders."""
+    prog = os.path.join(v, *PY)
+    with open(prog, "w", encoding="utf-8") as fh:
+        fh.write("")
+    os.chmod(prog, 0o755)
+    for name, rel in V.PACKAGES.items():
+        if name not in without:
+            os.makedirs(os.path.join(v, *SITE, *rel.split("/")), exist_ok=True)
+    return prog
+
+
+def mono(tmp_path, monkeypatch, deep="a/b/c/d/e/f/g"):
+    """HOME/mono (a git project) with the Model Forensic folder deep inside it."""
+    home = tmp_path / "home"
+    root = home / "mono"
+    (root / ".git").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(D.shutil, "which", lambda n: None)
+    (root / deep).mkdir(parents=True)
+    return root, MH.make_mf_folder(str(root / deep), "model_forensic_pipeline_v2")
+
+
+def look(mf, local=None, **cfg):
+    b = D.discover(D.Config(path=mf, **cfg), mf, {})
+    return b, {r["id"]: r for r in S.environments(mf, S.command_candidates(mf), local or {}, b)}
+
+
+def test_a_moved_environment_is_started_through_its_python(tmp_path, monkeypatch):
+    _root, mf = mono(tmp_path, monkeypatch)
+    v, _prog = make_venv(mf, shebang=MOVED)
+    python = add_python(v)
+    b, rows = look(mf)
+    assert b.runnable and b.argv == (python, "-m", V.MODULE) and not b.reason and not b.auto_confirm
+    assert rows["folder"]["state"] == "ready" and rows["folder"]["selected"] and rows["folder"]["automatic"] and "moved" in rows["folder"]["detail"]
+    assert S.state_of(b, False, False)[0] == "ready"
+
+
+def test_the_project_root_is_found_however_deep_and_needs_no_mf_program(tmp_path, monkeypatch):
+    root, mf = mono(tmp_path, monkeypatch)
+    (root / "a" / "b" / ".git").mkdir()                       # a repository inside the project is not the project
+    assert V.project_root(mf) == str(root)
+    v, _prog = make_venv(root, program=False)
+    python = add_python(v)
+    b, rows = look(mf)
+    assert b.argv == (python, "-m", V.MODULE) and b.auto_confirm                    # outside the MF folder: confirmed once
+    assert S.state_of(b, True, False)[0] == "confirm" and S.state_of(b, True, True)[0] == "ready"
+    assert rows["root"]["selected"] and rows["root"]["path"] == v and rows["root"]["command_id"].startswith("parent_venv_")
+    assert rows["folder"]["state"] == "missing" and "uv venv" in rows["folder"]["fix"] and rows["custom"]["state"] == "unset"
+
+
+def test_missing_packages_are_named_with_the_command_that_adds_them(tmp_path, monkeypatch):
+    root, mf = mono(tmp_path, monkeypatch)
+    v, _prog = make_venv(root, program=False)
+    add_python(v, without=("typer", "azure-ai-ml"))
+    b, rows = look(mf)
+    assert not b.runnable and b.broken and S.state_of(b, True, True)[0] == "broken"
+    r = rows["root"]
+    assert r["state"] == "packages" and r["missing"] == ["typer", "azure-ai-ml"] and r["command_id"] == "" and "uv pip install" in r["fix"]
+    with pytest.raises(S.SetupError, match="packages missing: typer"):
+        S.check_venv(v)
+
+
+def test_an_old_python_is_refused(tmp_path, monkeypatch):
+    root, mf = mono(tmp_path, monkeypatch)
+    v, _prog = make_venv(root, program=False)
+    add_python(v)
+    with open(os.path.join(v, "pyvenv.cfg"), "a", encoding="utf-8") as fh:
+        fh.write("version_info = 3.9.18\n")
+    assert "too old" in V.venv_problem(v) and not look(mf)[0].runnable
+
+
+def test_a_script_out_of_the_folder_is_refused_even_with_a_good_python(tmp_path, monkeypatch):
+    if not can_symlink(tmp_path):
+        pytest.skip("this process cannot create symlinks")
+    outside = tmp_path / "outside_mf"
+    outside.write_text(GOOD)
+    v, prog = make_venv(tmp_path, program=False)
+    add_python(v)
+    os.symlink(outside, prog)
+    with pytest.raises(S.SetupError, match="outside"):
+        S.check_venv(v)
+
+
+def test_the_code_of_the_folder_runs_whatever_the_environment_holds(tmp_path, monkeypatch):
+    from gtwb_integ_ref.mf_bridge import runner as RN
+    mf = MH.make_mf_folder(str(tmp_path), "model_forensic_pipeline_v2")
+    src = os.path.join(mf, "backend", "src")
+    monkeypatch.setenv("PYTHONPATH", "/other")
+    assert RN.child_env(mf)["PYTHONPATH"] == os.pathsep.join((src, "/other")) and RN.child_env()["PYTHONPATH"] == "/other"
+    pkg = os.path.join(src, "model_forensic", "cli")
+    os.makedirs(pkg, exist_ok=True)
+    for d in (os.path.dirname(pkg), pkg):
+        with open(os.path.join(d, "__init__.py"), "w", encoding="utf-8"):
+            pass
+    with open(os.path.join(pkg, "main.py"), "w", encoding="utf-8") as fh:
+        fh.write("print('from', __file__)\n")
+    out = RN.run_once([sys.executable, "-m", V.MODULE, "--help"], mf)
+    assert out["ok"] and mf in out["output"]
+
+
+def test_choosing_an_environment_without_mf_needs_its_python_confirmed_once(env, server, tmp_path):
+    _folder(server, tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    v, _prog = make_venv(tmp_path / "elsewhere", program=False)
+    python = add_python(v)
+    st, doc = server.req("POST", f"{P}/setup", {"venv": v})
+    assert st == 200 and doc["status"]["state"] == "confirm" and doc["status"]["program"] == python, doc
+    assert doc["environments"][2]["selected"] and doc["environments"][2]["path"] == v
+    st, doc = server.req("POST", f"{P}/setup/confirm", {})
+    assert st == 200 and doc["status"]["state"] == "ready", doc
+    st, status = server.req("GET", f"{P}/status")
+    assert status["environment"] == {"id": "custom", "path": v, "how": "python"} and status["runnable"]
+    with open(python, "w", encoding="utf-8") as fh:
+        fh.write("another one")                                                       # replaced: confirmed again
+    assert server.req("GET", f"{P}/status")[1]["state"] == "confirm"

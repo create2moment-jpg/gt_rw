@@ -12,6 +12,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
 import threading
@@ -190,15 +191,76 @@ def check_writable_dir(value: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ command candidates
-def check_venv(value: str) -> tuple[str, str]:
-    """(the environment folder, its ``mf`` program) for a typed or picked Python environment folder (uv / venv), or SetupError. Needs pyvenv.cfg and
-    bin/mf (Scripts/mf.exe); the program's real path stays inside the folder; UNC paths are refused; on POSIX it is yours; a program whose
+def check_venv(value: str) -> tuple[str, list[str]]:
+    """(the environment folder, the argv that starts MF with it) for a typed or picked Python environment folder (uv / venv), or SetupError. Needs
+    pyvenv.cfg and bin/mf (Scripts/mf.exe), or a python with the packages needed; the script's real path stays inside the folder; UNC paths are refused; on POSIX it is yours; a program whose
     interpreter is missing is refused ("broken"). A risky place is allowed here: the owner named it."""
     p = _clean_path(value, "environment folder")
     problem = V.venv_problem(p) if os.path.isdir(p) else f"{p} is not a folder"
     if problem:
         raise SetupError(problem)
-    return p, V.script_in(p)
+    return p, list(V.start_of(p).argv)
+
+
+def _fix(row_id: str, venv: str, folder: str, state: str) -> str:
+    """The command that makes ``venv`` able to start MF, for a terminal: nothing is installed from here. '' when there is none to give."""
+    if row_id == "custom" and state != "packages":
+        return ""
+    install = f"uv pip install --python {shlex.quote(venv)} -e {shlex.quote(os.path.join(folder, 'backend') + '[azure]')}"
+    return install if state == "packages" else f"uv venv --allow-existing {shlex.quote(venv)} && {install}"
+
+
+def environments(folder: str, cands: list[dict[str, Any]], local: Mapping[str, Any], bridge: Bridge, home: str | None = None) -> list[dict[str, Any]]:
+    """The three choices of the tab, always in this order: the .venv of the MF folder, of the project it lies in, and one chosen by hand. ``cands``:
+    ``command_candidates(folder)``. ``command_id`` is what to send to use a row, "" when it cannot be used (or is chosen by its path)."""
+    root = V.project_root(folder, home)
+    own = os.path.join(folder, ".venv")
+    in_backend = next((c for c in cands if c["id"] == "backend_venv" and c["exists"]), None)
+    if in_backend and not next((c for c in cands if c["id"] == "folder_venv" and c["exists"]), None):
+        own = in_backend["venv"]
+    wanted = [("folder", "Model Forensic folder", own), ("root", "Project root", os.path.join(root, ".venv") if root else "")]
+    typed = local.get("venv") if isinstance(local.get("venv"), str) else ""
+    taken = {os.path.normcase(v) for _i, _t, v in wanted if v}
+    wanted.append(("custom", "Another environment", typed if typed and os.path.normcase(typed) not in taken else ""))
+    program = os.path.normcase(bridge.argv[0]) if bridge.argv else ""
+    chosen = bridge.command_source == "config/mf.local.toml" or bridge.command_source == "setting" or bridge.command_source.startswith("env ")
+    rows = []
+    for rid, title, venv in wanted:
+        c = next((x for x in cands if x["exists"] and venv and os.path.normcase(x.get("venv", "")) == os.path.normcase(venv)), None)
+        row: dict[str, Any] = {"id": rid, "title": title, "path": venv, "state": "ready", "detail": "", "missing": [], "fix": "", "command_id": "", "selected": False, "automatic": False}
+        if not venv:
+            row.update(state="unset" if rid == "custom" else "missing", detail="" if rid == "custom" else "The Model Forensic folder is not inside a project with its own environment.")
+        elif c:
+            row["missing"] = c["missing"]
+            row.update(state="packages" if row["missing"] else "broken" if c["broken"] else "ready", detail=c["broken"] or c["note"], command_id="" if c["broken"] else c["id"])
+        else:
+            problem = V.venv_problem(venv)      # a network path is refused there before it is touched
+            start = V.start_of(venv) if not problem else V.Start()
+            there = not V.is_special(venv) and os.path.isdir(venv)
+            row["missing"] = list(V.start_of(venv).missing) if problem and there else []
+            row.update(state="ready" if not problem else "packages" if row["missing"] else "broken" if there else "missing", detail=(problem or start.note) if there or V.is_special(venv) else "There is no Python environment here.")
+        if row["state"] not in ("ready", "unset") and venv and not V.is_special(venv):
+            row["fix"] = _fix(rid, venv, folder, row["state"])
+        # the program of an environment that is gone is still the one in use: compared by its place, not by the candidate
+        row["selected"] = bool(venv and program) and program.startswith(os.path.normcase(venv).rstrip(os.sep) + os.sep)
+        row["automatic"] = row["selected"] and not chosen
+        rows.append(row)
+    return rows
+
+
+def state_of(bridge: Bridge, needs: bool, confirmed: bool) -> tuple[str, str]:
+    """(state, one sentence) for the badge of the tab: off | no_folder | no_program | broken | confirm | ready. Only "ready" can start something."""
+    if not bridge.enabled:
+        return "off", "Switched off in Settings."
+    if not bridge.found:
+        return "no_folder", "Model Forensic was not found. Choose its folder."
+    if bridge.argv is None:
+        return "no_program", "No Python environment can start Model Forensic. Choose one."
+    if bridge.broken:
+        return "broken", "The chosen Python environment cannot start Model Forensic. Choose another one."
+    if needs and not confirmed:
+        return "confirm", "Confirm the program once before it may run."
+    return "ready", ""
 
 
 def command_candidates(folder: str, which: Callable[[str], str | None] = shutil.which) -> list[dict[str, Any]]:
@@ -208,7 +270,7 @@ def command_candidates(folder: str, which: Callable[[str], str | None] = shutil.
 
 
 def public_candidate(c: Mapping[str, Any]) -> dict[str, Any]:
-    return {**{k: c[k] for k in ("id", "label", "program", "exists")}, "broken": c.get("broken", ""), "venv": c.get("venv", "")}
+    return {**{k: c[k] for k in ("id", "label", "program", "exists")}, "broken": c.get("broken", ""), "venv": c.get("venv", ""), "how": c.get("how", "mf"), "note": c.get("note", "")}
 
 
 def pick(folder: str, cid: str) -> dict[str, Any]:
@@ -413,7 +475,7 @@ def confirm_changed(local: Mapping[str, Any], prog: str) -> bool:
     venv = local.get("venv")
     if not isinstance(venv, str) or not venv:
         return False
-    return V.is_special(venv) or not V._inside(prog, venv)       # a stored network path is never opened: it counts as changed
+    return V.is_special(venv) or not V.program_inside(prog, venv)       # a stored network path is never opened: it counts as changed
 
 
 def confirm_state(local: Mapping[str, Any], bridge: Bridge) -> tuple[bool, bool]:
