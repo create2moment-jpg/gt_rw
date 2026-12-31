@@ -32,8 +32,8 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      a trifocal model gets. Boxes and points are drawn with the calibration of the crop. `auto` never picks a crop.
    - **Not detected, wrong class, false box:** a box of another class within the match distance of a label nobody found means the object was detected but
      named wrong. The label then has a ring with a dot and the words "model: … · GT: …", instead of "missed" and a cross. **Differences** compares several
-     models with each other, or a single model with the labels; the list beside the count shows and steps through one kind only. In the table *missed* and
-     *class* are kept apart. P, R and F1 do not change: a wrong class still is one label not found and one false box. A box with the wrong class
+     models with each other, or a single model with the labels; the list beside the count shows and steps through one kind only. In the table *missed*,
+     *class* and *false* are kept apart. P, R and F1 do not change: a wrong class still is one label not found and one false box. A box with the wrong class
      goes before "score too low" here; the Scorecard names the low score first, so its "wrong class" count can be smaller.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
    - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset; the ego is a shaded premium coupé-SUV model that shrinks to a dot when far away; it hides the points behind it (a depth pre-pass in the GL and the Canvas 2D point paths, with a 4 cm bias so returns on its skin stay visible), boxes are drawn over it), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
@@ -65,6 +65,12 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      of one line are "or", lines are "and"; "is" can be changed to "is not". While there are conditions, the list, ‹ › and 🎲 offer only the
      matches. It uses the scene facts of the sensor state (road, place, light, weather, speed, objects per class counted as different objects); a value the
      data does not have never matches. Another run or night starts without the conditions.
+     **Model errors** in Find: missed, wrong class, false boxes, recall and precision of the first ticked model, in every sequence, with the match distance
+     and the score limit of the player. A click takes about the worst tenth; the list then begins with the worst. Typed: "wrong class", "missed over 50",
+     "recall under 60".
+   - **Which view is on screen:** the tag beside the title says **Sensor state view** (stored facts and models) or **Raw sensor view** (points, cameras and
+     labels only). The button *Sensor state* changes between them. When the sequence before had facts, the player opens in the sensor state view at once
+     and says "opening" until the facts are there.
    - **Click a point** (any view) → inspector: raw fields, derived quantities, context (lidar support, static boundary, blooming neighbours, ...), GT box, hints with physics, how to distinguish, evidence values and the cited doc section. Synthetic runs also show the simulated "truth" of the point.
    - **Click a box** (view or table) → point statistics per sensor, Doppler consistency (e = v_r_og − v_box·u), expected vs observed lidar points, box hints.
    - **Statistics:** histogram of any field and scatter of any two (presets: Doppler vs azimuth with the static-world curve per radar, v_r_og vs azimuth, RCS vs range by class, SNR vs range, ego residual vs sensor azimuth, radar z vs range, lidar intensity / height vs range); group by class, radar id or synthetic tag; scope frame or sequence. Click a scatter point to inspect it (jumps to its frame).

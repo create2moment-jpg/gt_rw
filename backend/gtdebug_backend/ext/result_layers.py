@@ -6,6 +6,8 @@ section 8 is the contract of the two GET routes). Part of the sensor state featu
   GET  catalogue                                              which models were computed for which recording (``result_layers/catalogue.py``)
                                                               and what the store holds; it answers also before there are scene facts
   GET  find                                                   road, light, weather, speed and objects of every sequence (``result_layers/sequence_facts.py``)
+  GET  errors      family, distance, [score]                  missed, wrong class, false boxes, recall and precision of one model in every sequence
+                                                              (``result_layers/sequence_errors.py``)
   GET  versions                                               the dataset versions that differ in their data (empty for one), ``result_layers/versions.py``
   GET  changes                                                what changed between the two newest of them, in words
   POST display     {models: {model_key: {name, slot, line, role, about}}}    keeps the look of models (setting ``result_layers.models``); send only
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from typing import Any
+from typing import Any, overload
 
 from .. import launcher as LAUNCHER
 from ..api.errors import BadRequest, NotFound
@@ -24,6 +26,7 @@ from ..result_layers import settings as DISPLAY
 from ..result_layers.catalogue import catalogue
 from ..result_layers.import_job import ImportJob
 from ..result_layers.port import VERSION, ResultLayerProvider
+from ..result_layers.sequence_errors import errors
 from ..result_layers.sequence_facts import find
 from ..result_layers.store_provider import StoreLayers, model_key, store_models
 from ..result_layers.versions import changes, versions
@@ -116,6 +119,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return catalogue(_view(app))
     if method in ("GET", "HEAD") and parts == ["find"]:
         return find(_view(app))
+    if method in ("GET", "HEAD") and parts == ["errors"]:
+        return errors(_view(app), _first(query, "family"), _number(query, "distance", 2.0), _number(query, "score", None))
     if method in ("GET", "HEAD") and parts == ["versions"]:
         return versions(_view(app))
     if method in ("GET", "HEAD") and parts == ["changes"]:
@@ -155,6 +160,20 @@ def _doc(body: bytes | None) -> dict[str, Any]:
     if not isinstance(doc, dict):
         raise BadRequest("the request must be a JSON object")
     return doc
+
+
+@overload
+def _number(q: dict, k: str, default: float) -> float: ...
+@overload
+def _number(q: dict, k: str, default: None) -> float | None: ...
+def _number(q: dict, k: str, default: float | None) -> float | None:
+    text = _first(q, k)
+    if not text:
+        return default
+    try:
+        return float(text)
+    except ValueError:
+        raise BadRequest(f"{k} is a number") from None
 
 
 def _first(q: dict, k: str) -> str:

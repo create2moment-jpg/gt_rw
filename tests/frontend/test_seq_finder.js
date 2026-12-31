@@ -82,6 +82,18 @@ export async function register(base) {
         expect(f.root.querySelector('.sf-btn')?.textContent).toBe('Find · 1');
       } finally { S.setFilter(before); }
     });
+    it('errors of a model: a click means the worst tenth, the worst comes first, no result never matches', () => {
+      const keys = Array.from({ length: 20 }, (_, i) => `k${i}`), miss = { ...num('errors.missed', 'missed'), group: 'Errors', worse: /** @type {'high'} */ ('high') }, rec = { ...num('errors.recall', 'recall', '%'), group: 'Errors', worse: /** @type {'low'} */ ('low') };
+      const d = { state: 'ready', fields: [miss, rec], recordings: Object.fromEntries([...keys.map((k, i) => [k, { 'errors.missed': i, 'errors.recall': 100 - i }]), ['none', {}]]) };
+      const all = [...keys, 'none'], c = L.startCond(d, all, miss);
+      expect(c).toEqual({ field: 'errors.missed', op: 'min', n: 17 });
+      expect(L.startCond(d, all, rec)).toEqual({ field: 'errors.recall', op: 'max', n: 83 });
+      expect(L.worst(d, [c], L.find(d.recordings, [c], all))).toEqual(['k19', 'k18', 'k17']);
+      expect(L.find(d.recordings, [{ field: 'errors.missed', op: 'max', n: 3 }], all)).toEqual(['k0', 'k1', 'k2', 'k3']);
+      expect(L.suggest(d, all, [], 'not detected over 5')[0].cond).toEqual({ field: 'errors.missed', op: 'min', n: 5 });
+      expect(L.suggest(d, all, [], 'recall under 90')[0].cond).toEqual({ field: 'errors.recall', op: 'max', n: 90 });
+      expect(L.rowWords(d, 'k19', ['errors.missed'])).toBe('19 missed');
+    });
     it('another run or night starts without the conditions', () => {
       S.setFilter({ conds: [is('place', 'tunnel')], keys: ['b'] });
       S.setShown(null);

@@ -29,6 +29,9 @@ export function createStage({ ctx, ts, inspector, below }) {
   const side = h('div', { class: 'player-side' }, box);
   const more = /** @type {HTMLDetailsElement} */ (h('details', { class: 'player-more', open: true, ontoggle: () => { if (stage.on) { ts.moreOpen = more.open; if (more.open) env.showBelow(); } } },
     h('summary', { hidden: true }, 'All cameras, point statistics, sensor health, boxes table'), h('div', { class: 'player-more-body' }, below)));
+  /** Says which of the two arrangements is on screen. */
+  const tag = h('span', { class: 'stage-tag', role: 'status' });
+  /** width : height of the picture on the stage as it is drawn (a rectified view has another shape than the camera) @type {number | null} */ let shape = null;
   const playing = () => ctx.store.getState().playing;
   const ro = new ResizeObserver(() => size());
   const panes = createPanes({ changed: () => size() });
@@ -44,7 +47,7 @@ export function createStage({ ctx, ts, inspector, below }) {
     const c = ((b && b.frame.cameras) || []).find((/** @type {any} */ x) => x.id === stage.camId);
     const own = views === main;                                              // else the facts have the divider of the layout
     const stacked = !main.classList.contains('one-view');                    // one view alone stands beside the camera
-    const px = paneSizes({ width: own ? main.clientWidth : views.clientWidth - 4, height: H, aspect: c ? c.image_size[0] / c.image_size[1] : null, stacked, sideWidth: own ? 340 : null }, panes.shares);
+    const px = paneSizes({ width: own ? main.clientWidth : views.clientWidth - 4, height: H, aspect: c ? shape || c.image_size[0] / c.image_size[1] : null, stacked, sideWidth: own ? 340 : null }, panes.shares);
     const put = (/** @type {string} */ name, /** @type {number | null} */ v) => (v === null ? views.style.removeProperty(name) : views.style.setProperty(name, `${v}px`));
     put('--stage-cam', px.cam);
     put('--stage-side', px.side);
@@ -56,7 +59,15 @@ export function createStage({ ctx, ts, inspector, below }) {
     on: false,
     /** camera on the stage @type {string | null} */
     camId: null,
-    cam, side, more, size,
+    cam, side, more, size, tag,
+
+    /** @param {'on' | 'opening' | ''} state */
+    name(state) {
+      tag.textContent = state === 'on' ? 'Sensor state view' : state === 'opening' ? 'Sensor state view · opening' : 'Raw sensor view';
+      tag.title = state ? 'Camera, 3D and bird\'s-eye view with the stored facts and the boxes of the models. The button "Sensor state" changes to the raw sensor view'
+        : 'Points, cameras and labels of the recording without stored facts or models. The button "Sensor state" changes to the other view';
+      tag.classList.toggle('on', state === 'on');
+    },
 
     /** @param {StageEnv} e */
     wire(e) {
@@ -74,7 +85,8 @@ export function createStage({ ctx, ts, inspector, below }) {
 
     /** Switch between the stage and the usual arrangement. */
     apply() {
-      const on = env.ss.active(), { main, orbit } = env;
+      const state = env.ss.stage(), on = state !== '', { main, orbit } = env;
+      stage.name(state);
       if (on !== stage.on) {
         stage.on = on;
         env.tab.classList.toggle('stage', on);
@@ -123,6 +135,8 @@ export function createStage({ ctx, ts, inspector, below }) {
       grid.style.gridTemplateColumns = '';
       cams.forEach((cv, k) => {
         const to = list[k] && list[k].id === stage.camId ? cam : grid;
+        const at = to === cam && cv.cam ? cv.cam.image_size : null;
+        if (at && shape !== at[0] / at[1]) { shape = at[0] / at[1]; size(); }
         if (cv.root.parentNode !== to) to.append(cv.root);
         cv.root.hidden = false;
         cv.root.classList.remove('cam-hero');

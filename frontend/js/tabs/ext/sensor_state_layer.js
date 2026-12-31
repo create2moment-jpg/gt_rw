@@ -55,6 +55,10 @@ import { TAB_IDS } from '../registry.js';
  * @property {() => void} relayout the layer was opened, closed or its table was
  */
 
+const HAD = 'gtwb.player.had_facts';
+const recall = () => { try { return localStorage.getItem(HAD) === '1'; } catch { return false; } };
+const remember = (/** @type {boolean} */ v) => { try { localStorage.setItem(HAD, v ? '1' : '0'); } catch { /* the next start opens plain first */ } };
+
 /** @param {LayerEnv} env */
 export function createSensorState(env) {
   injectSensorStateStyles();
@@ -122,6 +126,9 @@ export function createSensorState(env) {
   const ready = () => !!(facts && link && link.ok);
   const active = () => ready() && st.open && modes.length > 0;
   let settled = false;                    // whether this sequence has facts is known
+  /** The sequence before had facts (kept for the next visit), or the page was opened to show them: the arrangement does not wait for the answer. */
+  let had = !!asked || recall();
+  const opening = () => st.open && !settled && had;
 
   const card = new FactsCard(cardHost, { ctx, api, st, theme, env: () => ({ status, cols, link, facts, cur, counts: inside ? inside.counts : {}, recordings, judged: judged(), setInfo, sensorSet: viewSet() }),
     selectKey: (k) => selectKey(k), seek: (stored) => seekStored(stored) });
@@ -130,7 +137,7 @@ export function createSensorState(env) {
 
   // ------------------------------------------------------------------ loading
   async function start() {
-    try { await open(); } finally { if (!cols && !life.signal.aborted) { settled = true; env.relayout(); } }
+    try { await open(); } finally { if (!cols && !life.signal.aborted) { settled = true; had = false; remember(false); env.relayout(); renderAll(); } }
   }
 
   async function open() {
@@ -203,6 +210,8 @@ export function createSensorState(env) {
       note = errorText(err);
     }
     settled = true;
+    had = ready();
+    remember(had);
     const now = env.bundle();
     if (now) place(now);
     env.relayout();
@@ -466,8 +475,9 @@ export function createSensorState(env) {
   // ------------------------------------------------------------------ points
   /** Quiet colours of a cloud, or null when the player's own colours apply (no cloud: only whether they do). @param {import('./player_logic.js').Cloud | null} cl */
   function pointColors(cl) {
-    if (!cl) return active() && st.quiet ? new Uint32Array(0) : null;
-    return active() && st.quiet ? quietColors(cl.cols.z, cl.header.kind === 'radar' ? 'radar' : 'lidar', theme()) : null;
+    const quiet = (active() || opening()) && st.quiet;
+    if (!cl) return quiet ? new Uint32Array(0) : null;
+    return quiet ? quietColors(cl.cols.z, cl.header.kind === 'radar' ? 'radar' : 'lidar', theme()) : null;
   }
 
   /** Layers with only the points inside the selected box (drawn over the others), and the counts for the facts card. */
@@ -658,11 +668,12 @@ export function createSensorState(env) {
     chip.classList.toggle('on', on && st.open);
     chip.setAttribute('aria-pressed', on && st.open ? 'true' : 'false');
     chip.title = on ? 'Show or hide the stored facts of the objects' : note || 'Sensor state';
-    bar.hidden = !(st.open && (on || (note && status && status.enabled)));
+    bar.hidden = !(st.open && (on || opening() || (note && status && status.enabled)));
     if (bar.hidden) { for (const x of [partSel, partLegend, partRest]) { clear(x); delete x.dataset.sig; } return; }
     /** @type {Node[]} */ const kids = [];
     const only = (/** @type {Node[]} */ rest, /** @type {string} */ sig) => { for (const x of [partSel, partLegend]) { clear(x); delete x.dataset.sig; } patchRegion(partRest, rest, sig); };
     const gear = h('button', { class: 'btn btn-icon', type: 'button', title: 'Sensor state settings: store and dataset folders', 'aria-label': 'Sensor state settings', onclick: () => toggleSetup() }, '⚙');
+    if (opening()) { only([h('span', { class: 'ss-note', role: 'status' }, 'Reading the stored facts of this sequence …')], 'pending'); return; }
     if (!on) {
       const others = settled && withFacts([...recordings.values()]).size > 0;       // this sequence has none, the store has some
       const go = others ? [h('button', { class: 'btn btn-sm', type: 'button', onclick: () => toFacts() }, 'Go to a sequence with facts')] : [];
@@ -819,6 +830,8 @@ export function createSensorState(env) {
     /** The button back to the metrics view when the player was opened from there, else null; the bar of the models shows it too (it hides this one). */
     back: () => (fromMetrics ? backButton() : null),
     active, onFrame,
+    /** Whether the player shows the arrangement of the sensor state: 'on', 'opening' while the facts are on their way, '' = the plain player. */
+    stage: () => /** @type {'on' | 'opening' | ''} */ (active() ? 'on' : opening() ? 'opening' : ''),
     /** Which recording and stored frame is on screen, for the result layers (null while it is not known). */
     place: () => (ready() && cur ? { recording: link.recording_key, frameKey: (link.frames.find((/** @type {any} */ f) => f.index === cur?.bundle.index) || {}).frame_key || null, keyOf: (/** @type {number} */ id) => cur?.rowOf.get(id)?.object_key ?? null } : null),
     /** Go to a stored frame by its key and select an object there. @param {string} frameKey @param {string} [objectKey] */

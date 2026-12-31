@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 from typing import Any
@@ -240,3 +242,72 @@ def test_clusters_by_hand():
     order = [3, 1, 6, 0, 5, 4, 2]                 # the order of the rows does not matter
     again = run([rows[i] for i in order])
     assert [again[order.index(i)] for i in range(len(rows))] == got
+
+
+def wrong_pairs(doc: dict, layer: str, rows: dict[str, set], distance: float) -> int:
+    """Labels not found with a false box of another class near them, nearest first, each once: as the player pairs them."""
+    b, lab = doc["layers"][layer]["boxes"], doc["labels"]
+    near = sorted((((b["x"][i] - lab["x"][n]) ** 2 + (b["y"][i] - lab["y"][n]) ** 2) ** 0.5, n, i) for i in range(len(b["key"])) if b["key"][i] in rows["false"]
+                  for n in range(len(lab["object_key"])) if lab["object_key"][n] in rows["missed"] and lab["frame"][n] == b["frame"][i] and lab["class"][n] != b["class"][i])
+    labels: set[int] = set()
+    boxes: set[int] = set()
+    for d, n, i in near:
+        if d <= distance and n not in labels and i not in boxes:
+            labels.add(n)
+            boxes.add(i)
+    return len(labels)
+
+
+def errors_of(e: Env, **q) -> dict:
+    for _ in range(100):
+        got = e.get("errors", **q)
+        if got["state"] != "reading":
+            return got
+        time.sleep(0.1)
+    raise AssertionError("the errors were never ready")
+
+
+def test_the_errors_of_every_sequence_are_the_ones_of_the_player(tmp_path, store):
+    root = tmp_path / "store"
+    shutil.copytree(store, root)
+    for f in (root / "objects").rglob("*.parquet"):                       # some boxes get another class, so that there are wrong ones on a label
+        if "pred_class" in duckdb.sql(f"SELECT * FROM read_parquet('{f.as_posix()}') LIMIT 0").columns:
+            duckdb.sql(f"COPY (SELECT * REPLACE (CASE WHEN pred_index % 3 = 0 THEN 'LargeVehicle' ELSE pred_class END AS pred_class) FROM read_parquet('{f.as_posix()}')) TO '{f.as_posix()}.new' (FORMAT parquet)")
+            Path(f"{f}.new").replace(f)
+    for f in (root / "objects").rglob("*.parquet"):                    # and these boxes lose their label, as a match with the same class would leave them
+        cols = duckdb.sql(f"SELECT * FROM read_parquet('{f.as_posix()}') LIMIT 0").columns
+        if "rule_id" in cols and "result" in cols:
+            src = f"read_parquet('{f.as_posix()}')"
+            duckdb.sql(f"COPY (SELECT * REPLACE (CASE WHEN object_key IS NOT NULL THEN NULL ELSE prediction_key END AS prediction_key) FROM {src}) TO '{f.as_posix()}.new' (FORMAT parquet)")
+            Path(f"{f}.new").replace(f)
+    e, wrong, seen = Env(tmp_path, root), 0, 0
+    try:
+        listed: Any = {rk: e.get("layers", recording_key=rk) for rk in recordings(root)}
+        layers = {rk: x["layers"] for rk, x in listed.items()}
+        for n in range(2):
+            family = next(iter(layers.values()))[n]["family"]
+            for score in (None, 0.05, 0.5):
+                got = errors_of(e, family=family, distance="2", **({} if score is None else {"score": str(score)}))
+                assert got["state"] == "ready"
+                for rk, rows in layers.items():
+                    x = rows[n]
+                    doc = e.get("recording", recording_key=rk, layers=x["id"], distance="2")
+                    have = seen_rows(doc, x["id"], (x["release_score"], x["release_base"]) if score is None else score)
+                    hits, missed, false = len(have["hit"]), len(have["missed"]), len(have["false"])
+                    if not hits + missed:
+                        assert rk not in got["recordings"]
+                        continue
+                    w = wrong_pairs(doc, x["id"], have, 2.0)
+                    want = {"errors.missed": missed - w, "errors.class": w, "errors.false": false - w, "errors.recall": round(100 * hits / (hits + missed))}
+                    if hits + false:
+                        want["errors.precision"] = round(100 * hits / (hits + false))
+                    assert got["recordings"][rk] == want
+                    wrong, seen = wrong + w, seen + 1
+        assert seen and wrong
+        assert e.get("errors", family="no such family", distance="2")["state"] == "none"
+        assert e.get("errors", family=family, distance="3")["state"] == "none"
+        for bad in ({"distance": "x"}, {"distance": "nan"}, {"distance": "2", "score": "7"}):
+            with pytest.raises(BadRequest):
+                e.get("errors", family=family, **bad)
+    finally:
+        REG.set_registry(e.prev)

@@ -386,7 +386,7 @@ export async function register(base) {
       body.append(main);
       document.body.append(body);
       const stage = ST.createStage({ ctx: /** @type {any} */ ({ store }), ts: {}, inspector: el('i'), below: [] });
-      const ss = { active: () => true, tableOpen: () => table, setupHost: el('s'), bar: el('b'), tableHost: el('t'), cardHost: el('c'), judged: () => [], camera: () => 'auto' };
+      const ss = { active: () => true, stage: () => 'on', tableOpen: () => table, setupHost: el('s'), bar: el('b'), tableHost: el('t'), cardHost: el('c'), judged: () => [], camera: () => 'auto' };
       const bev = { width: 400, height: 800, fit: (/** @type {any} */ e) => fits.push(e), bounds: () => ({ xmin: -25, xmax: 75, ymin: -25, ymax: 25 }) };
       const gt = { center: [140, 6, 0.7] };
       body.append(stage.more);

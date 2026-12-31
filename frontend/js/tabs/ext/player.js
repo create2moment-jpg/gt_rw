@@ -202,6 +202,7 @@ export function mount(root, ctx) {
   body.insertBefore(fp.fpBar, main);
   stage.wire({ ss, rl, bev, orbit, tab, body, main, views: viewsHost, bundle: () => bundle, bevExtent, loadSide: () => loadSide(), showBelow: () => showBelow(), renderAll, refreshViews, primaryCam: primaryCamId, syncFocus: () => fp.sync() });
   disposers.push(() => rl.destroy(), () => ss.destroy(), () => stage.destroy());
+  stage.apply();                                             // with stored facts on their way the arrangement is there from the first frame
 
   function showBelow() {
     if (!bundle || stage.belowOff()) return;
@@ -564,6 +565,7 @@ export function mount(root, ctx) {
   function applyCamLayout() {
     if (stage.on) { camRest.hidden = true; stage.placeCams(cams, camHost); return; }
     if (!cams.length) return;                      // the frame is known, its cameras are not drawn yet
+    if (stage.cam.querySelector('.cam')) camHost.append(...cams.map((c) => c.root));                    // back from the stage: in the order of the frame
     layoutCams({ ts, cams, frameCams: (bundle && bundle.frame.cameras) || [], camHost, camRest, primaryCamId });
   }
   const camRo = new ResizeObserver(rafCoalesce(() => applyCamLayout()));
@@ -924,7 +926,7 @@ export function mount(root, ctx) {
 
   function renderToolbar() {
     clear(toolbar);
-    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), ss.chip, rl.chip, decBadge, health.chip);
+    toolbar.append(h('span', { class: 'player-title' }, labelText('player', 'Sensor Player')), stage.tag, ss.chip, rl.chip, decBadge, health.chip);
     adv(health.chip);
     if (!meta) return;
     const pal = palette();

@@ -59,6 +59,14 @@ def family_of(run: dict[str, Any]) -> str:
     return str(run.get("run_family_id") or run["id"])
 
 
+def release_limits(run: dict[str, Any], match: dict[str, Any]) -> tuple[float, float, dict[str, float]]:
+    """(lowest score stored, score limit of the strict rule, its limits per class) of a match set that has a rule with the same class."""
+    rules = {k: r for k, r in (match.get("rules") or {}).items() if isinstance(r, dict) and r.get("same_class")}
+    floor = R.lowest_score(run) or 0.0
+    strict = rules.get("strict") or rules[sorted(rules)[0]]
+    return floor, max(floor, float(strict.get("score_min") or 0.0)), {str(c): max(floor, float(v)) for c, v in (strict.get("by_class") or {}).items()}
+
+
 def store_models(root: Path) -> list[tuple[str, str]]:
     """(model key, run name) of every readable run of the store, oldest first, each model once."""
     out: dict[str, str] = {}
@@ -160,13 +168,9 @@ class StoreLayers:
 
     def _info(self, reader: StateReader, run: dict[str, Any], match: dict[str, Any], rk: str) -> LayerInfo | None:
         from .catalogue import meta_of  # here: the catalogue reads through this module
-        rules = {k: r for k, r in (match.get("rules") or {}).items() if isinstance(r, dict) and r.get("same_class")}
-        if not rules:
+        if not R.distances(match):
             return None
-        floor = R.lowest_score(run) or 0.0
-        strict = rules.get("strict") or rules[sorted(rules)[0]]
-        base = max(floor, float(strict.get("score_min") or 0.0))
-        by_class = {str(c): max(floor, float(v)) for c, v in (strict.get("by_class") or {}).items()}
+        floor, base, by_class = release_limits(run, match)
         limits = {k: v for k, v in (run.get("limits") or {}).items() if v is not None}
         release: float | dict[str, float] = {**dict.fromkeys(limits.get("classes") or [], base), **by_class} if by_class else base
         n = self._sql(reader, f"SELECT count(*) FROM read_parquet(?) WHERE {_LINKED}", [self._files(reader.v.root, match, "run_frame", rk), rk])[0][0]

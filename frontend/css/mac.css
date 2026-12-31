@@ -548,6 +548,7 @@ select option:disabled { color: #6e6e73; }
 .sf-values { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .sf-values .num { width: 64px; }
 .sf-not { text-decoration: line-through; }
+.sf-about { color: var(--text-dim); font-size: var(--fs-sm); padding: 3px 4px; }
 .sf-x::after { content: none; }
 .sf-count { display: flex; align-items: center; gap: 8px; padding: 10px 0 4px; }
 .sf-row { display: flex; gap: 10px; width: 100%; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 5px 8px; border-radius: 6px; cursor: pointer; }

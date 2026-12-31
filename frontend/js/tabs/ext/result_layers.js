@@ -205,8 +205,14 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (!set) return;
     const first = defaultLimits(set);
     ev = evaluate(set, set.layers.map((l, i) => st.limits[famOf(l.info)] ?? first[i]), ev);
+    tellFinder();
     redraw();
     recount();
+  }
+  /** The first ticked model with its limits, for "Find" of the top bar (seq_finder.js). A limit nobody moved is left out: the one of the model counts. */
+  function tellFinder() {
+    const l = set && set.layers.find((x) => st.shown[famOf(x.info)]), v = l && st.limits[famOf(l.info)];
+    st.judged = l ? { family: famOf(l.info), name: l.name, distance: st.distance, score: typeof v === 'number' ? v : null } : null;
   }
   /** The differences under the limits of now. */
   function compare() {

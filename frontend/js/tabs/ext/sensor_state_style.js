@@ -17,6 +17,8 @@ export function injectSensorStateStyles() {
 .player-main.player-stage.one-view .stage-orbit { grid-area: bev; }
 .player-main.player-stage.player-split { display: block; }
 .player-main.player-stage.player-split .player-views { grid-template-columns: minmax(0, var(--stage-cam, 1.55fr)) minmax(0, 1fr); grid-template-rows: var(--stage-row, auto) minmax(0, 1fr); grid-template-areas: "cam bev" "orbit bev"; }
+.stage-tag { font-size: var(--fs-xs); color: var(--text-dim); border: 0.5px solid var(--border-strong); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.stage-tag.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 /* dividers: they lie in the gaps of the grid */
 .pane-grip { display: none; z-index: 4; touch-action: none; border-radius: 4px; outline: none; position: relative; }
 .player-stage .pane-grip { display: block; }
