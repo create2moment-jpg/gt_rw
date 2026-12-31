@@ -3,7 +3,7 @@
 import { toast } from '../components/ui.js';
 import { worstSequence } from './scorecard_logic.js';
 import { forKind, refusal } from './ext/metrics_logic.js';
-import { showRecording } from './ext/scene_facts_open.js';
+import { playModel } from './ext/play_model.js';
 import { SensorStateApi } from './ext/sensor_state_api.js';
 import { isAbortError } from '../core/util.js';
 
@@ -21,18 +21,23 @@ export function openCohorts(ctx, { a, b = null, mode, kind = '', text = '', list
   ctx.navigate('cohorts');
 }
 
+/** The player with every sequence this model has results for. @param {AppContext} ctx @param {string} model match set id @param {string} title its name */
+export async function playAll(ctx, model, title) {
+  try { await playModel(ctx, model, { title }); } catch (err) { toast(`Cannot play the results: ${/** @type {any} */ (err).message || err}`, 'error'); }
+}
+
 /**
  * The player on the recording in which this model misses the most. Asked only on the click.
- * @param {AppContext} ctx @param {string} model match set id @param {string} [kind] label kind shown @param {string} [client] @param {AbortSignal} [signal]
+ * @param {AppContext} ctx @param {string} model match set id @param {string} title its name @param {string} [kind] label kind shown @param {string} [client] @param {AbortSignal} [signal]
  */
-export async function openWorstSequence(ctx, model, kind = '', client = 'scorecard_worst', signal = undefined) {
+export async function openWorstSequence(ctx, model, title, kind = '', client = 'scorecard_worst', signal = undefined) {
   const api = new SensorStateApi(ctx.client.base || '');
   try {
     const got = await api.post('metrics/run', { text: '', runs: [model], score: null, distance: 2, any_class: false, by: 'recording_key', label_kind: '', sensor_set: '', client }, signal);
     const doc = forKind(got.answer, kind);
     const key = worstSequence(doc && doc.answers && doc.answers[0]);
     if (!key) { toast('No sequence has a missed object.', 'info'); return; }
-    await showRecording(ctx, key, api);
+    await playModel(ctx, model, { title, recording: key }, api);
   } catch (err) {
     if (!isAbortError(err)) toast(refusal(/** @type {any} */ (err), '').message, 'error');
   }

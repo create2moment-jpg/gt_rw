@@ -28,7 +28,8 @@ async function runRows(api, signal) {
     return [];
   }
 }
-const isLive = (/** @type {any} */ r) => statusInfo(r.status).live;
+/** A run that uses the machine: not a workbench server (this one or another), which is always "running". @param {any} r */
+export const isLive = (r) => statusInfo(r.status).live && !r.is_workbench && !/(^|_)(60_)?workbench$/.test(String(r.name || ''));
 
 /**
  * What the page is drawn from. A part that cannot be read is null or says why; the store has a time limit, so a slow disk ends in words.

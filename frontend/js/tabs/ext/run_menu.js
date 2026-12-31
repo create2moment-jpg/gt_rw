@@ -12,6 +12,7 @@
 import { h, clear, copyText } from '../../core/util.js';
 import { toast } from '../../components/ui.js';
 import { StorageApi } from './storage_api.js';
+import { shownOn } from './shown_model.js';
 import { buttonLabel, pickable, pickedWords, deletable, deleteWords, filterEntries, groupByDay, kindChips, moveActive, parseQuery, runEntries, sortEntries, timeLabel, whenLabel, KINDS } from './run_menu_logic.js';
 
 /** @typedef {import('./run_menu_logic.js').Entry} Entry */
@@ -37,6 +38,7 @@ export function createRunMenu(ctx, host) {
   /** @type {Entry[]} */ let entries = [];
   /** @type {any[] | null} */ let seenRuns = null;
   let stale = true, seenRun = /** @type {string | null | undefined} */ (undefined);
+  let seenShown = /** @type {import('./shown_model.js').Shown | null} */ (null);
   /** @type {Entry[]} the rows in the list now, in order */ let listed = [];
 
   // ------------------------------------------------------------------ elements
@@ -65,6 +67,8 @@ export function createRunMenu(ctx, host) {
 
   // ------------------------------------------------------------------ data
   const current = () => ctx.store.getState().run || null;
+  /** The row of what is on screen: a run, or the night whose results the player shows on the original data. */
+  const onScreen = () => { const s = shownOn(current()); return s ? s.key : current(); };
   const rowId = (/** @type {string} */ key) => `${uid}-o-${key.replace(/[^A-Za-z0-9_-]/g, (c) => `.${c.charCodeAt(0).toString(36)}`)}`;
   const guards = () => ({ onScreen: [current(), ctx.store.getState().runB || null], storage: storage.runs, storageOn: storage.on, nightsOn: host.nights.infos() !== null });
 
@@ -91,11 +95,13 @@ export function createRunMenu(ctx, host) {
   /** The runs, the nights or the run on screen changed. Cheap when nothing did (the top bar calls it on every frame). @param {boolean} [force] */
   function update(force = false) {
     const run = current();
-    if (!force && !stale && run === seenRun && host.runs() === seenRuns) return;
+    const shown = shownOn(run);
+    if (!force && !stale && run === seenRun && shown === seenShown && host.runs() === seenRuns) return;
     refresh();
     seenRun = run;
-    const e = entries.find((x) => x.key === run);
-    label.textContent = buttonLabel(e, run);
+    seenShown = shown;
+    const e = entries.find((x) => x.key === onScreen());
+    label.textContent = buttonLabel(e, shown ? shown.title : run);
     const full = e ? [e.time === null ? '' : whenLabel(e.time), e.title, e.id === e.title ? '' : e.id].filter(Boolean).join(' · ') : run || 'none';
     button.title = `Run (A): ${full}\nClick to search the runs, play a night or delete one`;
     button.setAttribute('aria-label', `Run A: ${full}. Open the list of runs`);
@@ -183,7 +189,7 @@ export function createRunMenu(ctx, host) {
   // ------------------------------------------------------------------ the list
   function draw() {
     if (stale) refresh();
-    const q = parseQuery(st.query), all = entries, run = current();
+    const q = parseQuery(st.query), all = entries, run = onScreen();
     const kinds = kindChips(all, q);
     if (st.kind && !kinds.some((c) => c.id === st.kind)) st.kind = '';
     const found = sortEntries(filterEntries(all, q, st.kind), st.order);
@@ -326,15 +332,15 @@ export function createRunMenu(ctx, host) {
   function act(e) {
     if (st.picking) { tick(e); return; }
     if (e.error) { st.active = e.key; st.details = e.key; draw(); scrollToActive(); return; }
-    if (e.night) { if (ctx.store.getState().tab === 'player') play(e); else scorecard(e); return; }
+    if (e.night) { play(e); return; }
     close();
-    if (e.key !== current()) host.pick(e.id);
+    if (e.key !== onScreen()) host.pick(e.id);
   }
   /** @param {Entry} e */
   function play(e) {
     if (!e.night) return;
     close();
-    toast('Opening the Sensor Player on a recording of this run …');
+    toast('Opening the results of this run …');
     void host.nights.play(e.night);
   }
   /** @param {Entry} e */

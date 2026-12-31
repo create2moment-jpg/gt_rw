@@ -5,6 +5,8 @@ import { describe, it, expect } from './runner.js';
 /** @param {string} base */
 export async function register(base) {
   const O = await import(base + 'js/tabs/scorecard_logic.js');
+  const P = await import(base + 'js/tabs/scorecard.js');
+  const T = await import(base + 'js/tabs/scorecard_store.js');
 
   const model = (/** @type {string} */ id, /** @type {any} */ o = {}) => ({ id, name: id, state: 'ready', n_recordings: 3, waiting: 0, ...o });
   const cat = (/** @type {any[]} */ models, /** @type {any} */ facts = { recordings: 340, frames: 1200, dataset_name: 'set', complete: true }) => ({ dataset_version: 'abcdef0123456789', models, recordings: [], store: { facts } });
@@ -80,6 +82,20 @@ export async function register(base) {
     it('says what runs and since when', () => {
       const at = new Date(2026, 0, 1, 21, 4).getTime() / 1000;
       expect(O.runningLine({ name: 'n', title: 'Run a model', status: 'running', started: at })).toBe('Run a model is running · started 21:04');
+    });
+    it('the workbench itself is no run in progress: the numbers do not wait for it', () => {
+      const run = (/** @type {any} */ o) => ({ status: 'running', name: '20261231_214000_1_overnight', ...o });
+      expect([P.isLive(run({})), P.isLive(run({ is_workbench: true })), P.isLive(run({ name: '20261231_214000_1_60_workbench' })), P.isLive(run({ name: '20261231_214000_1_workbench' })),
+        P.isLive(run({ name: '20261231_214000_1_61_workbench_validation' })), P.isLive(run({ status: 'ok' }))].join()).toBe('true,false,false,false,true,false');
+    });
+    it('a button whose work takes a while says so, cannot be clicked twice, and comes back', async () => {
+      let done = () => {}, n = 0;
+      const b = T.slowButton('Go', 'Looking …', () => { n += 1; return new Promise((r) => { done = () => r(null); }); });
+      b.click(); b.click();
+      expect(`${b.textContent}|${b.disabled}|${n}`).toBe('Looking …|true|1');
+      done();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(`${b.textContent}|${b.disabled}`).toBe('Go|false');
     });
     it('the worst sequence is the one with the most misses', () => {
       expect(O.worstSequence({ by: [{ group: 'x', fn: 1 }, { group: 'y', fn: 4 }, { group: 'z', fn: 0 }] })).toBe('y');

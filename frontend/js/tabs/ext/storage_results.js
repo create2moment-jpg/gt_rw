@@ -23,6 +23,7 @@ import { helpButton, loadSets, oldStoreNote, setSelect } from './sets_ui.js';
 import { TAKE_COMMAND, takeValues } from './take_run_logic.js';
 import { openCommand } from './open_command.js';
 import { runSet } from './sets_logic.js';
+import { setShown } from './shown_model.js';
 import { olderText, versionsLine } from './dataset_versions_logic.js';
 
 /** @typedef {import('./result_layers_picker.js').Model} Model */
@@ -175,6 +176,7 @@ export function mountResultsStore(host, o) {
   function showSequences(ids) {
     closeDialog = openPicker({ base, fetchImpl: o.fetchImpl, selected: ids, onlyTicked: true, colorOf: color, onLook: () => { void load(); }, onClose: () => { closeDialog = null; },
       onCompare: (recording, layers) => {
+        setShown(null);
         Object.assign(ctx.tabState('player'), { sensorStateOpen: { recording_key: recording }, resultLayersOpen: { recording, ids: layers } });
         ctx.navigate('player', { playing: false });
       } });

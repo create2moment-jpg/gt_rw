@@ -79,7 +79,7 @@ The button behind **run** opens every run you can look at: nights, rehearsals, c
 - **Search:** a day (`today`, `31 dec`, `2026-12-31`), part of a name or a config. The chips choose one kind; **Newest first** turns the order round.
 - **A row** shows time, config, kind and size: sequences and frames of a capture, recordings with results of a night.
 - **Details** (`›`, or the → key): id and output folder with *Copy*, *Delete…* and, for a night, *Scorecard*.
-- **Play** on a night opens the Sensor Player on the original data, at the recording with most results, with *Sensor state* on and only the boxes of that night in *Models*.
+- **A click on a night (or Play)** opens the Sensor Player on the original data with *Sensor state* on and only the boxes of that night in *Models*. The sequence list at the top then holds only the sequences that night has results for, and the top bar names the night. Choose *Original data* in the menu to see every sequence again.
 - **Select** ticks several captures (*Select all* takes what the search and the chosen kind leave) and moves them to the trash together. Nights are left out on purpose: they go one by one. A capture that is pinned, used by a saved session or looks live cannot be ticked; the reason is on hover, and the Storage page can force it.
 - **Delete…** moves to a trash, with *Undo*; later it can be restored on the Storage page. The space is free once the trash is emptied ([storage.md](storage.md)). Original data, a running night and the capture on screen cannot be deleted.
 

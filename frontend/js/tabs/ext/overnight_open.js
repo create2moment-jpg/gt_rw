@@ -12,9 +12,8 @@ import { createReportButton } from './metrics_report.js';
 import { oneAtATime } from './scene_facts_open.js';
 import { matchSetOf, nightNext } from './overnight_logic.js';
 import { takeNext } from './take_run_logic.js';
-import { showRecording } from './scene_facts_open.js';
 import { CatalogueApi } from './result_layers_picker.js';
-import { firstRecording } from './run_menu_logic.js';
+import { playModel } from './play_model.js';
 
 /** @typedef {import('./overnight_logic.js').NightUse} NightUse */
 
@@ -52,7 +51,7 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
       const text = await host.logText(run.name).catch(() => '');
       const next = nightNext(run, text) || takeNext(run, text);
       if (next && 'empty' in next && next.empty) { toast('Nothing was evaluated in this run, so there is nothing to play. Its log in Run Control says why', 'warn'); return; }
-      await playResults(ctx, (next && next.open) || use, api);
+      await playResults(ctx, (next && next.open) || use, api, undefined, { key: `night:${run.name}`, title: String((run.facts && run.facts.config) || use.runs[0]) });
     }),
     /** @param {any} run @param {import('./overnight_logic.js').NightNext} next @returns {HTMLElement[]} */
     actions(run, next) {
@@ -77,8 +76,26 @@ function evaluatorLog(run) {
   return (run.report_files || []).find((/** @type {string} */ f) => /(^|\/)evaluator_[^/]+\.txt$/.test(f)) || '';
 }
 
-/** The store of the run is set and its match set found; throws the reason when that is not possible. @param {NightUse} use @param {SensorStateApi} api */
+const STORE_KEYS = ['enabled', 'store_folder', 'results_folder', 'dataset_folder', 'split'];
+
+/**
+ * The store of the run is set and its match set found; throws the reason when that is not possible. The store that was open before is set again
+ * then: one run that cannot be shown must not leave the other pages without their results.
+ * @param {NightUse} use @param {SensorStateApi} api
+ */
 async function findResults(use, api) {
+  const before = (await api.status(new AbortController().signal).catch(() => null))?.settings;
+  try {
+    return await setStore(use, api);
+  } catch (err) {
+    const old = Object.fromEntries(STORE_KEYS.filter((k) => before && before[k] !== undefined).map((k) => [`sensor_state.${k}`, before[k]]));
+    if (Object.keys(old).length) await api.saveSettings(old).catch((/** @type {any} */ e) => console.warn('the store that was open before cannot be set again', e));
+    throw err;
+  }
+}
+
+/** @param {NightUse} use @param {SensorStateApi} api */
+async function setStore(use, api) {
   const never = new AbortController().signal;
   await api.saveSettings(useSettings(use));
   const st = await api.status(never);
@@ -129,20 +146,15 @@ export async function openResults(ctx, use, api = new SensorStateApi(ctx.client.
  * The Sensor Player on the original data of this run, at the recording with most of its results, with the sensor state on and the boxes of this model run alone
  * (the player takes both from its tab state, as "Compare selected" of the results store does). Every failure says why.
  * @param {import('../registry.js').AppContext} ctx @param {NightUse} use @param {SensorStateApi} [api] @param {Pick<CatalogueApi, 'catalogue'>} [models]
+ * @param {{key: string, title: string}} [name] how the top bar calls it
  * @returns {Promise<boolean>} true = the player is asked to open
  */
-export async function playResults(ctx, use, api = new SensorStateApi(ctx.client.base || ''), models = new CatalogueApi(ctx.client.base || '')) {
-  const state = ctx.tabState('player');
+export async function playResults(ctx, use, api = new SensorStateApi(ctx.client.base || ''), models = new CatalogueApi(ctx.client.base || ''), name = { key: '', title: use.runs[0] }) {
   try {
     const set = await findResults(use, api);
-    const first = firstRecording(await models.catalogue(), String(set.match_set_id));
-    if (first.why) throw new Error(first.why);
-    state.resultLayersOpen = { recording: first.recording, ids: [String(set.match_set_id)] };
-    if (await showRecording(ctx, first.recording, api)) return true;     // says itself why not
-    state.resultLayersOpen = null;
-    return false;
+    return await playModel(ctx, String(set.match_set_id), name, api, models);
   } catch (err) {
-    state.resultLayersOpen = null;
+    ctx.tabState('player').resultLayersOpen = null;
     toast(`Cannot play the results: ${/** @type {any} */ (err).message || err}`, 'error');
     return false;
   }

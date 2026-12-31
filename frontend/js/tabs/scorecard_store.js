@@ -12,7 +12,7 @@ import { openPaths } from './settings_paths_logic.js';
 import { openCommand } from './ext/open_command.js';
 import { showRecording } from './ext/scene_facts_open.js';
 import { identityText, modelName } from './ext/identity.js';
-import { openCohorts, openWorstSequence } from './scorecard_go.js';
+import { openCohorts, openWorstSequence, playAll } from './scorecard_go.js';
 import { createNumbers } from './scorecard_numbers.js';
 import { createReportButton } from './ext/metrics_report.js';
 import { SensorStateApi } from './ext/sensor_state_api.js';
@@ -22,6 +22,16 @@ import { SensorStateApi } from './ext/sensor_state_api.js';
 
 /** @param {string} text @param {() => void} go @param {boolean} [primary] */
 export const button = (text, go, primary = false) => h('button', { class: `btn${primary ? ' btn-primary' : ''}`, type: 'button', onclick: go }, text);
+
+/** A button whose work takes a while: it says so and cannot be clicked twice. @param {string} text @param {string} busy @param {() => Promise<any>} go @param {boolean} [primary] */
+export function slowButton(text, busy, go, primary = false) {
+  const el = /** @type {HTMLButtonElement} */ (button(text, async () => {
+    el.disabled = true;
+    el.textContent = busy;
+    try { await go(); } finally { el.disabled = false; el.textContent = text; }
+  }, primary));
+  return el;
+}
 
 /** Why the results store is not shown, with the way to repair it. @param {AppContext} ctx @param {import('./scorecard_logic.js').Problem} problem @param {() => void} reload */
 export function problemBox(ctx, problem, reload) {
@@ -119,10 +129,12 @@ function models(o, page, nameOf, late) {
   const sets = runs.map((m) => ({ match_set_id: m.id, run_name: nameOf(m) }));
   const report = createReportButton({ api: new SensorStateApi(ctx.client.base || ''), st: { a: runs[0].id, b: b ? a.id : '', set: '' }, sets: () => sets, me: `scorecard_report_${Math.random().toString(36).slice(2, 10)}` });
   report.el.classList.add('ov-report');
-  if (b) next.append(button('Show what got worse', () => openCohorts(ctx, { a: b.id, b: a.id, mode: 'weak', kind, weakTab: 'changed' }), true), report.el,
-    button('Open the worst sequence in the player', () => { openWorstSequence(ctx, a.id, kind); }));
+  const n = a.n_recordings;
+  const play = (/** @type {boolean} */ primary) => slowButton(typeof n === 'number' && n > 1 ? `▶ Play all ${n.toLocaleString('en-US')} sequences` : '▶ Play', 'Opening the player …', () => playAll(ctx, a.id, nameOf(a)), primary);
+  const worst = slowButton('Start at the worst sequence', 'Looking for it in all sequences …', () => openWorstSequence(ctx, a.id, nameOf(a), kind));
+  if (b) next.append(button('Show what got worse', () => openCohorts(ctx, { a: b.id, b: a.id, mode: 'weak', kind, weakTab: 'changed' }), true), report.el, play(false), worst);
   else {
-    next.append(button('Open the worst sequence in the player', () => { openWorstSequence(ctx, a.id, kind); }, true), report.el);
+    next.append(play(true), report.el, worst);
     if (view.state === 'many' && second) next.append(button('Compare with another model', () => second.select.focus()));
   }
   return { unmount() { numbers.unmount(); report.unmount(); } };

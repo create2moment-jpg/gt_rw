@@ -16,6 +16,7 @@ import { frameList, stepFrame, modelInfo, normalizeNav } from './core/frameIndex
 import { reloadData, firstFrameOf, createRunPicker } from './core/reload.js';
 import { createNightMenu } from './tabs/ext/night_menu.js';
 import { createRunMenu } from './tabs/ext/run_menu.js';
+import { sequencesOf, setShown, shownOn } from './tabs/ext/shown_model.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
 import { tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
@@ -200,7 +201,7 @@ async function boot() {
   // run A: a button that opens the run menu (tabs/ext/run_menu.js: search, kinds, play a night, delete); run B and the sequence are plain selects
   const pickRun = createRunPicker({ data, store });      // known manifest: the frame is corrected in the same update; the latest pick wins
   const nights = createNightMenu(ctx, () => { runMenu.invalidate(); syncFrames(); });
-  const runMenu = createRunMenu(ctx, { runs: () => runs, pick: (id) => { void pickRun(id); }, nights });
+  const runMenu = createRunMenu(ctx, { runs: () => runs, pick: (id) => { setShown(null); void pickRun(id); updateTopbar(); }, nights });
   const runBSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Run B', title: 'Run B for comparison' }));
   const seqSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Sequence' }));
   const slider = /** @type {HTMLInputElement} */ (h('input', { type: 'range', class: 'range frame-slider', min: '0', max: '0', step: '1', value: '0', 'aria-label': 'Frame' }));
@@ -329,7 +330,8 @@ async function boot() {
   seqSel.addEventListener('change', () => store.set({ seq: seqSel.value || null }));
   /** Sequence by position: -1 / +1 = previous / next (wraps), 0 = a random other one. @param {number} d */
   function stepSeq(d) {
-    const ids = manifest ? (manifest.sequences || []).map((/** @type {any} */ x) => String(x.id)) : [];
+    const now = store.getState();
+    const ids = manifest ? sequencesOf(manifest.sequences, now.run, now.seq).map((/** @type {any} */ x) => String(x.id)) : [];
     if (!ids.length) return;
     const cur = Math.max(0, ids.indexOf(String(store.getState().seq)));
     let k = (cur + d + ids.length) % ids.length;
@@ -398,7 +400,9 @@ async function boot() {
     });
     runMenu.update();
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
-    const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x, /** @type {number} */ i) => ({ value: x.id, label: `#${i + 1} ${x.name ? `${x.id} · ${x.name}` : x.id}` })) : [];
+    const offered = manifest ? sequencesOf(manifest.sequences, s.run, s.seq) : [], shown = shownOn(s.run);
+    const group = shown ? `${offered.length} sequences with results of ${shown.title}` : '';
+    const seqs = offered.map((/** @type {any} */ x, /** @type {number} */ i) => ({ value: x.id, group, label: `#${i + 1} ${x.name ? `${x.id} · ${x.name}` : x.id}` }));
     fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
     const cq = curSeq();
     shaCopyBtn.hidden = !(cq && cq.split_sha);
@@ -963,7 +967,9 @@ async function boot() {
     const el = h('div', { class: `toast toast-${t.kind || 'info'}`, role: t.kind === 'error' ? 'alert' : 'status' }, t.message,
       act ? h('button', { class: 'toast-action', type: 'button', onclick: () => { el.remove(); act.run(); } }, act.label || 'Undo') : null);
     toasts.append(el);
-    setTimeout(() => el.remove(), act ? 12000 : t.kind === 'error' ? 7000 : 3500);
+    // an error is a sentence to read and act on: it stays, and a click takes it away
+    if (t.kind === 'error') { el.title = 'Click to close'; el.addEventListener('click', () => el.remove()); }
+    setTimeout(() => el.remove(), act ? 12000 : t.kind === 'error' ? 20000 : 3500);
   });
 
   // Run Control (tabs/ext/launcher.js): a finished export appears in the run selector without a reload;

@@ -7,6 +7,7 @@ export async function register(base) {
   const L = await import(base + 'js/tabs/ext/run_menu_logic.js');
   const M = await import(base + 'js/tabs/ext/run_menu.js');
   const O = await import(base + 'js/tabs/ext/overnight_open.js');
+  const S = await import(base + 'js/tabs/ext/shown_model.js');
   const { bus } = await import(base + 'js/core/events.js');
 
   const at = (/** @type {number} */ y, /** @type {number} */ mo, /** @type {number} */ d, hh = 12, mi = 0) => new Date(y, mo - 1, d, hh, mi).getTime();   // local time, as shown
@@ -206,7 +207,7 @@ export async function register(base) {
       const state = /** @type {Record<string, any>} */ ({});
       const api = /** @type {any} */ ({
         saveSettings: async (/** @type {any} */ v) => { calls.push(`save ${v['sensor_state.store_folder']}|${v['sensor_state.results_folder']}`); },
-        status: async () => ({ store: { state: 'ok' }, original_run: o.noOriginal ? '' : 'original.test', dataset: { state: 'unset', message: 'set the dataset folder' } }),
+        status: async () => ({ settings: o.settings, store: { state: 'ok' }, original_run: o.noOriginal ? '' : 'original.test', dataset: { state: 'unset', message: 'set the dataset folder' } }),
         get: async () => ({ match_sets: o.noSet ? [] : [{ match_set_id: 'm1', run_name: 'night', run_id: 'r1' }] }) });
       const ctx = /** @type {any} */ ({ client: { base: '', invalidate() {} }, data: { clearCaches() {}, manifest: async () => ({ sequences: [{ id: 's7', split_sha: 'a' }] }) },
         tabState: () => state, navigate: (/** @type {string} */ t) => calls.push(`go ${t}`), bus: { emit: (/** @type {string} */ ev, /** @type {any} */ e) => calls.push(`${ev} ${e.run || ''} ${e.seq || ''} ${e.tab || ''}`.trim()) } });
@@ -220,7 +221,25 @@ export async function register(base) {
       w.off();
       expect(`${ok}|${w.calls.join(';')}`).toBe('true|save /facts|/r/2026_12_30_220000;runs-refresh original.test s7 player');
       expect(JSON.stringify(w.state)).toBe('{"resultLayersOpen":{"recording":"a","ids":["m1"]},"sensorStateOpen":{"recording_key":"a"}}');
-      expect(w.said.length).toBe(0);
+      expect(w.said.join()).toBe('3 sequences of this run: choose one in the sequence list at the top');
+    });
+    it('a run that cannot be shown leaves the store that was open before', async () => {
+      const w = world({ noSet: true, settings: { enabled: true, store_folder: '/old', results_folder: '/old/r' } });
+      expect(await O.playResults(w.ctx, use, w.api, w.models)).toBe(false);
+      w.off();
+      expect(w.calls.filter((c) => c.startsWith('save')).join(';')).toBe('save /facts|/r/2026_12_30_220000;save /old|/old/r');
+    });
+    it('the player then lists only the sequences with results, under the name of the run; a run chosen in the menu ends that', async () => {
+      const w = world();
+      await O.playResults(w.ctx, use, w.api, w.models, { key: 'night:n1', title: 'cfg' });
+      w.off();
+      const all = [{ id: 's1', split_sha: 'z' }, { id: 's2', split_sha: 'b' }, { id: 's7', split_sha: 'a' }], ids = (/** @type {any[]} */ l) => l.map((x) => x.id).join();
+      expect(JSON.stringify(S.shownOn('original.test'))).toBe('{"key":"night:n1","title":"cfg","recordings":["b","a","c"]}');
+      expect(ids(S.sequencesOf(all, 'original.test', 's7'))).toBe('s2,s7');
+      expect(ids(S.sequencesOf(all, 'original.test', 's1'))).toBe('s1,s2,s7');          // the one on screen stays in the list
+      expect(`${S.shownOn('eval_a')}|${ids(S.sequencesOf(all, 'eval_a', 's1'))}`).toBe('null|s1,s2,s7');
+      S.setShown(null);
+      expect(ids(S.sequencesOf(all, 'original.test', 's7'))).toBe('s1,s2,s7');
     });
     it('every way it cannot play says why in plain words and leaves nothing behind for the player', async () => {
       for (const [o, words] of /** @type {[any, string][]} */ ([
@@ -326,18 +345,18 @@ export async function register(base) {
       expect(`${m.shown()}|${m.menu.el.querySelector('.rm-sort').textContent}`).toBe('broken_e,eval_b,night:n_new,eval_a,original.train|Oldest first');
       m.end();
     });
-    it('a night: the row opens the Scorecard, in the Sensor Player it plays; the Play button always plays', async () => {
+    it('a night: the row plays it, from every page, as its Play button does', async () => {
       const m = mount();
       m.menu.open();
       menu_row(m, 'night:n_new').click();
-      expect(`${m.did.join()}|${m.menu.isOpen()}`).toBe('scorecard n_new|false');
+      expect(`${m.did.join()}|${m.menu.isOpen()}`).toBe('play n_new|false');
       m.state.tab = 'player';
       m.menu.open();
       menu_row(m, 'night:n_new').click();
       m.state.tab = 'overview';
       m.menu.open();
       /** @type {HTMLElement} */ (m.menu.el.querySelector('.rm-item[data-key="night:n_new"] .rm-play')).click();
-      expect(m.did.filter((d) => !d.startsWith('toast')).join()).toBe('scorecard n_new,play n_new,play n_new');
+      expect(m.did.filter((d) => !d.startsWith('toast')).join()).toBe('play n_new,play n_new,play n_new');
       expect(m.menu.el.querySelectorAll('.rm-play').length).toBe(1);                 // captures have no Play
       m.end();
     });

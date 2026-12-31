@@ -306,6 +306,10 @@ export function pickedWords(list, sizes) {
 }
 
 // ------------------------------------------------------------------ play
+/** The recordings with results of one model run. @param {any} catalogue GET result_layers/catalogue @param {string} layer the id of its match set @returns {string[]} */
+export const recordingsOf = (catalogue, layer) => ((catalogue && catalogue.recordings) || [])
+  .filter((/** @type {any} */ r) => r.layers && r.layers[layer] > 0).map((/** @type {any} */ r) => String(r.recording_key));
+
 /**
  * The recording the player starts with for the results of one model run: the one with most evaluated frames (the first by key among equals).
  * @param {any} catalogue GET result_layers/catalogue @param {string} layer the id of its match set
