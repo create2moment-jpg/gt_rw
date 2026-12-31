@@ -58,6 +58,12 @@ def source(monkeypatch):
     return SS.make_source("folder", "train")
 
 
+def test_the_trifocal_views_are_extra_cameras_only_for_looking():
+    from gtdebug_loomy_direct import dataset, scene
+    assert [c for c, _ in scene.VIEWS] == ["tv_front", "tv_left", "tv_right", "tv_rear", "fc1", "fc1_wide", "fc1_mid", "fc1_far"]
+    assert not {c for c, _ in dataset.CAMERAS} & {c for c, _ in dataset.FC1_VIEWS}          # an export asks for the images of CAMERAS: a crop must not be required
+
+
 def test_the_source_meets_the_port(source):
     assert isinstance(source, RecordingSource)
     assert source.point_sensors() == ("lidar", "radar") and source.problems() == []

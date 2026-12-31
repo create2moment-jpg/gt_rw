@@ -19,6 +19,7 @@ export const STRIP_GAP = 4;
  * @property {ArrayLike<number>} evaluated  per frame, 0 = gap
  * @property {ArrayLike<number>} hit
  * @property {ArrayLike<number>} miss
+ * @property {ArrayLike<number>} [other]    detected with the wrong class, not part of miss and fals
  * @property {ArrayLike<number>} fals
  */
 /**
@@ -52,7 +53,7 @@ function dash(line) { return line === 'dashed' ? [6, 3] : line === 'dotted' ? [1
  */
 export function stripInfo(data, i) {
   if (i < 0 || i >= data.nFrames) return '';
-  const parts = data.rows.map((r) => (r.evaluated[i] ? `${r.name}: ${r.hit[i]} found, ${r.miss[i]} missed, ${r.fals[i]} false` : `${r.name}: not evaluated`));
+  const parts = data.rows.map((r) => (r.evaluated[i] ? `${r.name}: ${r.hit[i]} found, ${r.miss[i]} not detected, ${r.other && r.other[i] ? `${r.other[i]} wrong class, ` : ''}${r.fals[i]} false` : `${r.name}: not evaluated`));
   const d = data.disagree[i] | 0;
   parts.push(`${d} ${data.disagreeLabel || 'differ'}`);
   return `frame ${i} · ${parts.join(' · ')}`;
@@ -91,10 +92,10 @@ export function drawStrip(canvas, data, opts = {}) {
     c.fillText(clip(c, r.name, STRIP_LABEL_W - 20), 18, y + STRIP_ROW_H / 2);
     for (let i = 0; i < n; i++) {
       if (!r.evaluated[i]) { c.fillStyle = withAlpha(pal.textDim, 0.35); c.fillRect(x(i), y + STRIP_ROW_H / 2 - 0.5, cw, 1); continue; }   // gap: not evaluated, never a miss
-      const h = r.hit[i], m = r.miss[i], f = r.fals[i], tot = h + m + f;
+      const h = r.hit[i], m = r.miss[i], f = r.fals[i], o = r.other ? r.other[i] : 0, tot = h + m + o + f;
       if (!tot) { c.fillStyle = withAlpha(pal.grid, 0.9); c.fillRect(x(i) + pad, y + STRIP_ROW_H - 2, bw, 2); continue; }
       let yy = y + STRIP_ROW_H;
-      for (const [v, col] of /** @type {[number, string][]} */ ([[h, pal.tp], [m, pal.fn], [f, pal.fp]])) {
+      for (const [v, col] of /** @type {[number, string][]} */ ([[h, pal.tp], [o, pal.memory], [m, pal.fn], [f, pal.fp]])) {
         if (!v) continue;
         const hh = Math.max(2, (v / tot) * STRIP_ROW_H);
         yy -= hh;

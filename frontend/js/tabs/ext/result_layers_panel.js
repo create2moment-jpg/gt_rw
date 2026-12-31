@@ -199,8 +199,8 @@ export class LayersPanel {
     if (off.length && off.length < got.rows.length) lines.push('* Offline model: it sees more than an online one, so this is not like for like.');
     patchRegion(this.table, [
       h('div', { class: 'rl-head' }, h('b', null, 'This sequence'), h('span', { class: 'spacer' }), several ? segmented([{ value: 'common', label: 'Common', title: 'Only the frames, the range and the classes every shown model covers' }, { value: 'own', label: 'Own', title: 'Every model on what it covers itself' }], scope, (v) => this.o.scope(/** @type {any} */ (v)), 'Which frames and labels count') : null),
-      grid([['P', 'Precision: how many of its boxes are right'], ['R', 'Recall: how many labels it found'], ['F1', 'Precision and recall in one number'], ['false', 'Boxes without a label'], ...(several ? /** @type {[string, string][]} */ ([['only', 'Labels only this model found']]) : [])],
-        got.rows.map((r) => { const row = h('tr', null, who(r.layer), [num(r.precision), num(r.recall), num(r.f1), String(r.falseBoxes), ...(several ? [String(r.onlyHit)] : [])].map((v) => h('td', null, v)));
+      grid([['P', 'Precision: how many of its boxes are right'], ['R', 'Recall: how many labels it found'], ['F1', 'Precision and recall in one number'], ['missed', 'Labels without a box: not detected, or the score is too low'], ['class', 'Labels with a box of the wrong class on them: detected, but named wrong. For P and R they count as not found and as a false box'], ['false', 'Boxes without a label of their class, with the wrong-class ones'], ...(several ? /** @type {[string, string][]} */ ([['only', 'Labels only this model found']]) : [])],
+        got.rows.map((r) => { const row = h('tr', null, who(r.layer), [num(r.precision), num(r.recall), num(r.f1), String(r.fn - r.wrongClass), String(r.wrongClass), String(r.falseBoxes), ...(several ? [String(r.onlyHit)] : [])].map((v) => h('td', null, v)));
           if (layers[r.layer].info.role === 'offline' && lines.some((l) => l.startsWith('*'))) /** @type {HTMLElement} */ (row.firstChild).append(' *');
           return row; })),
       ...lines.map((l) => h('p', { class: 'rl-ground' }, l))], `${several}|${got.rows.length}|${lines.length}`);
@@ -221,10 +221,11 @@ export class LayersPanel {
     const near = isLabel ? e.labelBox(sel.ref).center : box && box.at ? box.at : [0, 0], cls = box ? box.cls : set.labels.cls[sel.ref];
     const judged = shown.filter((i) => ev.layers[i].label[sel.ref] <= LABEL.MISS_NONE);
     const count = box ? box.falses : judged.filter((i) => ev.layers[i].label[sel.ref] === LABEL.HIT).length;
-    const LABEL_LOOK = [['full', 'found'], ['half', 'score too low'], ['empty', 'missed'], ['none', 'not evaluated'], ['none', 'out of its range'], ['none', 'not counted']];
+    const LABEL_LOOK = [['full', 'found'], ['half', 'score too low'], ['empty', 'not detected'], ['none', 'not evaluated'], ['none', 'out of its range'], ['none', 'not counted']];
     const rows = shown.map((i, n) => {
       const m = member(i), c = box && box.rows[n];
-      const [pip, word] = c ? [CLUSTER_PIPS[c.state], CLUSTER_WORDS[free && c.state === 'false' ? 'box' : c.state]] : LABEL_LOOK[ev.layers[i].label[sel.ref]];
+      const o = isLabel ? ev.layers[i].other[sel.ref] : -1;
+      const [pip, word] = o >= 0 ? ['other', `wrong class: ${set.layers[i].box.cls[o]}`] : c ? [CLUSTER_PIPS[c.state], CLUSTER_WORDS[free && c.state === 'false' ? 'box' : c.state]] : LABEL_LOOK[ev.layers[i].label[sel.ref]];
       const far = m && m.dLabel !== null ? `${m.dLabel.toFixed(2)} m` : '', turn = m && m.dyawLabel !== null ? `${Math.abs(m.dyawLabel * RAD).toFixed(0)}°` : '';
       return h('tr', null, h('th', { scope: 'row' }, h('i', { class: `rl-pip ${pip}`, style: `--rl:${color(i)}`, 'aria-hidden': 'true' }), h('span', { title: set.layers[i].name }, set.layers[i].name), h('small', null, word)),
         h('td', null, m ? m.score.toFixed(2) : '–'), isLabel ? h('td', null, far || '–') : null, isLabel ? h('td', null, turn || '–') : null);
@@ -236,10 +237,12 @@ export class LayersPanel {
     const g = set.labels;
     let nearest = Infinity;
     if (!isLabel && !set.labelFree) for (let k = g.start[frame]; k < g.start[frame + 1]; k++) { const l = g.order[k]; if (!g.ignore[l] && g.cls[l] === cls) nearest = Math.min(nearest, Math.hypot(e.labelBox(l).center[0] - near[0], e.labelBox(l).center[1] - near[1])); }
-    const next = nearest < 20 ? `. The nearest label of this class is ${nearest.toFixed(1)} m away` : '';
+    const named = isLabel ? undefined : facts.members.find((m) => shown.includes(m.layer) && ev.layers[m.layer].otherOf[m.box] >= 0);
+    const wrong = named ? `. It stands on a ${g.cls[ev.layers[named.layer].otherOf[named.box]]}: detected, wrong class` : '';
+    const next = !wrong && nearest < 20 ? nearest <= set.distance ? `. A label of this class is ${nearest.toFixed(1)} m away, but it already has another box: one box counts per label` : `. The nearest label of this class is ${nearest.toFixed(1)} m away, over the ${set.distance} m a box may be off` : !wrong && box && box.falses && !free ? '. No label of this class is near' : '';
     this.card.replaceChildren(
       h('div', { class: 'rl-card-title' }, h('b', null, box && !free && box.falses ? `False box, ${cls}` : cls), h('span', null, `${Math.hypot(near[0], near[1]).toFixed(0)} m away`)),
-      h('div', { class: 'rl-card-lead' }, lead, box && box.hits && !free ? `. ${plural(box.hits, 'model')} found the label next to it` : box && box.shared ? '. Worth a look at the label' : '', next),
+      h('div', { class: 'rl-card-lead' }, lead, box && box.hits && !free ? `. ${plural(box.hits, 'model')} found the label next to it` : box && box.shared ? '. Worth a look at the label' : '', wrong, next),
       this.closeup,
       h('table', { class: 'rl-table rl-facts' }, h('thead', null, h('tr', null, h('th', null, ''), h('th', null, 'score'), isLabel ? h('th', { title: 'Distance of the centre to the label, on the ground' }, 'off by') : null, isLabel ? h('th', { title: 'Heading against the label' }, 'turned') : null)), h('tbody', null, rows)),
       ...(pairs.length ? [h('div', { class: 'rl-between' }, h('span', null, 'Between the models'), pairs.map((p) => h('div', null, lineSwatch(color(p.a), line(p.a)), lineSwatch(color(p.b), line(p.b)),

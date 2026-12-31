@@ -27,6 +27,7 @@ from .export import LIDAR_FIELD_INFO, RADAR_FIELD_INFO, _field_spec, infer_radar
 from .paths import long_path, read_bytes
 
 LIDAR_FIELDS = ("x", "y", "z", "intensity")
+VIEWS = (*dataset.CAMERAS, *dataset.FC1_VIEWS)
 RADAR_TRIES = 5              # recordings of a radar generation that may lack radar points before the dataset counts as one without radar
 RECORDING_CACHE = 3          # recordings whose sample lists stay in memory (the Delta tables themselves are cached by Catalog)
 
@@ -116,7 +117,7 @@ class SceneReader:
                 continue
             seen[r["radar"]] = seen.get(r["radar"], 0) + 1 if r["radar"] else RADAR_TRIES
             rec = self._recording(r["key"])
-            for cid, s in dataset.CAMERAS:
+            for cid, s in VIEWS:
                 if s in rec.streams and cid not in cams:
                     c = dataset.camera_calibration(rec.streams[s].row)
                     cams[cid] = {"id": cid, "model": c["model"], "image_size": c["image_size"], "stream": c["stream"], "sensor_name": c["sensor_name"]}
@@ -148,7 +149,7 @@ class SceneReader:
                 return hit
         names = row.get("streams_info") or {}
         radar = next((n for n in reversed(dataset.RADAR_STREAMS) if n in names), "")
-        wanted = [s for _, s in dataset.CAMERAS] + [dataset.LIDAR_STREAM, dataset.label_stream_of(row) or dataset.LABEL_STREAM, dataset.ODOM_STREAM] + ([radar] if radar else [])
+        wanted = [s for _, s in VIEWS] + [dataset.LIDAR_STREAM, dataset.label_stream_of(row) or dataset.LABEL_STREAM, dataset.ODOM_STREAM] + ([radar] if radar else [])
         streams: dict[str, _Stream] = {}
         for n in wanted:
             st = self.catalog.stream(row, n) if n in names else None
@@ -175,13 +176,13 @@ class SceneReader:
     # ------------------------------------------------------------------------------------------------ one frame
     def camera_ids(self, key: str, t: int) -> list[str]:
         rec = self._recording(key)
-        return [cid for cid, s in dataset.CAMERAS if self._pick(rec, s, t) is not None and s in rec.streams]
+        return [cid for cid, s in VIEWS if self._pick(rec, s, t) is not None and s in rec.streams]
 
     def calibration(self, key: str, t: int) -> list[dict[str, Any]]:
         """``cameras`` entries of the frame (``dataset.camera_frame_entry``) with ``image`` None and ``offset_ms``."""
         rec = self._recording(key)
         out = []
-        for cid, s in dataset.CAMERAS:
+        for cid, s in VIEWS:
             smp = self._pick(rec, s, t)
             if smp is None or s not in rec.streams:
                 continue
@@ -192,7 +193,7 @@ class SceneReader:
 
     def image(self, key: str, t: int, camera: str) -> bytes:
         rec = self._recording(key)
-        stream = dict(dataset.CAMERAS).get(camera)
+        stream = dict(VIEWS).get(camera)
         smp = self._pick(rec, stream, t) if stream else None
         if smp is None:
             raise SceneError(f"no image of camera {camera!r} within {dataset.SYNC_WINDOW_NS // 1_000_000} ms of this frame")

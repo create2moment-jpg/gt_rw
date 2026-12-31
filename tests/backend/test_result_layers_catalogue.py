@@ -14,7 +14,9 @@ from pathlib import Path
 import helpers
 import pytest
 from gtdebug_backend.result_layers import catalogue as CAT
+from gtdebug_backend.result_layers import sequence_facts as FACTS
 from gtdebug_backend.result_layers import sequence_words as WORDS
+from gtdebug_backend.result_layers.catalogue import facts_of as CATALOGUE_FACTS
 from gtdebug_backend.result_layers.store_provider import StoreLayers
 from gtdebug_backend.sensor_state_view import metrics_run as RUN
 from gtdebug_backend.sensor_state_view import results as R
@@ -231,6 +233,18 @@ def test_a_sequence_says_what_it_is_and_which_models_wait_for_matching(tmp_path,
     assert doc["words"] == "ready" and all({"day", "changing daylight"} & set(r["words"]) and r["labelled_frames"] > 0 for r in rows.values())
     c, d, e = (by_name(doc, n)["id"] for n in ("model_c", "model_d", "model_e"))
     assert rows[keys[0]]["waiting"] == [c, e] and rows[keys[1]]["waiting"] == [c, d, e]
+
+
+def test_find_says_what_is_in_every_sequence(tmp_path, store):
+    doc = FACTS.answer(store, *CATALOGUE_FACTS(store))
+    assert doc["state"] == "ready" and sorted(doc["recordings"]) == recordings(store)
+    ids = {f["id"]: f for f in doc["fields"]}
+    assert ids["light"]["kind"] == "tags" and any(f.startswith("objects.") for f in ids)
+    for row in doc["recordings"].values():
+        assert set(row) <= set(ids) and row["light"] and row["seconds"] > 0
+        assert all(isinstance(v, int) and v > 0 for k, v in row.items() if k.startswith("objects."))
+    assert not {"meta_json", "start_ns", "recording_key"} & {k for row in doc["recordings"].values() for k in row}
+    assert FACTS.answer(store, None, {}, {})["state"] == "none"
 
 
 def test_models_are_listed_before_there_are_scene_facts(tmp_path, store):

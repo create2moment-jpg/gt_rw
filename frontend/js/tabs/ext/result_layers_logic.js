@@ -30,6 +30,8 @@
  *         OUT 3 (not counted: frame not evaluated, box marked unsupported, or paired with an ignored / unsupported label)
  *   LABEL HIT 0   MISS_LOW 1 (a pair exists, score < limit)   MISS_NONE 2 (nothing)   NOT_EVAL 3 (layer did not evaluate the frame: no miss)
  *         UNSUPPORTED 4 (layer does not support this label: range or class, no miss)   IGNORED 5 (ignore label, never counted)
+ * Wrong class: a label without a hit that has a false box of ANOTHER class within the match distance was seen, but named wrong. It stays a miss and the box
+ * stays a false box (precision and recall do not change); `LayerStatus.other` says which box it is, so that it is told apart from "not detected".
  * A score equal to the limit counts as found (>=). "Box" values are indices into the layer's own box columns; "label" values index set.labels.
  * Distances and yaw differences are BEV (x, y in car coordinates) in metres / radians, yaw wrapped to (-pi, pi].
  * Speed: evaluate is O(boxes) and allocation free per layer; 60 frames x 8 layers x 224 boxes is about 1 ms. Nothing here keeps state.
@@ -83,10 +85,14 @@
  * @property {boolean} labelFree                    no label that counts (none, or all ignored): use labelFreeSummary wording
  * @property {Layer[]} layers
  * @property {boolean} truncated
+ * @property {number} distance                      match distance in m, the reach of a box with the wrong class too
  */
 /** One score limit for every class, or one per class with `base` for the others. @typedef {number | {base: number, by: Record<string, number>}} Limit */
 /** Unknown sides are infinite, unknown classes null. @typedef {{x0: number, x1: number, y0: number, y1: number, classes: Set<string> | null}} Region */
-/** @typedef {{limit: Limit, box: Uint8Array, label: Uint8Array}} LayerStatus */
+/**
+ * other: per label without a hit the box with the wrong class on it, else -1. otherOf: per box the label it names wrong, else -1. One box explains one label.
+ * @typedef {{limit: Limit, box: Uint8Array, label: Uint8Array, other: Int32Array, otherOf: Int32Array}} LayerStatus
+ */
 /** @typedef {{set: LayerSet, limits: Limit[], layers: LayerStatus[]}} Evaluation */
 /**
  * @typedef {object} Ground
@@ -113,13 +119,15 @@
 /** @typedef {{frame: number, mode: 'normal' | 'solo' | 'diff', evalMask: number, notEvaluated: boolean, labels: DrawLabel[], boxes: DrawBox[]}} FrameDraw */
 /**
  * kind 'label' (ref = label index), 'false' (ref = cluster id, false box not held by all covering layers), 'cluster' (label-free, ref = cluster id).
- * @typedef {{frame: number, kind: 'label' | 'false' | 'cluster', ref: number, mask: number, evalMask: number}} DisagreementEvent
+ * why: 'class' = a model that did not find the label has a box with the wrong class there, 'missed' = no box, 'false' = a box without an object ('cluster' without labels).
+ * @typedef {{frame: number, kind: 'label' | 'false' | 'cluster', why: Why, ref: number, mask: number, evalMask: number}} DisagreementEvent
  */
 /** @typedef {{events: DisagreementEvent[], perFrame: Int32Array, frames: number[]}} Disagreements  frames = distinct frame numbers with an event, ascending */
-/** @typedef {{layer: number, evaluated: Uint8Array, hit: Int32Array, miss: Int32Array, fals: Int32Array}} SummaryRow */
+/** @typedef {'missed' | 'class' | 'false' | 'cluster'} Why */
+/** miss: not detected; other: detected with the wrong class; fals: false boxes without those. @typedef {{layer: number, evaluated: Uint8Array, hit: Int32Array, miss: Int32Array, other: Int32Array, fals: Int32Array}} SummaryRow */
 /** @typedef {{rows: SummaryRow[], disagree: Int32Array}} FrameSummary  rows follow the selected layers in index order */
 /**
- * @typedef {{layer: number, frames: number, labels: number, tp: number, fn: number, fp: number, missLow: number, missNone: number,
+ * @typedef {{layer: number, frames: number, labels: number, tp: number, fn: number, fp: number, missLow: number, missNone: number, wrongClass: number,
  *   precision: number | null, recall: number | null, f1: number | null, falseBoxes: number, onlyHit: number, onlyMiss: number}} CountRow
  */
 /** @typedef {{scope: 'common' | 'own', rows: CountRow[], ground: Ground | null, ev: Evaluation}} Counts */
@@ -244,7 +252,7 @@ export function makeLayerSet(rec, infos) {
         label, cluster: i32(b.cluster, n, 'boxes.cluster', -1), supported: u8(b.supported, n, 'boxes.supported', 1) },
     });
   });
-  return { nFrames: nF, frames, labels, labelFree: counted === 0, layers, truncated: !!rec.truncated };
+  return { nFrames: nF, frames, labels, labelFree: counted === 0, layers, truncated: !!rec.truncated, distance: Number(rec.distance) > 0 ? Number(rec.distance) : 2 };
 }
 
 /** @param {any} [limits] the limits of a run (range_x_min_m ..., classes) @returns {Region} */
@@ -308,7 +316,31 @@ function layerStatus(set, ly, limit) {
     } else if (!bx.supported[i]) box[i] = BOX.OUT;
     else box[i] = bx.score[i] >= need(i) ? BOX.FALSE : BOX.BELOW;
   }
-  return { limit, box, label };
+  return { limit, box, label, ...wrongClass(set, ly, box, label) };
+}
+
+/**
+ * Pairs every label without a hit with the nearest false box of another class, nearest pairs first, each box and label once.
+ * @param {LayerSet} set @param {Layer} ly @param {Uint8Array} box @param {Uint8Array} label @returns {{other: Int32Array, otherOf: Int32Array}}
+ */
+function wrongClass(set, ly, box, label) {
+  const lab = set.labels, g = lab.geom, bx = ly.box, other = new Int32Array(lab.n).fill(-1), otherOf = new Int32Array(ly.n).fill(-1);
+  if (!g) return { other, otherOf };
+  for (let f = 0; f < set.nFrames; f++) {
+    if (!ly.evaluated[f]) continue;
+    /** @type {number[]} */ const free = [];
+    for (let k = ly.start[f]; k < ly.start[f + 1]; k++) if (box[ly.order[k]] === BOX.FALSE) free.push(ly.order[k]);
+    if (!free.length) continue;
+    /** @type {[number, number, number][]} */ const near = [];
+    for (let k = lab.start[f]; k < lab.start[f + 1]; k++) {
+      const l = lab.order[k];
+      if (label[l] !== LABEL.MISS_LOW && label[l] !== LABEL.MISS_NONE) continue;
+      for (const b of free) { const d = Math.hypot(bx.x[b] - g.x[l], bx.y[b] - g.y[l]); if (d <= set.distance && bx.cls[b] !== lab.cls[l]) near.push([d, l, b]); }
+    }
+    near.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    for (const [, l, b] of near) if (other[l] < 0 && otherOf[b] < 0) { other[l] = b; otherOf[b] = l; }
+  }
+  return { other, otherOf };
 }
 
 /**
@@ -425,9 +457,10 @@ const CODE_FALSE = 1 << BOX.FALSE, CODE_COUNTED = (1 << BOX.FALSE) | (1 << BOX.H
  * What to draw in one frame (section 3). normal: labels with found-by mask; model boxes only for labels found by some, and every false box (one per
  * layer of a shared cluster, `shared` = count tag). solo (opts.solo = layer index): that layer alone, all its hit and false boxes. diff: only what
  * the selected layers do not agree on (labels found by some, false boxes not held by every covering layer). opts.showBelow adds boxes under the limit,
- * opts.showHits (normal) the box of every found label too.
+ * opts.showHits (normal) the box of every found label too. With one model 'diff' is the model against the labels: what it did not find and its false boxes.
+ * opts.why: 'diff' shows only this kind of difference.
  * @param {LayerSet} set @param {Evaluation} ev @param {number} sel visible layers @param {number} frame
- * @param {'normal' | 'solo' | 'diff'} [mode] @param {{solo?: number, showBelow?: boolean, showHits?: boolean}} [opts]
+ * @param {'normal' | 'solo' | 'diff'} [mode] @param {{solo?: number, showBelow?: boolean, showHits?: boolean, why?: Why | ''}} [opts]
  * @returns {FrameDraw}
  */
 export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
@@ -439,7 +472,7 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
   const lab = set.labels;
   if (frame < 0 || frame >= set.nFrames) return out;
   /** @type {Map<number, 'all' | 'some' | 'none'>} */
-  const states = new Map();
+  const states = new Map(), drawn = new Set(), wanted = popcount(s) === 1 && !set.labelFree ? 'none' : 'some';
   for (let k = lab.start[frame]; k < lab.start[frame + 1]; k++) {
     const l = lab.order[k], m = labelMask(ev, s, l);
     if (lab.ignore[l]) continue;
@@ -449,7 +482,8 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
     }
     const state = m.mask === m.evalMask ? 'all' : m.mask === 0 ? 'none' : 'some';
     states.set(l, state);
-    if (mode === 'diff' && state !== 'some') continue;
+    if (mode === 'diff' && (state !== wanted || (opts.why && opts.why !== whyOf(ev, m.evalMask & ~m.mask, l)))) continue;
+    drawn.add(l);
     out.labels.push({ label: l, objectKey: lab.objectKey[l], cls: lab.cls[l], mask: m.mask, evalMask: m.evalMask, missLowMask: m.lowMask, state });
   }
   const several = popcount(em) >= 2;
@@ -460,7 +494,7 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
     for (let k = ly.start[frame]; k < ly.start[frame + 1]; k++) {
       const b = ly.order[k], c = st[b], l = ly.box.label[b];
       if (c === BOX.HIT) {
-        if (solo || states.get(l) === 'some' || (opts.showHits && mode === 'normal')) out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
+        if (solo || (states.get(l) === 'some' && drawn.has(l)) || (opts.showHits && mode === 'normal')) out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
       } else if (c === BOX.BELOW && opts.showBelow) {
         out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
       }
@@ -468,6 +502,7 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
   }
   for (const g of groupBoxes(set, ev, s, frame, CODE_FALSE)) {
     if (mode === 'diff' && several && g.mask === groupCover(set, em, g)) continue;
+    if (mode === 'diff' && !set.labelFree && opts.why && !(g.items.some((it) => drawn.has(ev.layers[it.layer].otherOf[it.box])) || (opts.why === 'false' && !g.items.every((it) => ev.layers[it.layer].otherOf[it.box] >= 0)))) continue;
     const shared = popcount(g.mask);
     for (const it of g.items) out.boxes.push({ layer: it.layer, box: it.box, status: BOX.FALSE, label: -1, cluster: g.cluster, mask: g.mask, shared });
   }
@@ -475,8 +510,28 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
   return out;
 }
 
+/** Why a label counts as a difference: 'class' when one of the layers that did not find it has a box with the wrong class there. @param {Evaluation} ev @param {number} missed mask @param {number} l @returns {Why} */
+export function whyOf(ev, missed, l) { return bitsOf(missed).some((i) => ev.layers[i].other[l] >= 0) ? 'class' : 'missed'; }
+
+/** How many differences of each kind. @param {Disagreements | null} dis */
+export function whyCounts(dis) {
+  const n = { missed: 0, class: 0, false: 0, cluster: 0 };
+  for (const e of dis ? dis.events : []) n[e.why]++;
+  return n;
+}
+
+/** Only one kind of difference ('' = all). @param {Disagreements} dis @param {string} why @returns {Disagreements} */
+export function onlyWhy(dis, why) {
+  if (!why) return dis;
+  const events = dis.events.filter((e) => e.why === why), perFrame = new Int32Array(dis.perFrame.length);
+  for (const e of events) perFrame[e.frame]++;
+  return { events, perFrame, frames: [...new Set(events.map((e) => e.frame))] };
+}
+
 /**
  * Ordered disagreements of the selected layers. Frames where fewer than two selected layers evaluated give none.
+ * One selected layer and labels: the model against the labels, so every label it did not find and every false box.
+ * A false box with the wrong class on a label that is listed is not listed again.
  * With labels: labels found by some but not all covering layers, false boxes not held by every layer that evaluated the frame.
  * Label-free sequences: clusters that are partial or single (section 3, "agree" / "differ").
  * @param {LayerSet} set @param {Evaluation} ev @param {number} sel @returns {Disagreements}
@@ -485,18 +540,22 @@ export function disagreements(set, ev, sel) {
   /** @type {DisagreementEvent[]} */
   const events = [];
   const perFrame = new Int32Array(set.nFrames), frames = [];
-  const lab = set.labels;
+  const lab = set.labels, alone = popcount(sel) === 1 && !set.labelFree, least = alone ? 1 : 2;
   for (let f = 0; f < set.nFrames; f++) {
     const em = evalMaskOf(set, sel, f), before = events.length;
-    if (popcount(em) < 2) continue;
+    if (popcount(em) < least) continue;
+    /** @type {Set<number>} */ const told = new Set();
     if (set.labelFree) {
-      for (const g of groupBoxes(set, ev, sel, f, CODE_COUNTED)) { const c = groupCover(set, em, g); if (g.mask !== c) events.push({ frame: f, kind: 'cluster', ref: g.cluster, mask: g.mask, evalMask: c }); }
+      for (const g of groupBoxes(set, ev, sel, f, CODE_COUNTED)) { const c = groupCover(set, em, g); if (g.mask !== c) events.push({ frame: f, kind: 'cluster', why: 'cluster', ref: g.cluster, mask: g.mask, evalMask: c }); }
     } else {
       for (let k = lab.start[f]; k < lab.start[f + 1]; k++) {
         const l = lab.order[k], m = labelMask(ev, sel, l);
-        if (popcount(m.evalMask) >= 2 && m.mask !== 0 && m.mask !== m.evalMask) events.push({ frame: f, kind: 'label', ref: l, mask: m.mask, evalMask: m.evalMask });
+        if (popcount(m.evalMask) >= least && (alone || m.mask !== 0) && m.mask !== m.evalMask) { told.add(l); events.push({ frame: f, kind: 'label', why: whyOf(ev, m.evalMask & ~m.mask, l), ref: l, mask: m.mask, evalMask: m.evalMask }); }
       }
-      for (const g of groupBoxes(set, ev, sel, f, CODE_FALSE)) { const c = groupCover(set, em, g); if (g.mask !== c) events.push({ frame: f, kind: 'false', ref: g.cluster, mask: g.mask, evalMask: c }); }
+      for (const g of groupBoxes(set, ev, sel, f, CODE_FALSE)) {
+        const c = groupCover(set, em, g);
+        if ((alone || g.mask !== c) && !g.items.every((it) => told.has(ev.layers[it.layer].otherOf[it.box]))) events.push({ frame: f, kind: 'false', why: 'false', ref: g.cluster, mask: g.mask, evalMask: c });
+      }
     }
     perFrame[f] = events.length - before;
     if (perFrame[f]) frames.push(f);
@@ -526,14 +585,14 @@ export function stepDisagreement(dis, frame, dir, from = -1) {
 export function frameSummary(set, ev, sel, dis) {
   const nF = set.nFrames, lab = set.labels;
   const rows = set.layers.filter((ly) => hasBit(sel, ly.index)).map((ly) => {
-    const hit = new Int32Array(nF), miss = new Int32Array(nF), fals = new Int32Array(nF), st = ev.layers[ly.index];
+    const hit = new Int32Array(nF), miss = new Int32Array(nF), fals = new Int32Array(nF), other = new Int32Array(nF), st = ev.layers[ly.index];
     for (let l = 0; l < lab.n; l++) {
       const f = lab.frame[l], s = st.label[l];
       if (f < 0 || f >= nF) continue;
-      if (s === LABEL.HIT) hit[f]++; else if (s === LABEL.MISS_LOW || s === LABEL.MISS_NONE) miss[f]++;
+      if (s === LABEL.HIT) hit[f]++; else if (s === LABEL.MISS_LOW || s === LABEL.MISS_NONE) (st.other[l] >= 0 ? other : miss)[f]++;
     }
-    for (let i = 0; i < ly.n; i++) { const f = ly.box.frame[i]; if (st.box[i] === BOX.FALSE && f >= 0 && f < nF) fals[f]++; }
-    return /** @type {SummaryRow} */ ({ layer: ly.index, evaluated: ly.evaluated, hit, miss, fals });
+    for (let i = 0; i < ly.n; i++) { const f = ly.box.frame[i]; if (st.box[i] === BOX.FALSE && st.otherOf[i] < 0 && f >= 0 && f < nF) fals[f]++; }
+    return /** @type {SummaryRow} */ ({ layer: ly.index, evaluated: ly.evaluated, hit, miss, other, fals });
   });
   return { rows, disagree: (dis || disagreements(set, ev, sel)).perFrame };
 }
@@ -554,7 +613,7 @@ export function sequenceCounts(set, limits, sel, scope = 'common', prev = null) 
   const inFrame = (/** @type {number} */ f) => (ground ? ground.frames[f] === 1 : true);
   const rows = picks.map((ly) => {
     const st = ev.layers[ly.index];
-    let tp = 0, fn = 0, fp = 0, low = 0, none = 0, oh = 0, om = 0, frames = 0;
+    let tp = 0, fn = 0, fp = 0, low = 0, none = 0, wrong = 0, oh = 0, om = 0, frames = 0;
     for (let f = 0; f < set.nFrames; f++) if (ly.evaluated[f] && inFrame(f)) frames++;
     for (let l = 0; l < lab.n; l++) {
       const s = st.label[l];
@@ -566,12 +625,12 @@ export function sequenceCounts(set, limits, sel, scope = 'common', prev = null) 
         if (covers(so)) { others++; if (so === LABEL.HIT) otherHits++; }
       }
       if (s === LABEL.HIT) { tp++; if (others > 0 && otherHits === 0) oh++; }
-      else { fn++; if (s === LABEL.MISS_LOW) low++; else none++; if (others > 0 && otherHits === others) om++; }
+      else { fn++; if (st.other[l] >= 0) wrong++; if (s === LABEL.MISS_LOW) low++; else none++; if (others > 0 && otherHits === others) om++; }
     }
     for (let i = 0; i < ly.n; i++) if (st.box[i] === BOX.FALSE && inFrame(ly.box.frame[i]) && (!ground || inRegion(ground.region, ly.box.x[i], ly.box.y[i], ly.box.cls[i]))) fp++;
     const precision = tp + fp ? tp / (tp + fp) : null, recall = tp + fn ? tp / (tp + fn) : null;
     const f1 = precision !== null && recall !== null && precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : precision !== null && recall !== null ? 0 : null;
-    return /** @type {CountRow} */ ({ layer: ly.index, frames, labels: tp + fn, tp, fn, fp, missLow: low, missNone: none, precision, recall, f1, falseBoxes: fp, onlyHit: oh, onlyMiss: om });
+    return /** @type {CountRow} */ ({ layer: ly.index, frames, labels: tp + fn, tp, fn, fp, missLow: low, missNone: none, wrongClass: wrong, precision, recall, f1, falseBoxes: fp, onlyHit: oh, onlyMiss: om });
   });
   return { scope, rows, ground, ev };
 }
@@ -596,7 +655,7 @@ export function labelFreeSummary(set, ev, sel) {
 }
 
 /**
- * Facts for the selection card: every model's box of one label (its pair, whatever the score, with status) or of one cluster in a frame, pairwise
+ * Facts for the selection card: every model's box of one label (the one with the wrong class where there is one, else its pair, whatever the score, with status) or of one cluster in a frame, pairwise
  * centre distance and yaw difference between the models, and to the label when the labels carry geometry (not in contract v1: then null).
  * @param {LayerSet} set @param {Evaluation} ev @param {number} frame @param {{label: number} | {cluster: number}} ref
  * @returns {PairFacts}
@@ -611,7 +670,7 @@ export function pairFacts(set, ev, frame, ref) {
     /** @param {number} b */
     const add = (b) => members.push({ layer: ly.index, box: b, score: bx.score[b], status: ev.layers[ly.index].box[b], x: bx.x[b], y: bx.y[b], z: bx.z[b], yaw: bx.yaw[b],
       dLabel: g ? Math.hypot(bx.x[b] - g.x[l], bx.y[b] - g.y[l]) : null, dyawLabel: g ? wrapPi(bx.yaw[b] - g.yaw[l]) : null });
-    if (byLabel) { if (l >= 0 && l < set.labels.n && ly.pairBox[l] >= 0) add(ly.pairBox[l]); }
+    if (byLabel) { const o = l >= 0 && l < set.labels.n ? ev.layers[ly.index].other[l] : -1; if (o >= 0) add(o); else if (l >= 0 && l < set.labels.n && ly.pairBox[l] >= 0) add(ly.pairBox[l]); }
     else if (frame >= 0 && frame < set.nFrames && cl >= 0) {
       for (let k = ly.start[frame]; k < ly.start[frame + 1]; k++) { const b = ly.order[k]; if (bx.cluster[b] === cl) add(b); }
     }

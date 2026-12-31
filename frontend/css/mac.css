@@ -529,3 +529,29 @@ select option:disabled { color: #6e6e73; }
   .rm-keys { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .rm-more { transition: none; } }
+
+/* sequence finder (tabs/ext/seq_finder.js), in the look of the run menu */
+.sf-root { display: inline-flex; }
+.sf-btn.active { color: var(--accent); font-weight: 600; }
+.sf-pop { width: min(620px, calc(100vw - 16px)); }
+.sf-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 10px 10px; }
+.sf-body[hidden], .sf-offers[hidden], .sf-note[hidden] { display: none; }
+.sf-offers { padding: 0 10px 8px; border-bottom: 0.5px solid var(--border); }
+.sf-offer { display: flex; justify-content: space-between; gap: 12px; width: 100%; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.sf-offer.on, .sf-offer:hover { background: var(--fill-hover); }
+.sf-note { margin: 0; padding: 8px 10px; color: var(--text-dim); font-size: var(--fs-sm); }
+.sf-cond, .sf-facet { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
+.sf-cond { align-items: center; }
+.sf-conds:not(:empty) { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 0.5px solid var(--border); }
+.sf-name { flex: 0 0 92px; color: var(--text-dim); font-size: var(--fs-sm); padding-top: 3px; }
+.sf-cond .sf-name { padding-top: 0; color: var(--text); font-weight: 600; }
+.sf-values { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.sf-values .num { width: 64px; }
+.sf-not { text-decoration: line-through; }
+.sf-x::after { content: none; }
+.sf-count { display: flex; align-items: center; gap: 8px; padding: 10px 0 4px; }
+.sf-row { display: flex; gap: 10px; width: 100%; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.sf-row:hover { background: var(--fill); } .sf-row.on { background: var(--fill-hover); font-weight: 600; }
+.sf-id { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.sf-what { color: var(--text-dim); font-size: var(--fs-sm); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; }
+.sf-offer:focus-visible, .sf-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

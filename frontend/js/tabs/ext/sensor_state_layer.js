@@ -20,6 +20,7 @@ import { developerMode } from '../../core/mode.js';
 import { defaultFilters } from '../../core/filters.js';
 import { visibleObjects } from '../../components/scene.js';
 import { SensorStateApi } from './sensor_state_api.js';
+import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, formatCell, pointsInBox, rankCameras, ruleParams, COUNT_RULES } from './sensor_state_logic.js';
 import {
   CORE_COLUMNS, INSIDE_COLOR, PALETTE, UNKNOWN_COLOR, UNKNOWN_ID, activeFilters, band, boxLook, indexFacts, inSet, legendOf, ofText, partialRadar, sceneView, modesFor, numericRange, pairRows, packRGB,
@@ -516,7 +517,7 @@ export function createSensorState(env) {
     const b = env.bundle();
     const g = b && s.selectedGt !== null && s.frame === b.index ? (b.frame.gt || []).find((/** @type {any} */ x) => x.id === s.selectedGt) : shownHere();
     if (!g) return first;
-    const rank = rankCameras(g, cams);
+    const rank = rankCameras(g, cams.filter((c) => !isFc1View(c.id)));      // a crop of fc1 is a choice of the user
     const p = rank.find((r) => r.id === first);
     return p && p.score > 0.5 ? first : rank[0] && rank[0].sees ? rank[0].id : first;     // stay with the primary while it shows the box
   }

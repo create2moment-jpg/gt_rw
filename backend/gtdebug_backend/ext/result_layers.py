@@ -5,6 +5,7 @@ section 8 is the contract of the two GET routes). Part of the sensor state featu
   GET  recording   recording_key, layers=id1,id2, distance    their boxes in columns, on the frames and labels of the dataset version
   GET  catalogue                                              which models were computed for which recording (``result_layers/catalogue.py``)
                                                               and what the store holds; it answers also before there are scene facts
+  GET  find                                                   road, light, weather, speed and objects of every sequence (``result_layers/sequence_facts.py``)
   GET  versions                                               the dataset versions that differ in their data (empty for one), ``result_layers/versions.py``
   GET  changes                                                what changed between the two newest of them, in words
   POST display     {models: {model_key: {name, slot, line, role, about}}}    keeps the look of models (setting ``result_layers.models``); send only
@@ -23,6 +24,7 @@ from ..result_layers import settings as DISPLAY
 from ..result_layers.catalogue import catalogue
 from ..result_layers.import_job import ImportJob
 from ..result_layers.port import VERSION, ResultLayerProvider
+from ..result_layers.sequence_facts import find
 from ..result_layers.store_provider import StoreLayers, model_key, store_models
 from ..result_layers.versions import changes, versions
 from ..sensor_state_view import results as R
@@ -112,6 +114,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return {"models": DISPLAY.save(doc["models"], proposed)}
     if method in ("GET", "HEAD") and parts == ["catalogue"]:
         return catalogue(_view(app))
+    if method in ("GET", "HEAD") and parts == ["find"]:
+        return find(_view(app))
     if method in ("GET", "HEAD") and parts == ["versions"]:
         return versions(_view(app))
     if method in ("GET", "HEAD") and parts == ["changes"]:

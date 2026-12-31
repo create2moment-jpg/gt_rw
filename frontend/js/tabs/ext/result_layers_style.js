@@ -30,6 +30,7 @@ export function injectResultLayersStyles() {
 .rl-pip { display: inline-block; flex: none; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.6px solid var(--rl, var(--text)); }
 .rl-pip.full { background: var(--rl, var(--text)); }
 .rl-pip.half { background: linear-gradient(90deg, var(--rl, var(--text)) 50%, transparent 50%); }
+.rl-pip.other { background: radial-gradient(circle, var(--rl, var(--text)) 0 1.7px, transparent 2.2px); }
 .rl-pip.none { height: 0; border-width: 0 0 1.6px; border-radius: 0; opacity: .7; }
 .rl-pip.cross { border: 0; border-radius: 0; background: linear-gradient(45deg, transparent 42%, var(--text) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--text) 42% 58%, transparent 58%); }
 

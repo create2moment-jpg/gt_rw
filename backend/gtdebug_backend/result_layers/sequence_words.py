@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,7 @@ RETRY_S = 60.0                  # a read that failed is tried again after this t
 _KEEP = 3                       # dataset versions kept
 
 
-def _word(v: Any) -> str | None:
+def word(v: Any) -> str | None:
     """A value as a lower-case word; "none" and "not set" are no word."""
     text = "".join(c for c in v if c.isprintable()).strip().lower()[:MAX_WORD] if isinstance(v, str) else ""
     return None if text in ("", "none", "notset", "not set", "unknown") else text.replace("_", " ")
@@ -34,8 +35,8 @@ def words_of(row: dict[str, Any], roads: list[str] | None = None) -> dict[str, A
     """``{"words": [...], "labelled_s", "labelled_frames"}`` of a row of the recording table; ``roads``: its road types per frame, if known.
     A value the data does not have gives no word."""
     out: list[str] = []
-    road, light = _word(row.get("road_type")), _word(row.get("time_of_day"))
-    several = sorted({w for x in roads or [] if (w := _word(x))})
+    road, light = word(row.get("road_type")), word(row.get("time_of_day"))
+    several = sorted({w for x in roads or [] if (w := word(x))})
     if road and road != MIXED:
         out.append(road)
     elif several:
@@ -44,7 +45,7 @@ def words_of(row: dict[str, Any], roads: list[str] | None = None) -> dict[str, A
         out.append("several road types")
     if light:
         out.append("changing daylight" if light == MIXED else light)
-    rain, sky, air = (_word(row.get(k)) for k in ("precipitation", "sky", "atmosphere"))
+    rain, sky, air = (word(row.get(k)) for k in ("precipitation", "sky", "atmosphere"))
     weather = ["changing weather" if w == MIXED else w for w in (rain, sky, air) if w and w != "clear"]
     if not weather:                                                # nothing falls and nothing is in the air: say the good weather once
         weather = ["clear"] if "clear" in (sky, air) else ["dry"] if row.get("precipitation") == "None" else []
@@ -82,10 +83,12 @@ def read(root: Path, files: R.Parts, columns: dict[str, dict[str, Any]]) -> dict
 
 
 class Words:
-    """The words per dataset version, read in the background. ``get`` waits a moment (a small store is ready at once) and says how far it is."""
+    """What ``read`` gives per dataset version (the words, or the facts of the sequence finder), read in the background. ``get`` waits a moment (a small store is ready at once) and says how far it is."""
 
-    def __init__(self, wait_s: float = 0.4) -> None:
+    def __init__(self, wait_s: float = 0.4, read: Callable[[Path, R.Parts, dict[str, dict[str, Any]]], dict[str, dict[str, Any]]] | None = None, name: str = "sequence-words") -> None:
         self.wait_s = wait_s
+        self._read = read
+        self.name = name
         self._lock = threading.Lock()
         self._done: dict[tuple[str, str], dict[str, dict[str, Any]] | None] = {}      # None: could not be read
         self._failed: dict[tuple[str, str], float] = {}                               # when
@@ -99,7 +102,7 @@ class Words:
                 del self._failed[key]
                 self._done.pop(key, None)
             if key not in self._done and key not in self._running:
-                self._running[key] = threading.Thread(target=self._work, args=(key, root, files, columns), name="sequence-words", daemon=True)
+                self._running[key] = threading.Thread(target=self._work, args=(key, root, files, columns), name=self.name, daemon=True)
                 self._running[key].start()
             thread = self._running.get(key)
         if thread is not None:
@@ -113,9 +116,9 @@ class Words:
     def _work(self, key: tuple[str, str], root: Path, files: R.Parts, columns: dict[str, dict[str, Any]]) -> None:
         got: dict[str, dict[str, Any]] | None = None
         try:
-            got = read(root, files, columns)
+            got = (self._read or read)(root, files, columns)
         except Exception as e:                                   # a thread: the list works without the words, the reason goes to the log
-            LOG.warning("the words of the sequences cannot be read: %s: %s", type(e).__name__, str(e).splitlines()[0][:200] if str(e) else "")
+            LOG.warning("%s cannot be read: %s: %s", self.name, type(e).__name__, str(e).splitlines()[0][:200] if str(e) else "")
         with self._lock:
             self._done[key] = got
             if got is None:

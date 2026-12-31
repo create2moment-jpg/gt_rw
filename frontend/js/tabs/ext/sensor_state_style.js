@@ -38,6 +38,8 @@ export function injectSensorStateStyles() {
 .stage-cams button:hover { color: var(--text); }
 .stage-cams button.on { background: var(--fill-hover); color: var(--text); }
 .stage-cams button.auto::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-right: 5px; vertical-align: 1px; }
+.stage-cams { flex-wrap: wrap; max-width: calc(100% - 16px); box-sizing: border-box; }
+.stage-fc1 { display: inline-flex; gap: 2px; margin-left: 4px; padding-left: 6px; border-left: 1px solid var(--border); }
 .stage-cams button:focus-visible { outline: 2px solid var(--focus); }
 .player-more > summary { cursor: pointer; color: var(--text-dim); font-size: var(--fs-sm); padding: 5px 2px; width: max-content; }
 .player-more > summary:hover { color: var(--text); }

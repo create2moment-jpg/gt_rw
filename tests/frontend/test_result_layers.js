@@ -382,9 +382,9 @@ export async function register(base) {
       const a = L.disagreements(set, L.evaluate(set, [0.35, 0.5, 0.4]), 3);
       expect(a.events.some((e) => e.kind === 'label' && e.ref === 1)).toBe(false);     // A now finds L1 as B does
     });
-    it('one layer selected or one layer evaluating: none', () => {
+    it('one layer selected: the model against the labels; one of two layers evaluating: none', () => {
       const set = mk(), ev = L.evaluate(set, LIM);
-      expect(L.disagreements(set, ev, 1).events.length).toBe(0);
+      expect(L.disagreements(set, ev, 1).events.map((e) => [e.kind, e.why, e.ref])).toEqual([['label', 'missed', 1], ['false', 'false', 100], ['label', 'missed', 4], ['false', 'false', 101], ['label', 'missed', 7], ['label', 'missed', 9]]);
       expect(L.disagreements(set, ev, 5).perFrame[2]).toBe(0);                          // A and C: C did not evaluate f2
     });
     it('step next / previous from a frame and from an event', () => {
@@ -481,7 +481,7 @@ export async function register(base) {
       expect(S.stripHeight(2)).toBe(3 * 18 - 4 + 2);
       const set = mk(), sm = L.frameSummary(set, L.evaluate(set, LIM), ALL);
       const data = { nFrames: 3, rows: sm.rows.map((r, i) => ({ name: `M${i}`, color: '#fff', evaluated: r.evaluated, hit: r.hit, miss: r.miss, fals: r.fals })), disagree: sm.disagree };
-      expect(S.stripInfo(data, 2)).toBe('frame 2 · M0: 1 found, 2 missed, 0 false · M1: 1 found, 2 missed, 1 false · M2: not evaluated · 3 differ');
+      expect(S.stripInfo(data, 2)).toBe('frame 2 · M0: 1 found, 2 not detected, 0 false · M1: 1 found, 2 not detected, 1 false · M2: not evaluated · 3 differ');
       expect(S.stripInfo(data, 7)).toBe('');
     });
     it('drawStrip sizes the canvas and does not throw (also with no frames)', () => {
@@ -536,6 +536,21 @@ export async function register(base) {
       const set = two(), ev = L.evaluate(set, [0.5, 0.5]);
       expect(L.disagreements(set, ev, 3).events.map((e) => [e.kind, e.ref])).toEqual([['false', 5]]);
       expect(L.clusterFacts(set, ev, 0, 6, [0, 1]).rows.map((r) => r.state)).toEqual(['false', 'range']);
+    });
+    it('a box of another class on a label is a wrong class, not "not detected" and not a plain false box', () => {
+      const set = L.makeLayerSet(one([[10, 'ped'], [30, 'car'], [50, 'car']], { A: [{ f: 0, s: 0.9, x: 10.2, c: 1, cls: 'bike' }, { f: 0, s: 0.8, x: 10.9, c: 2, cls: 'car' }, { f: 0, s: 0.9, x: 33, c: 3, cls: 'bike' }, { f: 0, l: 2, s: 0.9, x: 50 }] }), [{ id: 'A' }]);
+      const ev = L.evaluate(set, [0.5]), dis = L.disagreements(set, ev, 1);
+      expect(Array.from(ev.layers[0].other)).toEqual([0, -1, -1]);                             // the nearest box, one per label; 3 m is too far
+      expect(dis.events.map((e) => [e.why, e.ref])).toEqual([['class', 0], ['missed', 1], ['false', 2], ['false', 3]]);
+      expect(L.whyCounts(dis)).toEqual({ missed: 1, class: 1, false: 2, cluster: 0 });
+      expect(Array.from(L.onlyWhy(dis, 'class').perFrame)).toEqual([1]);
+      const s = L.frameSummary(set, ev, 1, dis).rows[0], c = L.sequenceCounts(set, [0.5], 1, 'own').rows[0];
+      expect([s.hit[0], s.miss[0], s.other[0], s.fals[0]]).toEqual([1, 1, 1, 2]);
+      expect([c.tp, c.fn, c.fp, c.wrongClass]).toEqual([1, 2, 3, 1]);                          // precision and recall count as before
+      const only = L.frameDraw(set, ev, 1, 0, 'diff', { why: 'class' });
+      expect([only.labels.map((l) => l.label), only.boxes.map((b) => b.box)]).toEqual([[0], [0]]);
+      expect(L.pairFacts(set, ev, 0, { label: 0 }).members.map((m) => m.box)).toEqual([0]);
+      expect(Array.from(L.evaluate(set, [0.95]).layers[0].other)).toEqual([-1, -1, -1]);       // under the limit it is no detection
     });
     it('a limit per class: each box by its own class until one limit is set for all; the common floor raises only what is under it', () => {
       const release = { car: 0.5, ped: 0.2 };

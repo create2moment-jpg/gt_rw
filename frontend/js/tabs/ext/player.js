@@ -932,12 +932,12 @@ export function mount(root, ctx) {
     for (const s of pointSensors()) {
       if (s.id === REF_LIDAR) continue;                      // its switch also loads and drops it
       const cl = clouds.get(s.id);
-      const on = ts.enabled[s.id] !== false;
+      const on = ts.enabled[s.id] !== false, none = !cl && missingSensors.has(s.id);
       toolbar.append(h('button', {
-        class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', title: `${s.kind} · ${(s.fields || []).length} fields${s.notes ? ' · ' + s.notes : ''}`,
+        class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', title: `${none ? `This frame has no ${s.id} points. Another frame can have some: step on. ` : `Click to ${on ? 'hide' : 'show'} the ${s.id} points. `}${s.kind} · ${(s.fields || []).length} fields${s.notes ? ' · ' + s.notes : ''}`,
         style: `--chip-color:${s.kind === 'radar' ? pal.radar : pal.accent}`,
         onclick: () => { ts.enabled[s.id] = !on; renderAll(); bev.requestDraw(); loadStats(); },
-      }, `${s.id} ${cl ? `(${cl.header.total})` : '(—)'}`));
+      }, `${s.id} ${cl ? `(${cl.header.total})` : none ? '(none in this frame)' : '(…)'}`));
     }
     for (const sid of clouds.keys()) {
       if (ts.enabled[sid] === false) continue;

@@ -13,8 +13,9 @@ import { h, isAbortError, rafCoalesce } from '../../core/util.js';
 import { palette } from '../../core/colors.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { SensorStateApi } from './sensor_state_api.js';
+import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
-import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, pairFacts, stepDisagreement } from './result_layers_logic.js';
+import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, onlyWhy, pairFacts, popcount, stepDisagreement, whyCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks } from './result_layers_draw.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
@@ -35,7 +36,7 @@ class LayersApi extends SensorStateApi {
 export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }) {
   injectResultLayersStyles();
   /** kept while the page lives; results by their run family, which stays when a run grows or the recording changes (the model key is only for the look)
-   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own', gt?: boolean, pred?: boolean}}  gt, pred: false = not drawn */
+   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own', gt?: boolean, pred?: boolean, why?: import('./result_layers_logic.js').Why | ''}}  gt, pred: false = not drawn */
   const st = (ts.resultLayers = ts.resultLayers ?? { on: false, shown: {}, limits: {}, diff: false, solo: '', distance: 2, scope: 'common' });
   const api = new LayersApi(ctx.client.base || '');
   const life = new AbortController();
@@ -53,7 +54,9 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   /** @type {import('./result_layers_logic.js').Evaluation | null} */
   let ev = null;
   /** @type {import('./result_layers_logic.js').Disagreements | null} */
-  let dis = null;
+  let dis = null;                                                // the differences of the chosen kind (st.why)
+  /** @type {import('./result_layers_logic.js').Disagreements | null} */
+  let everything = null;
   /** @type {any} */
   let strip = null;
   let key = '', state = 'idle', message = '';
@@ -170,7 +173,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   }
 
   function clearData() {
-    rec = null; set = null; ev = null; dis = null; strip = null; cluster = null; drawn = null; event = -1; state = 'idle'; message = '';
+    rec = null; set = null; ev = null; dis = null; everything = null; strip = null; cluster = null; drawn = null; event = -1; state = 'idle'; message = '';
   }
 
   /** The look of the models that was only proposed is kept from the first time they are shown. */
@@ -205,10 +208,16 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     redraw();
     recount();
   }
+  /** The differences under the limits of now. */
+  function compare() {
+    everything = disagreements(/** @type {any} */ (set), /** @type {any} */ (ev), mask());
+    if (st.why && !everything.events.some((e) => e.why === st.why)) st.why = '';       // none of this kind here: the choice would hide everything
+    return (dis = onlyWhy(everything, st.why || ''));
+  }
   const recount = rafCoalesce(() => {
     if (!set || !ev || life.signal.aborted) return;
     const before = dis;
-    dis = disagreements(set, ev, mask());
+    dis = compare();
     event = keepEvent(before, event, dis);                        // the limit moved: the same difference, or none
     const sum = frameSummary(set, ev, mask(), dis);
     const layers = set.layers;
@@ -250,7 +259,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (!base || !ready() || !set || !ev) return base;
     const f = at();
     if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
-    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), gt: st.gt !== false || set.labelFree, pred: st.pred !== false,
+    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false,
       dash: (i) => DASHES[lineOf(i)] });
     const asked = (/** @type {any[]} */ xs) => xs.filter((x) => x.tag && !x.pick);                 // the box the metrics view asked for stays
     renderFrame();
@@ -299,7 +308,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const e = ev;
     return [set.labels.cls[p.label], ...layers.map((l) => {
       const s = e.layers[l.index].label[p.label], b = l.pairBox[p.label];
-      return `${l.name}: ${s === LABEL.HIT ? `found ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_LOW ? `score too low ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_NONE ? 'missed' : 'not judged'}`;
+      return `${l.name}: ${e.layers[l.index].other[p.label] >= 0 ? `wrong class, ${l.box.cls[e.layers[l.index].other[p.label]]} ${l.box.score[e.layers[l.index].other[p.label]].toFixed(2)}` : s === LABEL.HIT ? `found ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_LOW ? `score too low ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_NONE ? 'not detected' : 'not judged'}`;
     })].join('\n');
   }
 
@@ -308,14 +317,15 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const s = drawn && ready() ? selection() : null;
     if (!s || s.kind !== 'cluster' || !drawn || ss.camera() !== 'auto') return null;
     const m = drawn.bev.find((b) => b.pick && b.pick.cluster === s.ref);
-    const best = m && rankCameras(/** @type {any} */ (m), cams)[0];
+    const best = m && rankCameras(/** @type {any} */ (m), cams.filter((c) => !isFc1View(c.id)))[0];
     return best && best.sees ? best.id : null;
   }
 
   // ------------------------------------------------------------------ steps through the disagreements
   /** @param {1 | -1} dir */
   function step(dir) {
-    if (!set || !dis || !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: 'The shown models agree everywhere in this recording.' }); return; }
+    if (set && ev && !dis) compare();                              // something was switched a moment ago and is not counted yet
+    if (!set || !dis || !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: popcount(mask()) === 1 ? 'The model agrees with the labels everywhere in this recording.' : 'The shown models agree everywhere in this recording.' }); return; }
     const f = at(), here = event >= 0 && dis.events[event]?.frame === f;
     const next = here ? stepDisagreement(dis, f, dir, event) : stepDisagreement(dis, dir > 0 ? f - 1 : f + 1, dir);
     if (next < 0) { ctx.bus.emit('toast', { kind: 'info', message: dir > 0 ? 'This was the last difference of the recording.' : 'This was the first difference of the recording.' }); return; }
@@ -355,6 +365,11 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       known ? null : h('option', { value: String(st.distance), disabled: true }, `${st.distance} m (not matched)`), have.map((d) => h('option', { value: String(d) }, `${d} m`))));
     within.value = String(st.distance);
     const count = !set ? '' : n ? `${event >= 0 ? `${event + 1} of ` : ''}${n} ${n === 1 ? 'difference' : 'differences'}` : 'no difference';
+    const have2 = whyCounts(everything), KINDS = /** @type {[import('./result_layers_logic.js').Why, string][]} */ ([['missed', 'not detected'], ['class', 'wrong class'], ['false', 'false box']]);
+    const kinds = free || !everything || !everything.events.length ? null : /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Kind of difference', title: 'Step through and show only this kind of difference',
+      onchange: (/** @type {Event} */ x) => { st.why = /** @type {any} */ (/** @type {HTMLSelectElement} */ (x.target).value); event = -1; if (st.why) { st.diff = true; st.solo = ''; } changed(); } },
+      h('option', { value: '' }, `all kinds (${everything.events.length})`), KINDS.map(([v, t]) => h('option', { value: v, disabled: !have2[v] }, `${t} (${have2[v]})`))));
+    if (kinds) kinds.value = st.why || '';
     const layer = (/** @type {'gt' | 'pred'} */ k, /** @type {string} */ text, /** @type {string} */ title) => { const on = st[k] !== false;
       return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), title: `${title}. Click to ${on ? 'hide' : 'show'} them`, onclick: () => { st[k] = st[k] === false; changed(); } }, text); };
     patchRegion(bar, [
@@ -364,12 +379,13 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
         onclick: () => { st.diff = v === 'diff'; st.solo = ''; changed(); } }, t))),
       h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: 'Previous difference (Shift n)', 'aria-label': 'Previous difference', onclick: () => step(-1) }, '‹'),
         h('span', { role: 'status' }, count),
+        kinds,
         h('button', { class: 'btn btn-icon', type: 'button', title: 'Next difference (key n)', 'aria-label': 'Next difference', onclick: () => step(1) }, '›')),
       h('label', { class: 'field', title: 'A box finds a label when its centre is nearer than this (on the ground, same class)' }, h('span', { class: 'rl-hint' }, 'match within'), within),
       h('span', { class: 'spacer' }),
       ss.back(),
-      h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'missed'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
-      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${have}|${known || st.distance}`);
+      h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
+      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */

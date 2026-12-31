@@ -23,16 +23,16 @@ export const SLOT_COLORS = {
 export const DASHES = /** @type {Record<string, number[] | undefined>} */ ({ solid: undefined, dashed: [7, 4], dotted: [2.5, 2.5], dashdot: [8, 3, 2, 3] });
 export const NEUTRAL = { dark: '#eef2f7', light: '#27313f' };
 
-/** @typedef {'full' | 'half' | 'empty' | 'none'} PipState */
+/** other: a ring with a dot, something is there but with the wrong class. @typedef {'full' | 'half' | 'empty' | 'other' | 'none'} PipState */
 /** @typedef {{color: string, state: PipState}} Pip */
-/** @typedef {{center: number[], size: number[], yaw: number, pips: Pip[], cross: string | null, slash: boolean, quiet: boolean, alpha: number}} Mark */
+/** @typedef {{center: number[], size: number[], yaw: number, pips: Pip[], cross: string | null, slash: boolean, quiet: boolean, alpha: number, note?: string}} Mark  note: words under the box */
 /** @typedef {{kind: 'label' | 'cluster', ref: number}} Selection */
 
 /** Pips of a label in the order of the layers. @param {import('./result_layers_logic.js').Evaluation} ev @param {number[]} layers @param {number} label @param {(i: number) => string} color @returns {Pip[]} */
 export function labelPips(ev, layers, label, color) {
   return layers.map((i) => {
     const s = ev.layers[i].label[label];
-    return { color: color(i), state: s === LABEL.HIT ? 'full' : s === LABEL.MISS_LOW ? 'half' : s === LABEL.MISS_NONE ? 'empty' : 'none' };
+    return { color: color(i), state: ev.layers[i].other[label] >= 0 ? 'other' : s === LABEL.HIT ? 'full' : s === LABEL.MISS_LOW ? 'half' : s === LABEL.MISS_NONE ? 'empty' : 'none' };
   });
 }
 
@@ -42,10 +42,11 @@ export function labelPips(ev, layers, label, color) {
  * @param {number} o.mask layers that are shown @param {number} o.frame position in the frames of the recording
  * @param {'normal' | 'solo' | 'diff'} o.mode @param {number} [o.solo] @param {Selection | null} o.sel
  * @param {(label: number) => {center: number[], size: number[], yaw: number}} o.labelBox
+ * @param {import('./result_layers_logic.js').Why | ''} [o.why] 'diff': only this kind
  * @param {boolean} [o.gt] the labels and their marks @param {boolean} [o.pred] the boxes of the models and what they found
  * @param {(i: number) => string} o.color @param {(i: number) => number[] | undefined} o.dash @param {'dark' | 'light'} o.theme
  */
-export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme, gt = true, pred = true }) {
+export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme, why = '', gt = true, pred = true }) {
   /** @type {any[]} */ const bev = [];
   /** @type {any[]} */ const boxes = [];
   /** @type {any[]} */ const cam = [];
@@ -53,7 +54,7 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
   const shown = mode === 'solo' && solo !== undefined ? 1 << solo : mask;
   const layers = bitsOf(shown), g = set.labels, ink = NEUTRAL[theme];
   // one model: its boxes beside the labels. Several: where all agree only the label is drawn, or their boxes when the labels are off
-  const draw = frameDraw(set, ev, mask, frame, mode, { solo, showHits: layers.length === 1 || !gt });
+  const draw = frameDraw(set, ev, mask, frame, mode, { solo, why, showHits: layers.length === 1 || !gt });
   if (!pred) draw.boxes = [];
   const away = (/** @type {boolean} */ mine) => (sel && !mine ? 0.3 : 1);
 
@@ -85,7 +86,10 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
     const quiet = (!loud(l) || !pred) && !mine;
     const under = l.state === 'some' && !mine && pred;         // a soft wide band, so that the line of the model on it keeps its hue and dash
     put(b, withAlpha(ink, (quiet ? 0.5 : under ? 0.34 : 0.85) * a), { width: quiet ? 1.2 : under ? 4.4 : mine ? 1.4 : 2.2, selected: mine, dash: l.state === 'open' ? [4, 4] : undefined, pick: { type: 'layer', label: l.label }, priority: mine ? 2 : 0, heading: true, camera: quiet ? 1 : 0.8 });
-    if (pred) marks.push({ ...b, pips: labelPips(ev, layers, l.label, color), cross: null, slash: l.state === 'none' && layers.length > 0, quiet, alpha: a });
+    if (!pred) continue;
+    const named = [...new Set(layers.filter((i) => ev.layers[i].other[l.label] >= 0).map((i) => set.layers[i].box.cls[ev.layers[i].other[l.label]]))];
+    marks.push({ ...b, pips: labelPips(ev, layers, l.label, color), cross: null, slash: l.state === 'none' && layers.length > 0 && !named.length, quiet, alpha: a,
+      note: named.length ? `model: ${named.join(', ')} · GT: ${g.cls[l.label]}` : undefined });
   }
 
   // ---------------------------------------------------------------- boxes of the models
@@ -102,6 +106,7 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
     e.mask |= 1 << d.layer;
     groups.set(d.cluster, e);
   }
+  const listed = new Set(gt ? labels.map((l) => l.label) : []);
   for (const [cluster, e] of groups) {
     const mine = !!sel && sel.kind === 'cluster' && sel.ref === cluster, a = away(mine), pick = { type: 'layer', cluster };
     if (mine) continue;
@@ -112,6 +117,9 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
     const agreed = set.labelFree && e.mask === cover && popcount(e.mask) > 1;
     if (agreed) put(poseOf(best.layer, best.box), withAlpha(ink, 0.5 * a), { width: 1.2, pick });
     else for (const x of e.boxes) putBox(x.layer, x.box, set.labelFree ? BOX.HIT : BOX.FALSE, pick, a);
+    // boxes with the wrong class on a drawn label: the label carries the mark, a click selects it
+    const names = e.boxes.map((x) => ev.layers[x.layer].otherOf[x.box]);
+    if (names.every((l) => listed.has(l))) { bev.slice(-e.boxes.length).concat(boxes.slice(-e.boxes.length), cam.slice(-e.boxes.length)).forEach((x) => { x.pick = { type: 'layer', label: names[0] }; }); continue; }
     marks.push({ ...poseOf(best.layer, best.box), pips: set.labelFree || e.boxes.length > 1 ? pips : [], cross: set.labelFree ? null : color(best.layer), slash: false, quiet: agreed, alpha: a });
   }
 
@@ -237,6 +245,20 @@ export function drawMarks(ctx, marks, outline, W, H, { bg, theme }) {
         ctx.stroke();
       }
     }
+    if (m.note && size >= 14) {
+      ctx.font = '600 11px system-ui, "Segoe UI", sans-serif';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(m.note).width + 10, tx = Math.min(Math.max(2, (x0 + x1) / 2 - tw / 2), W - tw - 2), ty = [y1 + 5, y1 + 23, y1 + 41].find((y) => !used.some((u) => tx < u.x + u.w && tx + tw > u.x && y < u.y + u.h && y + 17 > u.y));
+      if (ty !== undefined) {
+        used.push({ x: tx, y: ty, w: tw, h: 17 });
+        ctx.fillStyle = withAlpha(bg, 0.85);
+        ctx.beginPath();
+        ctx.roundRect(tx, ty, tw, 17, 5);
+        ctx.fill();
+        ctx.fillStyle = ink;
+        ctx.fillText(m.note, tx + 5, ty + 9);
+      }
+    }
     if (!m.pips.length || (m.quiet && size < 16)) continue;
     const s = m.quiet ? 0.72 : 1, w = (m.pips.length - 1) * STEP * s + 2 * R * s + 6, hh = 2 * R * s + 6;
     const x = (x0 + x1) / 2 - w / 2, base = y0 - hh - 3;
@@ -265,5 +287,6 @@ function pip(ctx, x, y, r, p, alpha) {
   ctx.arc(x, y, p.state === 'full' ? r + 0.4 : r - 0.3, 0, Math.PI * 2);
   if (p.state === 'full') { ctx.fill(); return; }
   ctx.stroke();
+  if (p.state === 'other') { ctx.beginPath(); ctx.arc(x, y, r * 0.42, 0, Math.PI * 2); ctx.fill(); }
   if (p.state === 'half') { ctx.beginPath(); ctx.arc(x, y, r - 0.3, Math.PI / 2, (3 * Math.PI) / 2); ctx.fill(); }
 }

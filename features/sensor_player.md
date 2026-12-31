@@ -27,6 +27,14 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
    - **What is drawn:** `lidar` and `radar` in the toolbar switch the points; with **Models** on, **GT** and **Predictions** in the bar below it switch the
      labels (white, or black on a light background) and the boxes of the ticked models (in their colours). One ticked model: all its boxes are drawn.
      Several: where all agree only the label is drawn, or their boxes when GT is off. A single model: its tick in the *Models* list.
+     A sensor button says `(none in this frame)` when the frame has no points of it, and `(…)` while they load.
+   - **Front camera of a trifocal recording:** with `fc1` chosen, **full / wide / mid / far** beside it switch between the whole image and the three crops
+     a trifocal model gets. Boxes and points are drawn with the calibration of the crop. `auto` never picks a crop.
+   - **Not detected, wrong class, false box:** a box of another class within the match distance of a label nobody found means the object was detected but
+     named wrong. The label then has a ring with a dot and the words "model: … · GT: …", instead of "missed" and a cross. **Differences** compares several
+     models with each other, or a single model with the labels; the list beside the count shows and steps through one kind only. In the table *missed* and
+     *class* are kept apart. P, R and F1 do not change: a wrong class still is one label not found and one false box. A box with the wrong class
+     goes before "score too low" here; the Scorecard names the low score first, so its "wrong class" count can be smaller.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
    - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset; the ego is a shaded premium coupé-SUV model that shrinks to a dot when far away; it hides the points behind it (a depth pre-pass in the GL and the Canvas 2D point paths, with a 4 cm bias so returns on its skin stay visible), boxes are drawn over it), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
    - **Bigger views:** drag the bottom edge of the BEV / 3D area to make it taller (kept while the tab is open). The
@@ -49,7 +57,11 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      or `0` resets. The image is drawn again at the zoomed resolution, so boxes and points stay sharp, and the zoom
      stays while you step frames. ⤢ shows that camera alone at full width (for example fc1), ⛶ maximises it.
    - **Sequences:** the sequence select numbers them (#1, #2, ...); ‹ › next to it step to the previous / next
-     sequence, 🎲 jumps to a random other one (another scene each click).
+     sequence, 🎲 jumps to a random other one (another scene each click). **Find** builds a question about the sequences: type a word ("night",
+     "no rain", "5 pedestrians", "truck", "speed under 60") and choose what it means, or click a value; each says how many sequences it leaves. Values
+     of one line are "or", lines are "and"; "is" can be changed to "is not". While there are conditions, the list, ‹ › and 🎲 offer only the
+     matches. It uses the scene facts of the sensor state (road, place, light, weather, speed, objects per class counted as different objects); a value the
+     data does not have never matches. Another run or night starts without the conditions.
    - **Click a point** (any view) → inspector: raw fields, derived quantities, context (lidar support, static boundary, blooming neighbours, ...), GT box, hints with physics, how to distinguish, evidence values and the cited doc section. Synthetic runs also show the simulated "truth" of the point.
    - **Click a box** (view or table) → point statistics per sensor, Doppler consistency (e = v_r_og − v_box·u), expected vs observed lidar points, box hints.
    - **Statistics:** histogram of any field and scatter of any two (presets: Doppler vs azimuth with the static-world curve per radar, v_r_og vs azimuth, RCS vs range by class, SNR vs range, ego residual vs sensor azimuth, radar z vs range, lidar intensity / height vs range); group by class, radar id or synthetic tag; scope frame or sequence. Click a scatter point to inspect it (jumps to its frame).

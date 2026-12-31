@@ -5,6 +5,7 @@
  * player.js draws. Off, the player looks as before.
  */
 import { h } from '../../core/util.js';
+import { FC1_VIEWS, isFc1View } from '../../components/cameraDock_logic.js';
 
 /**
  * @typedef {Object} StageEnv set once the views exist (`wire`)
@@ -119,6 +120,7 @@ export function createStage({ ctx, ts, inspector, below }) {
         Object.assign(cv.root.style, { width: '', order: '', gridColumn: '', gridRow: '' });
       });
       const judged = env.ss.judged(), auto = env.ss.camera() === 'auto';
+      const views = list.some((/** @type {any} */ c) => c.id === 'fc1') && list.some((/** @type {any} */ c) => isFc1View(c.id));
       const sig = `${list.map((/** @type {any} */ c) => c.id)}|${stage.camId}|${auto}`;
       if (cam.dataset.sig === sig) return;
       cam.dataset.sig = sig;
@@ -126,8 +128,10 @@ export function createStage({ ctx, ts, inspector, below }) {
       const pick = (/** @type {string} */ id) => { env.ss.setCamera(id); env.refreshViews(); };
       cam.append(h('div', { class: 'stage-cams', role: 'group', 'aria-label': 'Camera' },
         h('button', { type: 'button', class: auto ? 'on' : '', 'aria-pressed': String(auto), title: 'The camera that sees the selected object best', onclick: () => pick('auto') }, 'auto'),
-        list.map((/** @type {any} */ c) => h('button', { type: 'button', class: `${c.id === stage.camId ? 'on' : ''}${auto && c.id === stage.camId ? ' auto' : ''}`, 'aria-pressed': String(c.id === stage.camId),
-          title: judged.length && !judged.includes(c.id) ? `${c.id}: the stored visibility was judged for ${judged.join(', ')}, not for this camera` : c.id, onclick: () => pick(c.id) }, String(c.id).replace(/_/g, ' ')))));
+        list.filter((/** @type {any} */ c) => !(views && isFc1View(c.id))).map((/** @type {any} */ c) => h('button', { type: 'button', class: `${c.id === stage.camId || (views && c.id === 'fc1' && isFc1View(String(stage.camId))) ? 'on' : ''}${auto && c.id === stage.camId ? ' auto' : ''}`, 'aria-pressed': String(c.id === stage.camId),
+          title: judged.length && !judged.includes(c.id) ? `${c.id}: the stored visibility was judged for ${judged.join(', ')}, not for this camera` : c.id, onclick: () => pick(c.id) }, String(c.id).replace(/_/g, ' '))),
+        views && (stage.camId === 'fc1' || isFc1View(String(stage.camId))) ? h('span', { class: 'stage-fc1', role: 'group', 'aria-label': 'View of the front camera' }, FC1_VIEWS.filter(([id]) => list.some((/** @type {any} */ c) => c.id === id)).map(([id, t, title]) =>
+          h('button', { type: 'button', class: id === stage.camId ? 'on' : '', 'aria-pressed': String(id === stage.camId), title, onclick: () => pick(id) }, t))) : null));
       size();
     },
 

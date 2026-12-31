@@ -26,6 +26,12 @@ export const IDLE_DEBOUNCE_MS = 25;
 /** FC1 family: fc1, fc1_trifocal_cnn_wide, camera_fc1_0 (synthetic runs). @param {string} id */
 export function isFc1(id) { return /(^|_)fc1(_|$)/.test(id); }
 
+/** The views of the front camera on the original data: the whole image and the three crops a trifocal model gets. @type {[string, string, string][]} id, name, what it is */
+export const FC1_VIEWS = [['fc1', 'full', 'The whole image of the front camera'], ['fc1_wide', 'wide', 'The wide crop a trifocal model gets: near and to the sides'],
+  ['fc1_mid', 'mid', 'The middle crop a trifocal model gets'], ['fc1_far', 'far', 'The far crop a trifocal model gets: small part, most detail']];
+/** One of the crops, which show a part of `fc1` again. @param {string} id */
+export const isFc1View = (id) => id !== 'fc1' && FC1_VIEWS.some(([x]) => x === id);
+
 /**
  * @typedef {Object} FrameCamera
  * @property {string} id

@@ -69,6 +69,7 @@ One Scene, N Result Layers. The Scene never knows a model; a layer never carries
 | Label, all layers hit | found-by mask is full | label only, plus one pip per model; no model boxes |
 | Label, some hit | mask is partial | label, the hitting models' boxes, hollow pips for the missing ones |
 | Label, none hit | mask is empty | label with a "missed by all" mark |
+| Label with a false box of another class within the match distance | `LayerStatus.other` (nearest pairs first, one box per label) | ring with a dot and both classes in words; no cross on the box. Counts as before |
 | False box, clustered across layers | shared false box (labels become suspect) | one box per model, same cross marker, count tag |
 | False box, one layer | only that model | that model's box with cross marker |
 | No labels | clusters only: agree / partial / single | wording is "agree" and "differ", never hit or miss |

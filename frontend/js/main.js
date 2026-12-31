@@ -16,7 +16,8 @@ import { frameList, stepFrame, modelInfo, normalizeNav } from './core/frameIndex
 import { reloadData, firstFrameOf, createRunPicker } from './core/reload.js';
 import { createNightMenu } from './tabs/ext/night_menu.js';
 import { createRunMenu } from './tabs/ext/run_menu.js';
-import { sequencesOf, setShown, shownOn } from './tabs/ext/shown_model.js';
+import { createSeqFinder } from './tabs/ext/seq_finder.js';
+import { filterNow, sequencesOf, setShown, shownOn, withResults } from './tabs/ext/shown_model.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
 import { tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
@@ -204,6 +205,7 @@ async function boot() {
   const runMenu = createRunMenu(ctx, { runs: () => runs, pick: (id) => { setShown(null); void pickRun(id); updateTopbar(); }, nights });
   const runBSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Run B', title: 'Run B for comparison' }));
   const seqSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Sequence' }));
+  const seqFinder = createSeqFinder(ctx, { sequences: () => { const s = store.getState(); return manifest ? withResults(manifest.sequences, s.run, s.seq) : []; }, changed: () => updateTopbar() });
   const slider = /** @type {HTMLInputElement} */ (h('input', { type: 'range', class: 'range frame-slider', min: '0', max: '0', step: '1', value: '0', 'aria-label': 'Frame' }));
   const frameInput = /** @type {HTMLInputElement} */ (h('input', { type: 'number', class: 'num', min: '0', step: '1', style: 'width:64px', 'aria-label': 'Frame index' }));
   const frameInfo = h('span', { class: 'frame-info mono' });
@@ -263,6 +265,7 @@ async function boot() {
     cfgChip,
     h('label', { class: 'field needs-model needs-frames' }, h('span', { class: 'fb-label' }, 'B'), runBSel),
     h('label', { class: 'field needs-frames' }, h('span', { class: 'fb-label' }, 'seq'), seqSel),
+    seqFinder.root,
     h('span', { class: 'seq-nav needs-frames' },
       btn('‹', 'Previous sequence', () => stepSeq(-1)),
       btn('›', 'Next sequence', () => stepSeq(1)),
@@ -401,7 +404,9 @@ async function boot() {
     runMenu.update();
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
     const offered = manifest ? sequencesOf(manifest.sequences, s.run, s.seq) : [], shown = shownOn(s.run);
-    const group = shown ? `${offered.length} sequences with results of ${shown.title}` : '';
+    const found = !!filterNow() && offered.some((/** @type {any} */ x) => x.split_sha);
+    const group = shown || found ? `${offered.length} ${offered.length === 1 ? 'sequence' : 'sequences'}${shown ? ` with results of ${shown.title}` : ''}${found ? ' from Find' : ''}` : '';
+    seqFinder.update();
     const seqs = offered.map((/** @type {any} */ x, /** @type {number} */ i) => ({ value: x.id, group, label: `#${i + 1} ${x.name ? `${x.id} · ${x.name}` : x.id}` }));
     fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
     const cq = curSeq();

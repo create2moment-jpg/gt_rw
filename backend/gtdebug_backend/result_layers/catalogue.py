@@ -266,6 +266,14 @@ def build(root: Path, displays: Displays = DISPLAY.displays) -> tuple[dict[str, 
             {"version": version, "files": {t: files[t] for t in ("recording", "frame_scene") if t in files}, "columns": columns})
 
 
+def facts_of(root: Path) -> tuple[str | None, R.Parts, dict[str, dict[str, Any]]]:
+    """(dataset version, its files, group -> columns) of the scene facts the tool uses; the version is None when there are none."""
+    check_layout(root)
+    version = default_version(root)
+    _doc, files, columns = _facts(root, version)
+    return version, files, columns
+
+
 def catalogue(view: View, displays: Displays = DISPLAY.displays) -> dict[str, Any]:
     """The answer described in the header. The models' look (colour, role, about) is read every time (it is cheap and the owner can change it);
     the rest is kept until the catalog folder changes."""

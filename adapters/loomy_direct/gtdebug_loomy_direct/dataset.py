@@ -55,6 +55,12 @@ CAMERAS: tuple[tuple[str, str], ...] = (
     ("tv_rear", "image_tv_rear_l0_label_v01_a"),
     ("fc1", "image_fc1_l1_wide_v03_a"),
 )
+# The three crops of the front camera that a trifocal model gets. Only to look at: a recording without them stays complete, and an export has none.
+FC1_VIEWS: tuple[tuple[str, str], ...] = (
+    ("fc1_wide", "image_fc1_l2_cnn_wide_v03_a"),
+    ("fc1_mid", "image_fc1_l1_cnn_mid_v03_a"),
+    ("fc1_far", "image_fc1_l0_cnn_far_v03_a"),
+)
 TARGET_CANDIDATES = ("image_fc1_l2_cnn_wide_v03_a", "image_fc1_l1_wide_v03_a", "image_tv_front_l0_label_v01_a")
 LIDAR_STREAM = "lidar_motion_compensated_ref_center"
 RADAR_STREAMS = ("radar_combined_gen5", "radar_combined_gen7")  # gen7 wins when both exist
