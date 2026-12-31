@@ -72,3 +72,15 @@ Fake evaluator: six rows, fastest named, noise rule, two at once, time limit, fa
 - 2026-12-30, owner likes the formatted debug lines and wants more: a line every 30 s inside a trial of Tune (batches, frames/s, GPU, CPU, disk), and for a night "THIS RUN", "PART n", "RESULT" (`debug_text.py`,
   shared). The log view shows the time once. Tune with v5.393 runs on the A6000 since 19:33.
 - Loader, read in the project (dataset.py, subscriber.py): the processes load while the GPU computes; each has 4 reading threads, up to 12 samples in work and 2 finished ones waiting. JPEGs are decoded by OpenCV, one by one.
+
+## Tune on the A6000, and what follows (2026-12-31)
+Measured (batch 8, 5 loaders): about 15 frames/s; data in memory -2 %; 8 loaders 0 %; copy ahead 0 %; batch 24 16.3 frames/s (+8 %); two evaluators -20 %. GPU 27 % busy. The disk is not the limit: read-ahead stays off.
+From batch 8 and 24 (two points, an estimate): about 59 ms per frame and 64 ms per batch, so at most about 17 frames/s with any batch. The main process works frame by frame.
+
+Read in the project, NOT measured yet:
+1. `bbox3d_prediction_saver.py`, `_decode_tracked_box3d_decoding`: a loop over every box, with one `.float().item()` per value. On a GPU tensor each is a wait for the GPU. We keep boxes from score 0.05 on, so there are many.
+2. `inference_module.py:97`: the project's metrics are updated in every batch, also when nobody reads them (`NIGHT_PROJECT_METRICS=0` only skips the calculation at the end).
+3. `multimodal_dataset.py`, `transfer_batch_to_device`: pins every tensor anew in the main process.
+Start-ups: 14 parts x 1m45s, about as long as all predictions (340 x about 60 frames).
+
+Order: profile (rehearsal, batch 8 and 24) -> fix the largest row from our side, switchable -> same boxes proven -> measure again -> then larger batch, larger parts, model precision.
