@@ -71,3 +71,15 @@ At least one bundle in `artifacts/runs/`: a captured run ([model_capture.md](mod
 - `frontend/README.md` (modules, how to add a tab)
 - `backend/README.md` (API)
 - `schemas/README.md` (bundle format)
+
+## Run menu (top bar)
+
+The button behind **run** opens every run you can look at: nights, rehearsals, captures and the original data, newest first and grouped by day.
+
+- **Search:** a day (`today`, `31 dec`, `2026-12-31`), part of a name or a config. The chips choose one kind; **Newest first** turns the order round.
+- **A row** shows time, config, kind and size: sequences and frames of a capture, recordings with results of a night.
+- **Details** (`›`, or the → key): id and output folder with *Copy*, *Delete…* and, for a night, *Scorecard*.
+- **Play** on a night opens the Sensor Player on the original data, at the recording with most results, with *Sensor state* on and only the boxes of that night in *Models*.
+- **Delete…** moves to a trash, with *Undo*; later it can be restored on the Storage page. The space is free once the trash is emptied ([storage.md](storage.md)). Original data, a running night and the capture on screen cannot be deleted.
+
+Code: `frontend/js/tabs/ext/run_menu.js`, `run_menu_logic.js`, `night_menu.js`; `backend/gtdebug_backend/night_results.py`.

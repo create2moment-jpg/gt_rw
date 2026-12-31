@@ -29,8 +29,9 @@
 [data-no-frames] .topbar .needs-frames, [data-no-frames] .inspector, [data-no-frames] .bottombar { display: none; }
 [data-no-frames] .app { --inspector-w: 0px; --bottombar-h: 0px; }
 .topbar .field[hidden] { display: none; }
-/* Scorecard (tabs/scorecard.js): the run selector and the config chip name a capture, not the model that is shown */
-[data-store-subject] .topbar .run-field, [data-store-subject] .topbar .cfg-chip { display: none; }
+/* Scorecard (tabs/scorecard.js): the config chip and the name on the run button are of a capture, not of the model that is shown; the run menu stays, to choose another night */
+[data-store-subject] .topbar .cfg-chip, [data-store-subject] .topbar .run-btn-label { display: none; }
+[data-store-subject] .topbar .run-btn::before { content: "Choose a run"; }
 html:not([data-developer]) .topbar .pbar-info { display: none; }   /* load times and bytes: developer mode */
 [data-single-tab] .app { --nav-w: 0px; --inspector-w: 0px; }                        /* one purpose (setting ui.single_tab): no sidebar */
 [data-single-tab] .sidenav, [data-single-tab] .inspector, [data-single-tab] .topbar .needs-model, [data-single-tab] .topbar .pbar-info, [data-single-tab] .player-title { display: none; }

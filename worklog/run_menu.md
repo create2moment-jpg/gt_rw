@@ -25,8 +25,10 @@ New (backend, main session), all in `/api/x/launcher/`; the gate of the file bro
 - `GET night_trash` -> `{"items": [{"trash_id", "run", "folder", "bytes", "trashed"}], "count", "bytes"}`; `POST night_trash_empty {}` = preview with `"token"`; `{"confirm": token}` deletes exactly these for good.
 
 ## Status
-- [ ] Frontend (Fable): `frontend/js/tabs/ext/run_menu.js` + `run_menu_logic.js`, `night_menu.js`, `main.js`, CSS, `tests/frontend/test_run_menu.js`, `tests/frontend/main.js`
+- [x] Frontend (Fable): `frontend/js/tabs/ext/run_menu.js` + `run_menu_logic.js`, `night_menu.js`, `overnight_open.js` (playResults), `main.js` (button, toast with Undo), `css/mac.css`, `tests/frontend/test_run_menu.js`, `test_night_menu.js`, `tests/frontend/main.js`. Browser on a test server (8843): 85 suites 1421/1421 without `test_docs.js` (its `docs.figure` test did not end in a background tab; not looked into); the two menu suites 50/50. Not committed. Open: the Scorecard hides the run field (`[data-store-subject]`, layout.css), so the menu is not reachable there; a night that is shown in the player now can still be deleted; Play was only checked against stand-ins, not real results.
 - [x] Backend (main session; 7 new tests, launcher tests pass) and the trash card on the Storage page (64 browser tests pass): `backend/gtdebug_backend/night_results.py`, `ext/launcher.py`, `launcher_api.js`, `tests/backend/test_night_results.py`
-- [ ] Look at it with real captures and demo nights; docs `features/run_control.md`, `features/sensor_player.md`; commit; push; restart 8765
+- [x] Looked at on a demo night with real matched boxes: Play, Scorecard, Delete, Undo, Storage card. The Scorecard keeps the menu ("Choose a run"). 154 browser tests. Docs: `features/workbench_basics.md`
 
-Next action: wait for the frontend part, then join, look at it, commit.
+Next action: none here; the owner tries it on the A6000 with the real nights.
+
+Not looked into: the full browser page stopped in `test_docs.js` (`docs.figure`) in a background tab. Known limit: nights come from the newest 60 rows of Run Control.

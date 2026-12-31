@@ -12,6 +12,9 @@ import { createReportButton } from './metrics_report.js';
 import { oneAtATime } from './scene_facts_open.js';
 import { matchSetOf, nightNext } from './overnight_logic.js';
 import { takeNext } from './take_run_logic.js';
+import { showRecording } from './scene_facts_open.js';
+import { CatalogueApi } from './result_layers_picker.js';
+import { firstRecording } from './run_menu_logic.js';
 
 /** @typedef {import('./overnight_logic.js').NightUse} NightUse */
 
@@ -43,6 +46,13 @@ export function createNightNext(ctx, host, api = new SensorStateApi(ctx.client.b
       const next = nightNext(run, text) || takeNext(run, text);
       if (next && 'empty' in next && next.empty) { toast('Nothing was evaluated in this run: choose it to see why', 'warn'); return; }
       await openResults(ctx, (next && next.open) || use, api);
+    }),
+    /** "Play" of the run menu: the same run in the Sensor Player. @param {any} run @param {NightUse} use from its options */
+    playRow: (run, use) => once(async () => {
+      const text = await host.logText(run.name).catch(() => '');
+      const next = nightNext(run, text) || takeNext(run, text);
+      if (next && 'empty' in next && next.empty) { toast('Nothing was evaluated in this run, so there is nothing to play. Its log in Run Control says why', 'warn'); return; }
+      await playResults(ctx, (next && next.open) || use, api);
     }),
     /** @param {any} run @param {import('./overnight_logic.js').NightNext} next @returns {HTMLElement[]} */
     actions(run, next) {
@@ -111,6 +121,29 @@ export async function openResults(ctx, use, api = new SensorStateApi(ctx.client.
     return true;
   } catch (err) {
     toast(`Cannot show the results: ${/** @type {any} */ (err).message || err}`, 'error');
+    return false;
+  }
+}
+
+/**
+ * The Sensor Player on the original data of this run, at the recording with most of its results, with the sensor state on and the boxes of this model run alone
+ * (the player takes both from its tab state, as "Compare selected" of the results store does). Every failure says why.
+ * @param {import('../registry.js').AppContext} ctx @param {NightUse} use @param {SensorStateApi} [api] @param {Pick<CatalogueApi, 'catalogue'>} [models]
+ * @returns {Promise<boolean>} true = the player is asked to open
+ */
+export async function playResults(ctx, use, api = new SensorStateApi(ctx.client.base || ''), models = new CatalogueApi(ctx.client.base || '')) {
+  const state = ctx.tabState('player');
+  try {
+    const set = await findResults(use, api);
+    const first = firstRecording(await models.catalogue(), String(set.match_set_id));
+    if (first.why) throw new Error(first.why);
+    state.resultLayersOpen = { recording: first.recording, ids: [String(set.match_set_id)] };
+    if (await showRecording(ctx, first.recording, api)) return true;     // says itself why not
+    state.resultLayersOpen = null;
+    return false;
+  } catch (err) {
+    state.resultLayersOpen = null;
+    toast(`Cannot play the results: ${/** @type {any} */ (err).message || err}`, 'error');
     return false;
   }
 }

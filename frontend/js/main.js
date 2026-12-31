@@ -15,6 +15,7 @@ import { meters as loadMeters, details as loadDetails } from './core/meters.js';
 import { frameList, stepFrame, modelInfo, normalizeNav } from './core/frameIndex.js';
 import { reloadData, firstFrameOf, createRunPicker } from './core/reload.js';
 import { createNightMenu } from './tabs/ext/night_menu.js';
+import { createRunMenu } from './tabs/ext/run_menu.js';
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
 import { tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
@@ -196,7 +197,10 @@ async function boot() {
 
   // ---------------- top bar ----------------
   const topbar = $('topbar');
-  const runSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Run A', title: 'Run (A)' }));
+  // run A: a button that opens the run menu (tabs/ext/run_menu.js: search, kinds, play a night, delete); run B and the sequence are plain selects
+  const pickRun = createRunPicker({ data, store });      // known manifest: the frame is corrected in the same update; the latest pick wins
+  const nights = createNightMenu(ctx, () => { runMenu.invalidate(); syncFrames(); });
+  const runMenu = createRunMenu(ctx, { runs: () => runs, pick: (id) => { void pickRun(id); }, nights });
   const runBSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Run B', title: 'Run B for comparison' }));
   const seqSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Sequence' }));
   const slider = /** @type {HTMLInputElement} */ (h('input', { type: 'range', class: 'range frame-slider', min: '0', max: '0', step: '1', value: '0', 'aria-label': 'Frame' }));
@@ -249,7 +253,7 @@ async function boot() {
     visited.addEventListener('currententrychange', syncVisited);
     syncVisited();
   }
-  const runField = h('label', { class: 'field run-field' }, h('span', { class: 'fb-label' }, 'run'), runSel);
+  const runField = h('div', { class: 'field run-field' }, h('span', { class: 'fb-label', 'aria-hidden': 'true' }, 'run'), runMenu.button);
   topbar.append(
     h('div', { class: 'brand', title: `GT Observability Workbench${version ? ` ${version} (${code.running_commit})` : ''}` }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, single ? tabDef(single).label : 'Observability Workbench'), version ? h('span', { class: 'brand-ver' }, version) : null),
     h('span', { class: 'page-nav', role: 'group', 'aria-label': 'Pages visited' }, backBtn, forwardBtn),
@@ -299,7 +303,7 @@ async function boot() {
   /** Hide the frame controls on a tab without a frame, and everywhere while there is no capture (css/layout.css, data-no-frames). */
   const syncFrames = () => {
     document.documentElement.toggleAttribute('data-no-frames', !usesFrames(store.getState().tab) || runs.length === 0);
-    runField.hidden = runs.length === 0;
+    runField.hidden = runs.length === 0 && nights.list().length === 0;     // a night can be played and deleted without a capture
   };
   /** @type {any} */
   let manifest = null;
@@ -321,13 +325,6 @@ async function boot() {
     if (fl.length) store.set({ frame: where === 'first' ? fl[0] : fl[fl.length - 1] });
   };
 
-  const pickRun = createRunPicker({ data, store });      // known manifest: the frame is corrected in the same update; the latest pick wins
-  const nights = createNightMenu(ctx, () => updateTopbar());
-  runSel.addEventListener('change', () => {
-    if (nights.open(runSel.value)) runSel.value = store.getState().run || '';      // the run on screen stays
-    else pickRun(runSel.value || null);
-  });
-  runSel.addEventListener('pointerenter', () => { void nights.refresh(); });       // a night that ended meanwhile
   runBSel.addEventListener('change', () => store.set({ runB: runBSel.value || null }));
   seqSel.addEventListener('change', () => store.set({ seq: seqSel.value || null }));
   /** Sequence by position: -1 / +1 = previous / next (wraps), 0 = a random other one. @param {number} d */
@@ -399,10 +396,7 @@ async function boot() {
       if (r.source_kind === 'original') return { value: r.run_id, label: `Original data · ${r.run_id.replace(/^original\./, '')} (read only)` };
       return { value: r.run_id, label: r.error ? `${r.run_id} (invalid manifest)` : (cfg ? `${r.run_id} — ${cfg}` : r.run_id) + radarKLabel(r), disabled: !!r.error };
     });
-    const night = nights.options();
-    const isData = (/** @type {{value: string}} */ o) => o.value.startsWith('original.');
-    const grouped = !night.length ? runOpts : [...night, ...runOpts.filter(isData).map((o) => ({ ...o, group: 'Original data' })), ...runOpts.filter((o) => !isData(o)).map((o) => ({ ...o, group: 'Captures of a few sequences' }))];
-    fillSelect(runSel, grouped.length ? grouped : [{ value: '', label: 'no runs' }], s.run);
+    runMenu.update();
     fillSelect(runBSel, [{ value: '', label: '—' }, ...runOpts.filter((o) => o.value !== s.run)], s.runB);
     const seqs = manifest ? (manifest.sequences || []).map((/** @type {any} */ x, /** @type {number} */ i) => ({ value: x.id, label: `#${i + 1} ${x.name ? `${x.id} · ${x.name}` : x.id}` })) : [];
     fillSelect(seqSel, seqs.length ? seqs : [{ value: '', label: '—' }], s.seq);
@@ -410,7 +404,7 @@ async function boot() {
     shaCopyBtn.hidden = !(cq && cq.split_sha);
     shaCopyBtn.title = cq && cq.split_sha ? `Copy the dataset split SHA of this sequence (${cq.split_sha}): paste it into Evaluate a checkpoint > Split SHA` : '';
     // the compact top bar cuts long names: the full one on hover
-    for (const [sel, what] of /** @type {[HTMLSelectElement, string][]} */ ([[runSel, 'Run (A)'], [runBSel, 'Run B'], [seqSel, 'Sequence']])) {
+    for (const [sel, what] of /** @type {[HTMLSelectElement, string][]} */ ([[runBSel, 'Run B'], [seqSel, 'Sequence']])) {
       const o = sel.selectedOptions && sel.selectedOptions[0];
       sel.title = o && o.textContent ? `${what}: ${o.textContent}` : what;
     }
@@ -964,9 +958,12 @@ async function boot() {
   // ---------------- toasts ----------------
   const toasts = $('toasts');
   bus.on('toast', (/** @type {any} */ t) => {
-    const el = h('div', { class: `toast toast-${t.kind || 'info'}`, role: t.kind === 'error' ? 'alert' : 'status' }, t.message);
+    // {action: {label, run}}: one button in the toast (Undo of a delete); it stays longer so that it can be reached
+    const act = t.action && typeof t.action.run === 'function' ? t.action : null;
+    const el = h('div', { class: `toast toast-${t.kind || 'info'}`, role: t.kind === 'error' ? 'alert' : 'status' }, t.message,
+      act ? h('button', { class: 'toast-action', type: 'button', onclick: () => { el.remove(); act.run(); } }, act.label || 'Undo') : null);
     toasts.append(el);
-    setTimeout(() => el.remove(), t.kind === 'error' ? 7000 : 3500);
+    setTimeout(() => el.remove(), act ? 12000 : t.kind === 'error' ? 7000 : 3500);
   });
 
   // Run Control (tabs/ext/launcher.js): a finished export appears in the run selector without a reload;
