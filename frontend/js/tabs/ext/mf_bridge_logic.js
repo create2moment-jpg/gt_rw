@@ -194,6 +194,83 @@ export function fileGroups(files) {
   return groups;
 }
 
+/** Is this the config of a step itself: ``.../summaries/<folder>/composed_config.yaml``? @param {any} f */
+const directConfig = (f) => /(^|\/)summaries\/[^/]+\/composed_config\.yaml$/.test(String(f.path).replace(/\\/g, '/'));
+/** The summaries folder a config lies in ("train", "evaluate_torch_offline"), else ''. @param {any} f */
+const summaryFolder = (f) => { const p = String(f.path).replace(/\\/g, '/').split('/'); return p.length > 1 ? p[p.length - 2] : ''; };
+/** The run id part of a file address ``<run id>::<path>``, '' when there is none. @param {any} f */
+const refRun = (f) => { const r = String(f.ref || ''); const i = r.indexOf('::'); return i > 0 ? r.slice(0, i) : ''; };
+
+/** Is a config of this summaries folder the kind this stage writes ("train" in "pretrain" and "train_finetune", "evaluate_torch_offline" in "evaluate_torch")? @param {any} f */
+const ownKind = (f) => { const k = summaryFolder(f).split('_')[0].slice(0, 4).toLowerCase(); return !!k && String(f.stage || '').toLowerCase().includes(k); };
+
+/**
+ * The composed configs a run really has, apart from the copies its listing repeats. Within a stage the config directly in
+ * ``.../summaries/<folder>/composed_config.yaml`` is preferred. The same path in several stages is a copy where the folder belongs to another
+ * stage (the training config in the evaluation), or where the stage also has a config of its own. "pretrain" and "train_finetune" both write
+ * summaries/train: both are real. The same stage and path under another run id (the text before ``::`` in ``ref``) is a repeated step: both are real.
+ * Nothing is dropped: ``others`` stays reachable under "All files".
+ * @param {any[]} files the list route's ``files`` @returns {{main: any[], others: any[]}}
+ */
+export function mainConfigs(files) {
+  /** @type {any[]} */ const main = [];
+  /** @type {any[]} */ const others = [];
+  /** @type {Set<string>} */ const earlier = new Set();
+  const groups = fileGroups(files);
+  for (const g of groups) {
+    const elsewhere = (/** @type {any} */ f) => groups.flatMap((x) => (x === g ? [] : x.configs.filter((c) => c.path === f.path)));
+    const direct = g.configs.filter(directConfig);
+    const pool = direct.length ? direct : g.configs;
+    const hasOwn = pool.some((f) => ownKind(f) && !elsewhere(f).length);
+    const copy = (/** @type {any} */ f) => {
+      const twins = elsewhere(f);
+      if (!twins.length) return false;
+      if (ownKind(f)) return hasOwn && twins.some(ownKind);
+      return hasOwn || twins.some(ownKind) || earlier.has(String(f.path));
+    };
+    for (const f of g.configs) (pool.includes(f) && !copy(f) ? main : others).push(f);
+    for (const f of g.configs) earlier.add(String(f.path));
+  }
+  return { main, others };
+}
+
+/**
+ * The name of a config in the "Configs" list: its stage, and what tells it from the other configs of that stage when there are several (the
+ * summaries folder, else the last 6 characters of the run id).
+ * @param {any} f @param {any[]} main ``mainConfigs(files).main`` @returns {string}
+ */
+export function configLabel(f, main) {
+  const stage = String(f.stage || '');
+  const same = main.filter((x) => String(x.stage || '') === stage);
+  let extra = '';
+  if (same.length > 1) {
+    const folders = new Set(same.map(summaryFolder));
+    extra = folders.size === same.length ? summaryFolder(f) : [folders.size > 1 ? summaryFolder(f) : '', refRun(f).slice(-6)].filter(Boolean).join(' · ');
+  }
+  return `${[stage, extra].filter(Boolean).join(' · ')}${stage || extra ? ' · ' : ''}composed_config.yaml`;
+}
+
+/**
+ * The downloaded configs of a run by the same rule as ``mainConfigs`` (several downloaded stages can each hold a copy): ``main`` with a ``label``
+ * that tells two configs of the same name apart by their stage, and the copies in ``others``.
+ * @param {any[]} configs the runs route's ``configs`` @returns {{main: {name: string, label: string, path: string}[], others: {name: string, label: string, path: string}[]}}
+ */
+export function localConfigs(configs) {
+  const rows = (Array.isArray(configs) ? configs : []).map((/** @type {any} */ c) => {
+    const rel = String(c.rel_path || '').replace(/\\/g, '/');
+    const stage = typeof c.stage === 'string' && c.stage ? c.stage : parseCkptName(rel).stage;
+    const inStage = stage && rel.startsWith(`stages/${stage}/`) ? rel.slice(stage.length + 8) : stage && rel.startsWith(`${stage}/`) ? rel.slice(stage.length + 1) : rel;
+    return { c, f: { path: inStage || `${c.name}/composed_config.yaml`, stage, ref: '' } };
+  });
+  const split = mainConfigs(rows.map((r) => r.f));
+  const out = (/** @type {any[]} */ fs) => fs.map((f) => {
+    const r = /** @type {{c: any, f: any}} */ (rows.find((x) => x.f === f));
+    const twice = split.main.filter((x) => (rows.find((y) => y.f === x) || r).c.name === r.c.name).length > 1;
+    return { name: String(r.c.name), label: twice && f.stage ? `${r.c.name} (${f.stage})` : String(r.c.name), path: String(r.c.run_path || r.c.path) };
+  });
+  return { main: out(split.main), others: out(split.others) };
+}
+
 /**
  * What a recompute needs, preselected: ``last.ckpt`` (else the highest step) of the training stage and that stage's ``composed_config.yaml``.
  * @param {any[]} files @returns {{refs: string[], note: string}}
@@ -210,8 +287,10 @@ export function defaultFileSelection(files) {
     refs.push(String(ck.ref));
     said.push(parseCkptName(ck.path).name === 'last.ckpt' ? 'last.ckpt' : `${parseCkptName(ck.path).name} (no last.ckpt)`);
   }
-  const cg = groups.find((x) => x.configs.length && train(x)) || (g && g.configs.length ? g : null);
-  const cfg = cg ? cg.configs.find((/** @type {any} */ f) => /\/train\//.test(`/${f.path}`)) || cg.configs[0] : null;
+  const main = mainConfigs(files).main;                                    // never a copy that another stage repeats
+  const of = (/** @type {any} */ x) => main.filter((f) => String(f.stage || '') === x.stage);
+  const cg = groups.find((x) => of(x).length && train(x)) || (g && of(g).length ? g : null);
+  const cfg = cg ? of(cg).find((/** @type {any} */ f) => /\/train\//.test(`/${f.path}`)) || of(cg)[0] : null;
   if (cfg) { refs.push(String(cfg.ref)); said.push('the training composed_config.yaml'); }
   return { refs, note: refs.length ? `Preselected: ${said.join(' and ')} (a recompute needs both).` : 'No checkpoint or composed config in this run: tick what you want.' };
 }
@@ -312,7 +391,8 @@ function rowOf(r) {
     checkpoint: r.checkpoint ? `${String(r.checkpoint.rel_path).split('/').pop()} (${sizeText(r.checkpoint.size)})` : 'none',
     checkpointPath: r.checkpoint ? String(r.checkpoint.path) : '',
     checkpointShown: r.checkpoint ? String(r.checkpoint.run_path || r.checkpoint.path) : '',
-    configs: (r.configs || []).map((/** @type {any} */ c) => ({ name: String(c.name), path: String(c.run_path || c.path) })),
+    configs: localConfigs(r.configs).main,
+    moreConfigs: localConfigs(r.configs).others,
     updated: String(r.updated_at || '').slice(0, 16).replace('T', ' '),
     canUse: !!r.checkpoint,
   };
@@ -397,8 +477,8 @@ export function relevantLine(job) {
  * @param {number | null} code @param {string} firstLine the first log line
  */
 export function exitCodeText(code, firstLine) {
-  if (code === 127) return `The program or its Python interpreter could not be started${firstLine ? `: ${firstLine}` : ''}; pick another environment above.`;
-  if (code === 126) return 'The program is not executable (permissions, or a script whose interpreter cannot be run); pick another environment above.';
+  if (code === 127) return `The program or its Python interpreter could not be started${firstLine ? `: ${firstLine}` : ''}; choose another Python environment in Model Forensic's Setup.`;
+  if (code === 126) return 'The program is not executable (permissions, or a script whose interpreter cannot be run); choose another Python environment in Model Forensic\'s Setup.';
   return '';
 }
 
@@ -419,7 +499,7 @@ export function failureHint(job) {
     return { kind: 'files', text: 'The bridge may be looking in another download folder than Model Forensic writes to. Check the download folder in Setup.', path: '' };
   }
   if (job.state === 'timeout') return { kind: 'timeout', text: 'The time limit was reached. Raise "Download time limit" in Settings and download again: it resumes.', path: '' };
-  if (/could not start Model Forensic/.test(err)) return { kind: 'start', text: 'The program cannot be started. Pick another command in Setup and press Test.', path: '' };
+  if (/could not start Model Forensic/.test(err)) return { kind: 'start', text: 'The program cannot be started. Choose another Python environment in Setup and press Test.', path: '' };
   const log = Array.isArray(job.log) ? job.log.join('\n') : '';
   if (/(authenticat|credential|az login|not logged in|unauthori[sz]ed|\b401\b|\b403\b|AADSTS)/i.test(`${err}\n${log}`)) {
     return { kind: 'auth', text: 'Azure sign-in looks missing or expired. This one needs a shell: run "az login" in the terminal where the Model Forensic environment is active, then press "Check Azure sign-in".', path: '' };
@@ -499,3 +579,167 @@ export function runList(runsDoc, searchDoc, text) {
   return { local, remote, open: typed && !runIdProblem(typed) && !known ? typed : '' };
 }
 
+// ------------------------------------------------------------------ page state, paths and the three Python environments (worklog/mf_page_design.md)
+
+/** @typedef {'off' | 'no_folder' | 'no_program' | 'broken' | 'confirm' | 'ready' | 'unknown'} MfState */
+
+/** @type {Record<string, {label: string, kind: string, text: string, fix: '' | 'setup' | 'settings' | 'confirm'}>} */
+const STATES = {
+  off: { label: 'off', kind: 'off', text: 'Model Forensic is switched off in Settings.', fix: 'settings' },
+  no_folder: { label: 'not set up', kind: 'warn', text: 'Model Forensic was not found. Choose its folder.', fix: 'setup' },
+  no_program: { label: 'not set up', kind: 'warn', text: 'No Python environment can start Model Forensic. Choose one.', fix: 'setup' },
+  broken: { label: 'not working', kind: 'err', text: 'The chosen Python environment cannot start Model Forensic. Choose another one.', fix: 'setup' },
+  confirm: { label: 'needs confirming', kind: 'warn', text: 'Confirm the program once before it may run.', fix: 'confirm' },
+  ready: { label: 'ready', kind: 'ok', text: '', fix: '' },
+  unknown: { label: 'no answer', kind: 'warn', text: 'No answer from the backend.', fix: '' },
+};
+
+/**
+ * What the badge of the tab says: the backend's ``state`` (never ``available``); an older backend without it is read from its old fields.
+ * @param {any} st the status answer
+ * @returns {{state: MfState, label: string, kind: string, text: string, fix: '' | 'setup' | 'settings' | 'confirm', ready: boolean}}
+ */
+export function stateView(st) {
+  /** @type {MfState} */ let state = 'unknown';
+  if (st && typeof st === 'object') {
+    if (typeof st.state === 'string' && st.state in STATES && st.state !== 'unknown') state = /** @type {MfState} */ (st.state);
+    else if (st.enabled === false) state = 'off';
+    else if (!st.found && !st.available) state = 'no_folder';
+    else if (!st.runnable) state = Array.isArray(st.command) && st.command.length ? 'broken' : 'no_program';
+    else if (confirmNeeded(st)) state = 'confirm';
+    else state = 'ready';
+  }
+  const v = STATES[state];
+  const said = st && typeof st.state_text === 'string' && st.state_text.trim() ? st.state_text.trim() : '';
+  return { state, label: v.label, kind: v.kind, text: said || v.text, fix: v.fix, ready: state === 'ready' };
+}
+
+/** The view-only notice in two parts: what it means, and the shell step that lifts it. null when launching is allowed. @param {any} st */
+export function lanParts(st) {
+  if (!st || st.launch_allowed !== false) return null;
+  return { text: `View only: the workbench listens on ${st.bind_host || 'a non-loopback address'}, so setup and downloads are off.`,
+    fix: 'Any machine that can reach it could start programs. This needs the shell once: restart the backend bound to 127.0.0.1 and reach it through an SSH tunnel, or start it with GTWB_ALLOW_LAUNCH=1 if you trust the network.' };
+}
+
+/** Why nothing can be started, as the short line the lower parts of the page show ('' when it can). The reason itself is in the one notice. @param {any} st */
+export function blockedText(st) {
+  if (lanParts(st)) return 'Not available: view only.';
+  const v = stateView(st);
+  if (v.ready) return '';
+  if (v.state === 'confirm') return 'Not available until the program is confirmed.';
+  if (v.state === 'off') return 'Not available: Model Forensic is switched off.';
+  if (v.state === 'no_folder') return 'Not available until Model Forensic is set up.';
+  if (v.state === 'unknown') return 'Not available: no answer from the backend.';
+  return 'Not available until a Python environment can start Model Forensic.';
+}
+
+/**
+ * The one notice of the page, by priority: view only, then confirm, then the state problem, then a left-over download. In the Setup view the state
+ * problem is not a notice: the card that fixes it says it.
+ * @param {any} st @param {boolean} inSetup @returns {'' | 'lan' | 'confirm' | 'state' | 'orphan'}
+ */
+export function noticeKind(st, inSetup) {
+  if (!st) return '';
+  if (lanParts(st)) return 'lan';
+  const v = stateView(st);
+  if (v.state === 'confirm' && confirmNeeded(st)) return 'confirm';
+  if (!v.ready && v.state !== 'confirm' && !(inSetup && v.fix === 'setup')) return 'state';
+  return orphanView(st) ? 'orphan' : '';
+}
+
+/**
+ * A path short enough for one line: relative to a named folder when it lies in one ("downloads/runs/x/last.ckpt"), else with its middle folders
+ * replaced by "…". The last part (the file name) always stays. The full path belongs on hover and behind Copy.
+ * @param {any} path @param {{roots?: {name: string, path: any}[], max?: number}} [o] @returns {string}
+ */
+export function shortPath(path, o = {}) {
+  const full = String(path || '');
+  const max = Math.max(12, o.max || 56);
+  const norm = (/** @type {string} */ x) => x.replace(/\\/g, '/').replace(/\/+$/, '');
+  const win = /^[A-Za-z]:|^\\\\/.test(full);
+  const same = (/** @type {string} */ x) => (win ? x.toLowerCase() : x);
+  let rest = norm(full);
+  let head = '';
+  const roots = (o.roots || []).map((r) => ({ name: r.name, path: norm(String(r.path || '')) })).filter((r) => r.path.length > 1).sort((a, b) => b.path.length - a.path.length);
+  for (const r of roots) {
+    if (same(rest) === same(r.path) || same(rest).startsWith(`${same(r.path)}/`)) { head = r.name; rest = rest.slice(r.path.length); break; }
+  }
+  const whole = head ? head + rest : rest || full;
+  if (whole.length <= max) return whole;
+  const segs = rest.split('/').filter(Boolean);
+  if (!head) head = (rest.startsWith('/') ? '/' : '') + (segs.shift() || '');
+  /** @type {string[]} */ let tail = [];
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const next = [segs[i], ...tail];
+    if (tail.length && `${head}/…/${next.join('/')}`.length > max) break;
+    tail = next;
+  }
+  const out = tail.length === segs.length ? `${head}/${tail.join('/')}` : `${head}/…/${tail.join('/')}`;
+  if (out.length <= max) return out;
+  const keep = Math.ceil((max - 1) * 0.6);                      // one very long name: cut its middle, keep the end
+  return `${out.slice(0, max - 1 - keep)}…${out.slice(out.length - keep)}`;
+}
+
+/** The folders a path of this tab is shown relative to. @param {any} st the status answer */
+export function pathRoots(st) {
+  const s = st || {};
+  return [{ name: 'downloads', path: s.cache_dir }, { name: 'checkpoints', path: s.checkpoint_dir }, { name: 'Model Forensic', path: s.path }].filter((r) => typeof r.path === 'string' && r.path);
+}
+
+/** @typedef {{id: 'folder' | 'root' | 'custom', title: string, path: string, state: 'ready' | 'packages' | 'broken' | 'missing' | 'unset', detail: string, missing: string[], fix: string, selected: boolean, automatic: boolean, commandId: string, program: string}} EnvRow */
+
+const ENV_IDS = /** @type {const} */ (['folder', 'root', 'custom']);
+/** @type {Record<string, string>} */
+const ENV_TITLES = { folder: 'Model Forensic folder', root: 'Project root', custom: 'Another environment' };
+const ENV_STATES = ['ready', 'packages', 'broken', 'missing', 'unset'];
+
+/** An environment row of an older backend (no ``environments``), read from its candidates. @param {string} id @param {any} setup @param {ReturnType<typeof commandRows>} cands */
+function envFromCandidates(id, setup, cands) {
+  const typed = setup && setup.local && typeof setup.local.venv === 'string' ? setup.local.venv : '';
+  const c = id === 'folder' ? cands.find((x) => x.id === 'folder_venv' && x.exists) || cands.find((x) => x.id === 'backend_venv' && x.exists) || cands.find((x) => x.id === 'folder_venv')
+    : id === 'root' ? cands.find((x) => x.id.startsWith('parent_venv') && x.exists)
+      : undefined;
+  if (id === 'custom') {
+    const own = typed && !cands.some((x) => x.venv === typed && (x.id === 'folder_venv' || x.id.startsWith('parent_venv'))) ? typed : '';      // one of the two rows above already: not a third one
+    return { path: own, state: !own ? 'unset' : setup.venv_problem ? 'broken' : 'ready', detail: own ? String(setup.venv_problem || '') : '', selected: !!own && cands.some((x) => x.venv === own && x.selected) };
+  }
+  if (!c) return { state: 'missing' };
+  return { path: c.venv || c.program, state: !c.exists ? 'missing' : c.broken ? 'broken' : 'ready', detail: c.broken, command_id: c.exists && !c.broken ? c.id : '', selected: c.selected };
+}
+
+/**
+ * The three Python environments of the Setup view, always in this order: Model Forensic folder, project root, another one.
+ * @param {any} setup the setup answer @returns {EnvRow[]}
+ */
+export function environmentRows(setup) {
+  const given = setup && Array.isArray(setup.environments) && setup.environments.length ? setup.environments : null;
+  const cands = commandRows(setup);
+  return ENV_IDS.map((id) => {
+    const r = (given ? given.find((/** @type {any} */ x) => x && x.id === id) : envFromCandidates(id, setup || {}, cands)) || {};
+    const commandId = String(r.command_id || '');
+    const cand = cands.find((c) => c.id === commandId);
+    return { id, title: String(r.title || ENV_TITLES[id]), path: String(r.path || ''), state: ENV_STATES.includes(r.state) ? r.state : id === 'custom' ? 'unset' : 'missing', detail: String(r.detail || ''),
+      missing: Array.isArray(r.missing) ? r.missing.map(String) : [], fix: String(r.fix || ''), selected: !!r.selected, automatic: !!r.automatic, commandId, program: cand ? cand.program : '' };
+  });
+}
+
+/** The state of an environment in one or two words. @param {EnvRow} row @returns {{word: string, kind: string}} kind: a badge kind */
+export function envStateView(row) {
+  if (row.state === 'ready') return { word: 'ready', kind: 'tp' };
+  if (row.state === 'packages') return { word: row.missing.length ? `missing ${row.missing.slice(0, 3).join(', ')}${row.missing.length > 3 ? ` +${row.missing.length - 3}` : ''}` : 'packages missing', kind: 'warn' };
+  if (row.state === 'broken') return { word: 'broken', kind: 'fp' };
+  return { word: row.state === 'unset' ? 'not chosen' : 'not found', kind: 'neutral' };
+}
+
+/** What to POST to use an environment, null when it cannot be used: a row id (folder, root) or a folder path (custom); never a command. @param {EnvRow} row @returns {{command_id: string} | {venv: string} | null} */
+export function envChoice(row) {
+  if (row.id === 'custom') return row.path && row.state === 'ready' ? { venv: row.path } : null;
+  return row.commandId ? { command_id: row.commandId } : null;
+}
+
+/** Programs the backend found that are none of the three environments (the PATH, $VIRTUAL_ENV, another parent folder): listed under Advanced. @param {any} setup */
+export function otherPrograms(setup) {
+  const rows = environmentRows(setup);
+  const norm = (/** @type {string} */ x) => x.replace(/\\/g, '/').replace(/\/+$/, '');
+  return commandRows(setup).filter((c) => !rows.some((r) => (r.commandId && r.commandId === c.id) || (r.path && c.venv && norm(r.path) === norm(c.venv))));
+}

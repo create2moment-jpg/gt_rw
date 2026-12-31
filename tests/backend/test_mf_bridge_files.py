@@ -2,6 +2,7 @@
 is too old for either. Fake ``mf`` only (tests/backend/mf_bridge_helpers.py)."""
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -80,6 +81,23 @@ def test_the_list_parser_never_trusts_the_shape():
     assert job.state == "done" and job.capture is None                                    # the raw answer is not kept
     assert r.listing("ws1:r1") == {"run": "ws1:r1", "files": [{"path": "c.ckpt", "ref": "x::c.ckpt", "stage": "", "size": None, "kind": "other", "cached": False}],
                                     "total": 9, "truncated": True}
+
+
+def test_a_file_that_is_listed_twice_is_one_file():
+    r = RN.Runner()
+    job = RN.Job("ws1:r1", "list", ("list",), 60)
+    cfg = "stage_output/summaries/train/composed_config.yaml"
+    job.capture = [json.dumps({"files": [{"path": cfg, "ref": f"x::{cfg}", "stage": "train", "size": None, "cached": False},
+                                         {"path": cfg, "ref": f"x::{cfg}", "stage": "train", "size": 24, "cached": True},
+                                         {"path": cfg, "ref": f"y::{cfg}", "stage": "evaluate_torch", "size": 25}], "total": 3}) + "\n"]
+
+    class B:
+        argv = ("mf",)
+    r._finish_list(job, B())  # type: ignore[arg-type]
+    got = r.listing("ws1:r1")
+    assert got is not None
+    assert [(f["ref"], f["size"], f["cached"]) for f in got["files"]] == [(f"x::{cfg}", 24, True), (f"y::{cfg}", 25, False)]
+    assert got["total"] == 2 and job.result == {"listed": 2, "total": 2, "truncated": False}
 
 
 # ------------------------------------------------------------------------------------------------ download chosen files

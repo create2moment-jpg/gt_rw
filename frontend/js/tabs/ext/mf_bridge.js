@@ -2,18 +2,21 @@
 /**
  * Model Forensic tab (backend ext/mf_bridge.py, features/mf_bridge.md): find an Azure ML run, fetch only what a recompute needs (last.ckpt and the
  * training composed_config.yaml) with the user's Model Forensic tool, then put the checkpoint into Run Control ("Use for recompute"). An optional
- * add-on: the nav entry is hidden until the backend reports Model Forensic as found (registry.js `probe`).
+ * add-on: the nav entry is hidden until the backend reports it as switched on (registry.js `probe`).
  *
- * Layout: a header (status, Azure sign-in, Setup) and one activity strip (the running or last job); below it a run list (downloaded runs and Model
- * Forensic's run index, one search box) next to the selected run (what is on this machine, how to get files). Nothing is downloaded until the owner
- * fetches the run's file list, chooses the checkpoint (last.ckpt preselected) and configs, then presses Download. Built with DOM nodes and text nodes only (no markup strings). Pure logic:
- * mf_bridge_logic.js; client: mf_bridge_api.js.
+ * Layout (worklog/mf_page_design.md): a title row with the state of the tool, at most one notice (what is in the way and the button that fixes it),
+ * one activity line (the running or last job), then one of two views: Runs (the run list next to the selected run: what is on this machine, and how
+ * to get files) or Setup (mf_bridge_setup.js). Nothing is downloaded until the owner fetches the run's file list and presses Download. Paths are
+ * shown short, in full on hover and with Copy. Built with DOM nodes and text nodes only (no markup strings). Pure logic: mf_bridge_logic.js;
+ * building blocks: mf_bridge_parts.js; client: mf_bridge_api.js.
  */
 import { h, clear, isAbortError } from '../../core/util.js';
-import { card, empty, errorBox, loading, badge, toast } from '../../components/ui.js';
+import { empty, errorBox, loading, badge, toast } from '../../components/ui.js';
+import { attachFullText } from '../../components/fullText.js';
 import { MfBridgeApi } from './mf_bridge_api.js';
-import { MAX_FILE_PICKS, sizeOf, applyPathToLauncher, applyToLauncher, chosenPath, ckptLabel, confirmNeeded, defaultFileSelection, failureHint, fileGroups, fileLabel, jobView, lanView, logText, orphanView, otherFolderHint, pickedSummary, retryTarget, runIdProblem, runKey, runList, runRows, sameRun, singleFileBlocked, statusView, wantedCkpt, ckptToExport } from './mf_bridge_logic.js';
-import { setupCard } from './mf_bridge_setup.js';
+import { MAX_FILE_PICKS, sizeOf, applyPathToLauncher, applyToLauncher, blockedText, chosenPath, ckptLabel, confirmNeeded, defaultFileSelection, failureHint, fileGroups, fileLabel, jobView, lanParts, logText, noticeKind, orphanView, otherFolderHint, pathRoots, pickedSummary, retryTarget, mainConfigs, configLabel, runIdProblem, runKey, runList, runRows, sameRun, singleFileBlocked, stateView, wantedCkpt, ckptToExport, exitCodeOf } from './mf_bridge_logic.js';
+import { fold, notice, panel, pathEl, row } from './mf_bridge_parts.js';
+import { setupView } from './mf_bridge_setup.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 
@@ -53,84 +56,117 @@ export function mount(root, ctx) {
 
   const body = h('div', { class: 'mfb-main' });
   root.append(h('div', { class: 'tab mfb-tab' }, h('div', { class: 'tab-body tab-scroll' }, body)));
+  const noFullText = attachFullText(root);            // shortened paths in full, on hover and on keyboard focus
 
   const stopTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
-  const blockedReason = () => lanView(status) || (confirmNeeded(status) ? 'Confirm the program first (above).' : '') || (status && !status.runnable ? String(status.reason || 'Model Forensic cannot be started') : '');
+  /** '' when a program may be started, else the short "Not available until …" line. */
+  const blockedReason = () => blockedText(status);
   const busy = () => jobView(job).active;
   const err = (/** @type {any} */ e) => (e instanceof Error ? e.message : String(e));
+  const roots = () => pathRoots(status);
+  /** Is the Setup view shown? Without a Model Forensic folder there is nothing else to show. */
+  const inSetup = () => !!status && status.enabled !== false && (!status.available || !!ts.setupOpen);
+  const openSetup = () => { ts.setupOpen = true; renderMain(); };
 
-  // ------------------------------------------------------------------ header: status, alerts, actions
+  // ------------------------------------------------------------------ title row and the one notice
+  /** @param {string} label @param {() => void} fn @param {Record<string, any>} [x] */
+  const btn = (label, fn, x = {}) => h('button', { type: 'button', ...x, class: `btn btn-sm ${x.class || ''}`, onclick: fn }, label);
+
+  function noticeEl() {
+    const kind = noticeKind(status, inSetup());
+    if (kind === 'lan') {
+      const lan = /** @type {{text: string, fix: string}} */ (lanParts(status));
+      return notice('warn', 'lan', h('span', null, lan.text), fold('How to allow it', {}, h('div', { class: 'mfb-quiet' }, lan.fix)));
+    }
+    if (kind === 'confirm') {
+      return notice('warn', 'confirm', h('span', null, 'The program has to be allowed once. It would run as you, from this full path:'), h('div', { class: 'mono mfb-fullpath' }, confirmNeeded(status)),
+        h('div', { class: 'mfb-actions' }, btn('Confirm and allow', async () => { try { await api.confirm(); note = ''; } catch (e) { note = err(e); } await refreshStatus(); renderMain(); }, { class: 'btn-primary' })));
+    }
+    if (kind === 'state') {
+      const v = stateView(status);
+      return notice(v.kind === 'err' ? 'err' : 'warn', 'state-problem', h('span', null, v.text),
+        v.fix === 'setup' ? btn('Open setup', openSetup, { class: 'btn-primary' }) : v.fix === 'settings' ? btn('Open Settings', () => { ctx.navigate('settings'); }) : null);
+    }
+    if (kind === 'orphan') {
+      return notice('warn', 'orphan', h('span', null, orphanView(status)),
+        status.orphan ? btn('Kill it', async () => { try { await api.killOrphan(); } catch (e) { note = err(e); } start(); }) : null);
+    }
+    return null;
+  }
+
   const headerEl = () => {
-    const v = statusView(status);
-    const lan = lanView(status);
-    const el = h('section', { class: 'mfb-head', 'data-role': 'status' },
+    const v = stateView(status);
+    const lan = lanParts(status);
+    const setup = inSetup();
+    return h('section', { class: 'mfb-head', 'data-role': 'status' },
       h('div', { class: 'mfb-head-row' },
         h('div', { class: 'mfb-title' }, h('h2', null, 'Model Forensic'),
-          h('span', { class: `mfb-pill mfb-pill-${v.usable ? 'ok' : 'warn'}`, role: 'status', title: v.lines.join('\n') }, h('span', { class: 'mfb-dot' }), v.usable ? 'ready' : 'not available')),
+          h('span', { class: `mfb-pill mfb-pill-${lan ? 'warn' : v.kind}`, role: 'status', 'data-role': 'state', 'data-state': v.state }, h('span', { class: 'mfb-dot', 'aria-hidden': 'true' }), lan ? 'view only' : v.label),
+          status && status.version ? h('span', { class: 'mfb-quiet' }, `version ${status.version}`) : null),
         h('div', { class: 'mfb-head-actions' },
-          v.usable ? h('button', { class: 'btn btn-sm', disabled: busy() || !!blockedReason(), title: 'Runs "mf doctor --live": checks the Azure sign-in and access', onclick: () => { startDoctor(); } }, 'Check Azure sign-in') : null,
-          status && status.available ? h('button', { class: `btn btn-sm${ts.setupOpen ? ' active' : ''}`, 'aria-expanded': String(!!ts.setupOpen), onclick: () => { ts.setupOpen = !ts.setupOpen; renderMain(); if (ts.setupOpen) scrollToSetup(); } }, ts.setupOpen ? 'Close setup' : 'Open setup') : null,
-          h('button', { class: 'btn btn-ghost btn-sm', title: 'Look for Model Forensic again', onclick: () => { start(); } }, 'Check again'))),
-      h('div', { class: 'mfb-head-sub hint' }, v.headline, status && status.available ? ` Downloads go to ${status.cache_dir}.` : ''),
-      lan ? h('div', { class: 'mfb-alert', role: 'alert', 'data-role': 'lan' }, lan) : null,
-      confirmNeeded(status) && !lan ? h('div', { class: 'mfb-alert', role: 'alert', 'data-role': 'confirm' }, 'The program chosen in Setup has not been confirmed yet. It would run as you, from this full path: ', h('b', { class: 'mono' }, confirmNeeded(status)), ' ',
-        h('button', { class: 'btn btn-sm btn-primary', onclick: async () => { try { await api.confirm(); note = ''; } catch (e) { note = err(e); } await refreshStatus(); renderMain(); } }, 'Confirm and allow')) : null,
-      orphanView(status) ? h('div', { class: 'mfb-alert', role: 'alert' }, orphanView(status), ...(status && status.orphan ? [' ', h('button', { class: 'btn btn-sm', onclick: async () => { try { await api.killOrphan(); } catch (e) { note = err(e); } start(); } }, 'Kill it')] : [])) : null,
-      !status || !status.available ? h('div', { class: 'hint' }, ...v.lines.map((l) => h('div', null, l))) : null);
-    return el;
+          status && status.available ? btn('Check Azure sign-in', () => { startDoctor(); }, { disabled: busy() || !!blockedReason(), title: blockedReason() || 'Runs "mf doctor --live": checks the Azure sign-in and access' }) : null,
+          status && status.available ? btn(setup ? 'Done' : 'Setup', () => { ts.setupOpen = !ts.setupOpen; renderMain(); }, { class: setup ? 'btn-primary' : '', 'data-role': 'setup-toggle', 'aria-pressed': String(setup), title: setup ? 'Back to the runs' : 'Folder, Python environment, download and checkpoint folders' }) : null,
+          btn('Refresh', () => { start(); }, { class: 'btn-ghost', title: 'Look for Model Forensic again' }))),
+      noticeEl());
   };
 
-  // ------------------------------------------------------------------ activity strip: the running or last job
+  // ------------------------------------------------------------------ activity: the running or last job
   function activityInto(/** @type {HTMLElement} */ box) {
     clear(box);
-    if (!job) {
+    const quiet = !!job && job.finished && job.state === 'done' && job.steps && job.steps[0] === 'list';       // a fetched file list is its own result
+    if (!job || quiet) {
       box.hidden = !note;
       box.className = 'mfb-activity';
-      if (note) box.append(h('div', { class: 'mfb-alert', role: 'alert', 'data-role': 'note' }, note));
+      if (note) box.append(h('div', { class: 'mfb-jobline', role: 'alert', 'data-role': 'note' }, h('span', { class: 'mfb-jobtext' }, note), h('span', { class: 'mfb-grow' }), btn('Dismiss', () => { note = ''; drawJob(); }, { class: 'btn-ghost' })));
       return;
     }
     box.hidden = false;
     const jv = jobView(job);
     box.className = `mfb-activity mfb-activity-${jv.active ? 'run' : jv.kind}`;
-    const cancel = jv.active ? h('button', { class: 'btn btn-sm', onclick: async () => { try { job = await api.cancel(job.id); ts.job = job; drawJob(); } catch (e) { note = err(e); drawJob(); } } }, 'Cancel') : null;
-    const dismiss = !jv.active ? h('button', { class: 'btn btn-ghost btn-sm', title: 'Hide this job', onclick: () => { job = null; ts.job = null; note = ''; drawJob(); } }, 'Dismiss') : null;
-    box.append(h('div', { class: `mfb-jobline mfb-job-${jv.kind}`, role: 'status' }, jv.active ? h('span', { class: 'mfb-spin', 'aria-hidden': 'true' }) : badge(job.state, jv.kind), ' ', h('span', { class: 'mfb-jobtext' }, jv.text), h('span', { class: 'mfb-grow' }), cancel, dismiss));
+    const cancel = jv.active ? btn('Cancel', async () => { try { job = await api.cancel(job.id); ts.job = job; drawJob(); } catch (e) { note = err(e); drawJob(); } }) : null;
+    const dismiss = !jv.active ? btn('Dismiss', () => { job = null; ts.job = null; note = ''; drawJob(); }, { class: 'btn-ghost', title: 'Hide this job' }) : null;
+    box.append(h('div', { class: `mfb-jobline mfb-job-${jv.kind}`, role: 'status' }, jv.active ? h('span', { class: 'mfb-spin', 'aria-hidden': 'true' }) : badge(job.state, jv.kind), h('span', { class: 'mfb-jobtext' }, jv.text), h('span', { class: 'mfb-grow' }), cancel, dismiss));
     if (jv.active) box.append(h('div', { class: 'mfb-bar', 'aria-hidden': 'true' }, h('span')));
-    if (jv.error) box.append(h('div', { class: 'mfb-error', role: 'alert' }, jv.error));
     const ex = job.steps && job.steps[0] === 'export' && job.result && job.result.export;
     if (ex && ex.state === 'clash' && ts.exportReq) {
       const rq = ts.exportReq;
-      box.append(h('div', { class: 'mfb-alert', role: 'alert', 'data-role': 'clash' }, `A different file named ${ex.name} is already in the checkpoint folder (${ex.why}; ${sizeOf(ex.existing_size)} there, ${sizeOf(ex.size)} here). `,
-        h('button', { class: 'btn btn-sm btn-primary', onclick: () => { startExport(rq.run, rq.path, 'replace'); } }, 'Replace'), ' ',
-        h('button', { class: 'btn btn-sm', onclick: () => { startExport(rq.run, rq.path, 'keep'); } }, 'Keep both (suffix)'), ' ',
-        h('button', { class: 'btn btn-ghost btn-sm', onclick: () => { ts.exportReq = null; job = null; ts.job = null; drawJob(); } }, 'Cancel')));
+      box.append(h('div', { class: 'mfb-jobhint', role: 'alert', 'data-role': 'clash' }, h('span', null, `A different file named ${ex.name} is already in the checkpoint folder (${ex.why}; ${sizeOf(ex.existing_size)} there, ${sizeOf(ex.size)} here).`),
+        btn('Replace', () => { startExport(rq.run, rq.path, 'replace'); }, { class: 'btn-primary' }),
+        btn('Keep both', () => { startExport(rq.run, rq.path, 'keep'); }, { title: 'The new file gets a suffix' }),
+        btn('Cancel', () => { ts.exportReq = null; job = null; ts.job = null; drawJob(); }, { class: 'btn-ghost' })));
     }
+    // one sentence about a failure, with the one button that fixes it; the program's own words are in Output, once
     const rt = retryTarget(job);
-    if (rt) {
-      box.append(h('div', { class: 'hint', role: 'status' }, 'Some files did not arrive. Model Forensic skips what is already here, so running it again fetches only those. ',
-        h('button', { class: 'btn btn-sm btn-primary', 'data-role': 'retry', onclick: async () => {
-          try { job = rt.paths ? await api.downloadFiles(rt.run, rt.paths) : await api.start(rt.run, rt.profile); ts.job = job; note = ''; drawJob(); follow(); } catch (e) { note = err(e); drawJob(); }
-        } }, 'Retry failed files')));
-    }
     const fh = failureHint(job);
-    if (fh.kind) {
+    const envFail = fh.kind === 'env' || fh.kind === 'start';
+    if (rt) {
+      box.append(h('div', { class: 'mfb-jobhint', role: 'status' }, h('span', null, 'Some files did not arrive. Running it again fetches only those.'),
+        btn('Retry failed files', async () => {
+          try { job = rt.paths ? await api.downloadFiles(rt.run, rt.paths) : await api.start(rt.run, rt.profile); ts.job = job; note = ''; drawJob(); follow(); } catch (e) { note = err(e); drawJob(); }
+        }, { class: 'btn-primary', 'data-role': 'retry' })));
+    } else if (envFail) {
+      const code = exitCodeOf(job);
+      const said = noticeKind(status, inSetup()) === 'state' || inSetup();          // the notice or the Setup view says what to do: not twice
+      box.append(h('div', { class: 'mfb-jobhint', role: 'status', 'data-role': 'fail-hint' }, h('span', null, `The Python environment could not start Model Forensic${code === null ? '' : ` (exit code ${code})`}.`),
+        said ? null : btn('Choose environment', openSetup, { class: 'btn-primary' })));
+    } else if (fh.kind) {
       /** @type {Record<string, [string, () => void] | undefined>} */
       const fixes = {
-        cache: [`Use ${fh.path} as download folder`, async () => { try { await api.save({ cache_dir: fh.path }); note = `Download folder set to ${fh.path}. Start the download again (it resumes).`; await refreshStatus(); } catch (e) { note = err(e); } drawJob(); }],
-        files: ['Open setup', () => { ts.setupOpen = true; renderMain(); scrollToSetup(); }],
-        start: ['Open setup', () => { ts.setupOpen = true; renderMain(); scrollToSetup(); }],
-        env: ['Choose environment', () => { ts.setupOpen = true; renderMain(); scrollToSetup(); }],
+        cache: ['Use it as download folder', async () => { try { await api.save({ cache_dir: fh.path }); note = 'Download folder changed. Start the download again: it resumes.'; await refreshStatus(); } catch (e) { note = err(e); } drawJob(); }],
+        files: ['Open setup', openSetup],
         auth: ['Check Azure sign-in', () => { startDoctor(); }],
         timeout: ['Open Settings', () => { ctx.navigate('settings'); }],
       };
       const fx = fixes[fh.kind];
-      box.append(h('div', { class: 'hint', role: 'status' }, fh.text, ' ', fx ? h('button', { class: 'btn btn-sm', onclick: fx[1] }, fx[0]) : null));
-      if (fh.tail) box.append(h('pre', { class: 'mfb-log mono', 'data-role': 'fail-tail', tabindex: '0', 'aria-label': 'last lines of the output' }, fh.tail));
-    }
-    if (note) box.append(h('div', { class: 'hint', 'data-role': 'note' }, note));
-    const log = h('details', { class: 'mfb-logbox', open: jv.active || job.state === 'failed' || (job.steps && job.steps[0] && String(job.steps[0]).startsWith('doctor')) ? true : null },
-      h('summary', null, `Output (${job.log_total || 0} line(s))`), h('pre', { class: 'mfb-log mono', tabindex: '0', 'aria-label': 'Model Forensic output' }, logText(job) || '(no output yet)'));
-    box.append(log);
+      box.append(h('div', { class: 'mfb-jobhint', role: 'status', 'data-role': 'fail-hint' },
+        fh.kind === 'cache' ? h('span', { class: 'mfb-line' }, 'Model Forensic saved the files in another folder:', pathEl(fh.path, { max: 52, copy: false })) : h('span', null, fh.text),
+        fx ? btn(fx[0], fx[1], { class: 'btn-primary', 'data-role': 'fail-fix' }) : null));
+    } else if (jv.error) box.append(h('div', { class: 'mfb-jobhint mfb-bad', role: 'alert' }, jv.error));
+    if (note) box.append(h('div', { class: 'mfb-jobhint', 'data-role': 'note' }, note));
+    const doctor = job.steps && job.steps[0] && String(job.steps[0]).startsWith('doctor');
+    const log = h('pre', { class: `mfb-log mono${jv.active ? ' mfb-log-live' : ''}`, tabindex: '0', 'aria-label': 'Model Forensic output' }, logText(job) || '(no output yet)');
+    box.append(fold(`Output (${job.log_total || 0} line${job.log_total === 1 ? '' : 's'})`, { cls: 'mfb-logbox', role: 'output', open: jv.active || ((doctor || job.state === 'failed') && !rt && !fh.kind) }, log));
+    if (jv.active) log.scrollTop = log.scrollHeight;                    // a running job: the newest lines
   }
 
   function drawJob() {
@@ -155,38 +191,40 @@ export function mount(root, ctx) {
       search();
     });
     input.addEventListener('input', () => { ts.query = input.value; const at = input.selectionStart; drawList(); const again = /** @type {HTMLInputElement | null} */ (body.querySelector('.mfb-run')); if (again) { again.focus(); if (at !== null) again.setSelectionRange(at, at); } });
-    const off = !!blockedReason();
+    const blocked = blockedReason();
+    const off = !!blocked;
     pane.append(h('div', { class: 'mfb-search' }, input,
-      h('button', { class: 'btn btn-sm btn-primary', 'data-role': 'search', disabled: off || searching, title: 'Search Model Forensic\'s run index (mf search)', onclick: doSearch }, searching ? 'Searching…' : 'Search')));
-    if (problem) pane.append(h('div', { class: 'hint mfb-problem', role: 'alert' }, problem));
+      btn(searching ? 'Searching…' : 'Search', doSearch, { class: 'btn-primary', 'data-role': 'search', disabled: off || searching, title: blocked || 'Search the runs Model Forensic knows (mf search)' })));
     const item = (/** @type {any} */ r) => {
       const on = sameRun(ts.sel, r.key);
       return h('button', { class: `mfb-item${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), 'data-run': r.key, onclick: () => { select(r.key); } },
-        h('div', { class: 'mfb-item-top' }, h('span', { class: 'mfb-item-title mono' }, r.title),
+        h('div', { class: 'mfb-item-top' }, h('span', { class: 'mfb-item-title' }, r.title),
           r.status ? h('span', { class: `mfb-chip mfb-st-${r.status.toLowerCase()}` }, r.status.toLowerCase()) : null),
         h('div', { class: 'mfb-item-sub' }, [r.sub, r.created || r.updated, r.metric, r.user].filter(Boolean).join(' · ')),
         r.local ? h('div', { class: 'mfb-item-files' }, h('span', { class: `mfb-chip ${r.hasCkpt ? 'ok' : ''}` }, r.hasCkpt ? `✓ checkpoint${r.ckpts > 1 ? `s ${r.ckpts}` : ''}` : 'no checkpoint'),
           h('span', { class: `mfb-chip ${r.hasCfg ? 'ok' : ''}` }, r.hasCfg ? '✓ config' : 'no config')) : null);
     };
-    const list = h('div', { class: 'mfb-list', role: 'list' });
+    const list = h('div', { class: 'mfb-list' });
     if (L.open) list.append(h('button', { class: `mfb-item mfb-item-open${sameRun(ts.sel, L.open) ? ' on' : ''}`, type: 'button', 'data-run': L.open, onclick: () => { select(runKey(L.open, runsDoc)); } },
-      h('div', { class: 'mfb-item-top' }, h('span', { class: 'mfb-item-title mono' }, L.open)), h('div', { class: 'mfb-item-sub' }, 'Open this run id')));
-    list.append(h('div', { class: 'mfb-group' }, `On this machine (${L.local.length})`, h('button', { class: 'btn btn-ghost btn-xs', title: 'Read the download folder again', onclick: () => { loadRuns(); } }, 'Refresh')));
+      h('div', { class: 'mfb-item-top' }, h('span', { class: 'mfb-item-title' }, L.open)), h('div', { class: 'mfb-item-sub' }, 'Open this run id')));
+    list.append(h('div', { class: 'mfb-group' }, h('span', null, `On this machine (${L.local.length})`), btn('Refresh', () => { loadRuns(); }, { class: 'btn-ghost', title: 'Read the download folder again' })));
     if (!L.local.length) {
-      list.append(h('div', { class: 'mfb-none' }, runsDoc && runsDoc.runs && runsDoc.runs.length ? 'No downloaded run matches.' : 'Nothing downloaded yet.'));
+      list.append(h('div', { class: 'mfb-none' }, runsDoc && runsDoc.runs && runsDoc.runs.length ? 'No downloaded run matches.' : runsDoc ? 'Nothing downloaded yet.' : 'Reading the download folder…'));
       const other = otherFolderHint(status, runsDoc);
       if (other && !(runsDoc && runsDoc.runs && runsDoc.runs.length)) {
-        list.append(h('div', { class: 'mfb-alert', role: 'alert', 'data-role': 'other-folder' }, `${other.text} `,
-          h('button', { class: 'btn btn-sm btn-primary', onclick: async () => { try { await api.save({ cache_dir: other.clear ? '' : other.folder }); note = ''; await refreshStatus(); } catch (e) { note = err(e); } loadRuns(); } }, "Use MF's folder")));
+        list.append(h('div', { class: 'mfb-listnote', role: 'alert', 'data-role': 'other-folder' }, h('span', null, other.clear ? 'This folder holds no runs, but Model Forensic\'s own folder does:' : 'Model Forensic last saved its files in another folder:'),
+          pathEl(other.folder, { max: 40, copy: false }),
+          btn("Use MF's folder", async () => { try { await api.save({ cache_dir: other.clear ? '' : other.folder }); note = ''; await refreshStatus(); } catch (e) { note = err(e); } loadRuns(); }, { class: 'btn-primary' })));
       }
     }
     for (const r of L.local) list.append(item(r));
-    if (runsDoc && runsDoc.truncated) list.append(h('div', { class: 'hint', role: 'status', 'data-role': 'truncated' }, 'List truncated (time or size limit): not every downloaded run or checkpoint is shown.'));
-    list.append(h('div', { class: 'mfb-group' }, searchDoc ? `In Azure ML (${L.remote.length}${searchDoc.query ? ` for "${searchDoc.query}"` : ', newest'})` : 'In Azure ML',
-      h('button', { class: 'btn btn-ghost btn-xs', 'data-role': 'sync', disabled: off || busy(), title: 'mf sync: fetch the newest runs from Azure ML into Model Forensic\'s index (can take a while)', onclick: () => { startSync(); } }, 'Update from Azure')));
-    if (searchError) list.append(h('div', { class: 'mfb-alert', role: 'alert', 'data-role': 'search-error' }, searchError));
+    if (runsDoc && runsDoc.truncated) list.append(h('div', { class: 'mfb-none', role: 'status', 'data-role': 'truncated' }, 'List truncated (time or size limit): not every downloaded run or checkpoint is shown.'));
+    list.append(h('div', { class: 'mfb-group' }, h('span', null, searchDoc ? `In Azure ML (${L.remote.length}${searchDoc.query ? ` for "${searchDoc.query}"` : ', newest'})` : 'In Azure ML'),
+      btn('Update from Azure', () => { startSync(); }, { class: 'btn-ghost', 'data-role': 'sync', disabled: off || busy(), title: blocked || 'mf sync: fetch the newest runs from Azure ML into Model Forensic\'s index (can take a while)' })));
+    if (blocked) list.append(h('div', { class: 'mfb-none', 'data-role': 'search-off' }, blocked));
+    else if (searchError) list.append(h('div', { class: 'mfb-listnote mfb-bad', role: 'alert', 'data-role': 'search-error', 'data-full': searchError, tabindex: '0' }, searchError));
     else if (searching && !searchDoc) list.append(h('div', { class: 'mfb-none' }, 'Searching…'));
-    else if (searchDoc && !L.remote.length) list.append(h('div', { class: 'mfb-none' }, searchDoc.query ? 'No run in the index matches. Paste the full run id, or press "Update from Azure".' : 'Model Forensic\'s run index is empty: press "Update from Azure".'));
+    else if (searchDoc && !L.remote.length) list.append(h('div', { class: 'mfb-none' }, searchDoc.query ? 'No run matches. Paste the full run id, or press "Update from Azure".' : 'Model Forensic knows no runs yet: press "Update from Azure".'));
     else if (!searchDoc) list.append(h('div', { class: 'mfb-none' }, 'Press Search to list the runs Model Forensic knows.'));
     for (const r of L.remote) list.append(item(r));
     pane.append(list);
@@ -216,7 +254,7 @@ export function mount(root, ctx) {
       ts.searchDoc = searchDoc;
     } catch (e) {
       if (disposed) return;
-      searchError = `Run search: ${err(e)}`;
+      searchError = `The search failed: ${err(e)}`;
     }
     searching = false;
     if (!disposed) drawList();
@@ -227,24 +265,24 @@ export function mount(root, ctx) {
     clear(pane);
     const key = ts.sel;
     if (!key) {
-      pane.append(empty('Pick a run on the left, or paste a run id.', 'Then: 1 fetch its file list, 2 choose the checkpoint, 3 download.'));
+      pane.append(h('div', { class: 'mfb-card mfb-blank' }, empty('Pick a run', 'From the list, or paste its run id into the search box. Then fetch its checkpoint and config, and use them for a recompute.')));
       return;
     }
     const local = runRows(runsDoc, ts.ckptChoice).find((r) => sameRun(r.run, key)) || null;
     const remote = searchDoc && Array.isArray(searchDoc.runs) ? searchDoc.runs.find((/** @type {any} */ r) => sameRun(String(r.run), key)) : null;
     const runId = local ? local.run : remote ? String(remote.run) : key;
-    pane.append(h('header', { class: 'mfb-detail-head' },
-      h('div', { class: 'mfb-detail-title mono', 'data-role': 'run-title' }, runId),
-      h('div', { class: 'mfb-detail-meta' },
-        remote && remote.name && remote.name !== remote.run_id ? h('span', null, remote.name) : null,
+    const at = runId.indexOf(':');
+    pane.append(h('header', { class: 'mfb-run-head' },
+      h('div', { class: 'mfb-run-title', 'data-role': 'run-title' }, at > 0 ? h('span', { class: 'mfb-run-ws' }, runId.slice(0, at + 1)) : null, runId.slice(at + 1)),
+      h('div', { class: 'mfb-run-meta' },
+        local ? h('span', { class: 'mfb-chip ok' }, 'on this machine') : h('span', { class: 'mfb-chip' }, 'not downloaded'),
         remote && remote.status ? h('span', { class: `mfb-chip mfb-st-${String(remote.status).toLowerCase()}` }, String(remote.status).toLowerCase()) : null,
+        remote && remote.name && remote.name !== remote.run_id ? h('span', null, remote.name) : null,
         remote && remote.experiment ? h('span', null, remote.experiment) : null,
         remote && remote.user ? h('span', null, remote.user) : null,
         remote && remote.created_at ? h('span', null, String(remote.created_at).slice(0, 16).replace('T', ' ')) : null,
-        remote && remote.metric ? h('span', { class: 'mono' }, `${remote.metric.name} ${Number(remote.metric.value).toFixed(4)}`) : null,
-        local ? h('span', { class: 'mfb-chip ok' }, 'on this machine') : h('span', { class: 'mfb-chip' }, 'not downloaded'))));
-    pane.append(getCard(runId));
-    pane.append(localCard(local));
+        remote && remote.metric ? h('span', { class: 'mono' }, `${remote.metric.name} ${Number(remote.metric.value).toFixed(4)}`) : null)));
+    pane.append(h('div', { class: `mfb-cols${local ? '' : ' mfb-cols-one'}` }, local ? localCard(local) : null, getCard(runId, !!local)));
   }
 
   function drawDetail() {
@@ -252,33 +290,27 @@ export function mount(root, ctx) {
     if (pane) detailInto(pane);
   }
 
-  /** "Get files" in three steps: 1 Fetch file list (asks Azure ML, downloads nothing), 2 choose the checkpoint and configs, 3 Download.
-   * @param {string} run */
-  function getCard(run) {
+  /** "Get files": fetch the file list (asks Azure ML, downloads nothing), choose the checkpoint and configs, then Download.
+   * @param {string} run @param {boolean} here files of the run are on this machine already */
+  function getCard(run, here) {
     const blocked = blockedReason();
     const oldMf = singleFileBlocked(status);
     const off = busy() || !!blocked || !!oldMf;
     const pk = picker && sameRun(picker.run, run) ? picker : null;
     const fetching = !!job && !job.finished && job.steps && job.steps[0] === 'list' && sameRun(String(job.run), run);
-    const step = (/** @type {string} */ n, /** @type {boolean} */ on, /** @type {string} */ title, /** @type {any[]} */ ...kids) => h('div', { class: `mfb-step${on ? '' : ' mfb-step-off'}`, 'data-step': n },
-      h('span', { class: 'mfb-step-n', 'aria-hidden': 'true' }, n), h('div', { class: 'mfb-step-body' }, h('div', { class: 'mfb-step-title' }, title), ...kids));
-    const el = h('section', { class: 'mfb-panel', 'data-role': 'download' },
-      h('h3', null, 'Get files'),
-      blocked ? h('div', { class: 'hint', role: 'status' }, blocked) : null,
-      oldMf ? h('div', { class: 'hint', role: 'status', 'data-role': 'old-mf' }, oldMf) : null,
-      step('1', true, 'Fetch the file list',
-        h('div', { class: 'mfb-get' },
-          h('button', { class: `btn ${pk ? '' : 'btn-primary'}`, 'data-role': 'fetch', disabled: off, title: 'mf download RUN --list --json: asks Azure ML which files the run has. Nothing is downloaded.', onclick: () => { startList(run); } },
-            fetching ? 'Fetching…' : pk ? 'Fetch again' : 'Fetch file list'),
-          h('span', { class: 'hint' }, pk ? `${pk.total} file(s) found${pk.truncated ? ' (list truncated)' : ''}.` : 'Asks Azure ML which files the run has. Nothing is downloaded.'))),
-      h('div', { 'data-role': 'files' }, ...(pk ? [] : [
-        step('2', false, 'Choose the checkpoint', h('div', { class: 'hint' }, 'After fetching: last.ckpt is chosen; pick any epoch instead.')),
-        step('3', false, 'Download', h('button', { class: 'btn', 'data-role': 'download-selected', disabled: true }, 'Download'))])));
+    const el = panel(here ? 'Get more files' : 'Get files', { role: 'download' },
+      blocked ? h('div', { class: 'mfb-quiet', role: 'status', 'data-role': 'blocked' }, blocked) : null,
+      oldMf ? h('div', { class: 'mfb-quiet', role: 'status', 'data-role': 'old-mf' }, oldMf) : null,
+      problem ? h('div', { class: 'mfb-problem mfb-bad', role: 'alert' }, problem) : null,
+      h('div', { class: 'mfb-line' },
+        btn(fetching ? 'Fetching…' : pk ? 'Fetch again' : 'Fetch file list', () => { startList(run); }, { class: pk || here ? '' : 'btn-primary', 'data-role': 'fetch', disabled: off, title: blocked || 'mf download RUN --list: asks Azure ML which files the run has. Nothing is downloaded.' }),
+        pk ? h('span', { class: 'mfb-quiet' }, `${pk.total} file${pk.total === 1 ? '' : 's'} found${pk.truncated ? ' (list truncated)' : ''}.`) : blocked || oldMf ? null : h('span', { class: 'mfb-quiet' }, 'Asks Azure ML which files the run has. Nothing is downloaded yet.')),
+      h('div', { class: 'mfb-pick', 'data-role': 'files', hidden: !pk }));
     if (pk) filesInto(/** @type {HTMLElement} */ (el.querySelector('[data-role="files"]')), run);
     return el;
   }
 
-  /** Steps 2 and 3 for a fetched list. @param {HTMLElement} box @param {string} run */
+  /** What to download, for a fetched list. @param {HTMLElement} box @param {string} run */
   function filesInto(box, run) {
     clear(box);
     if (!picker || !sameRun(picker.run, run)) return;
@@ -286,25 +318,25 @@ export function mount(root, ctx) {
     const groups = fileGroups(pk.files);
     const redraw = () => filesInto(box, run);
     const ckpts = groups.flatMap((g) => g.checkpoints);
-    const configs = groups.flatMap((g) => g.configs);
+    const configs = mainConfigs(pk.files).main;                       // the copies that another stage repeats are under "All files"
     const chosenCk = ckpts.filter((f) => pk.sel.has(f.ref));
     const stageOf = (/** @type {any} */ f) => (f.stage ? `${f.stage} · ` : '');
-    const tick = (/** @type {any} */ f, /** @type {string} */ label) => h('label', { class: 'mfb-file' },
+    const tick = (/** @type {any} */ f, /** @type {string} */ label) => h('label', { class: 'mfb-file', title: String(f.path) },
       h('input', { type: 'checkbox', checked: pk.sel.has(f.ref), 'aria-label': String(f.path), onchange: (/** @type {Event} */ e) => { if (/** @type {HTMLInputElement} */ (e.target).checked) pk.sel.add(f.ref); else pk.sel.delete(f.ref); redraw(); } }),
-      h('span', { class: 'mono' }, label));
-    // step 2: one checkpoint from a list (every stage, last.ckpt first), the configs as boxes; everything else under "All files"
-    const ckSelect = h('select', { class: 'input mfb-ckpt-pick', 'data-role': 'ckpt-pick', 'aria-label': 'checkpoint to download',
+      h('span', null, label));
+    // one checkpoint from a list (every stage, last.ckpt first), the configs as boxes; everything else under "All files"
+    const ckSelect = h('select', { class: 'select mfb-ckpt-pick', 'data-role': 'ckpt-pick', 'aria-label': 'checkpoint to download',
       onchange: (/** @type {Event} */ e) => { const v = /** @type {HTMLSelectElement} */ (e.target).value; for (const f of ckpts) pk.sel.delete(f.ref); if (v) pk.sel.add(v); redraw(); } },
     h('option', { value: '', selected: chosenCk.length === 0 }, 'no checkpoint'),
     chosenCk.length > 1 ? h('option', { value: '__many', selected: true, disabled: true }, `${chosenCk.length} checkpoints (see All files)`) : null,
     ...ckpts.map((f) => h('option', { value: f.ref, selected: chosenCk.length === 1 && chosenCk[0].ref === f.ref }, stageOf(f) + fileLabel(f))));
     const q = pk.filter.trim().toLowerCase();
-    const filter = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'search', value: pk.filter, placeholder: 'filter by name (also lists logs and other files)', 'aria-label': 'filter the files', onchange: (/** @type {Event} */ e) => { pk.filter = /** @type {HTMLInputElement} */ (e.target).value; pk.allOpen = true; redraw(); } }));
+    const filter = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'search', value: pk.filter, placeholder: 'Filter by name (also lists logs and other files)', 'aria-label': 'filter the files', onchange: (/** @type {Event} */ e) => { pk.filter = /** @type {HTMLInputElement} */ (e.target).value; pk.allOpen = true; redraw(); } }));
     const parts = groups.map((g) => {
       const others = g.others.filter((/** @type {any} */ f) => q && String(f.path).toLowerCase().includes(q)).slice(0, 100);
       const ck = g.checkpoints.filter((/** @type {any} */ f) => !q || String(f.path).toLowerCase().includes(q));
       return h('div', { class: 'mfb-stage', 'data-stage': g.stage },
-        h('div', { class: 'mfb-stage-head' }, h('b', null, g.stage ? `stage ${g.stage}` : 'run files'), g.others.length ? h('span', { class: 'hint' }, ` ${g.others.length} other file(s): type in the filter to list them`) : null),
+        h('div', { class: 'mfb-stage-head' }, h('b', null, g.stage ? `Stage ${g.stage}` : 'Run files'), g.others.length ? h('span', { class: 'mfb-quiet' }, `${g.others.length} other file${g.others.length === 1 ? '' : 's'}: type in the filter to list them`) : null),
         h('div', { class: 'mfb-files-grid' }, ...[...ck, ...g.configs, ...others].map((f) => tick(f, fileLabel(f)))));
     });
     const everything = [...ckpts, ...configs].map((/** @type {any} */ f) => String(f.ref));
@@ -312,12 +344,11 @@ export function mount(root, ctx) {
     const allPicked = everything.length > 0 && everything.every((r) => pk.sel.has(r)) && n === everything.length;
     const off = busy() || n === 0 || (n > MAX_FILE_PICKS && !allPicked) || !!blockedReason();
     const dir = status && status.checkpoint_dir ? String(status.checkpoint_dir) : '';
-    const all = h('details', { class: 'mfb-allfiles', 'data-role': 'all-files', open: !!pk.allOpen, ontoggle: (/** @type {Event} */ e) => { pk.allOpen = /** @type {HTMLDetailsElement} */ (e.target).open; } },
-      h('summary', null, 'All files: several checkpoints, logs, other files'),
-      h('div', { class: 'mfb-presets' }, 'Select: ',
-        h('button', { class: 'btn btn-ghost btn-xs', onclick: () => { const d = defaultFileSelection(pk.files); pk.sel = new Set(d.refs); pk.note = d.note; redraw(); } }, 'last.ckpt + config'),
-        h('button', { class: 'btn btn-ghost btn-xs', 'data-role': 'select-all', onclick: () => { pk.sel = new Set(everything); pk.note = 'Every checkpoint and composed config of the run.'; pk.allOpen = true; redraw(); } }, 'All checkpoints + configs'),
-        h('button', { class: 'btn btn-ghost btn-xs', onclick: () => { pk.sel.clear(); pk.allOpen = true; redraw(); } }, 'None')),
+    const all = fold('All files: several checkpoints, logs, other files', { role: 'all-files', open: !!pk.allOpen, onToggle: (on) => { pk.allOpen = on; } },
+      h('div', { class: 'mfb-line' }, h('span', { class: 'mfb-quiet' }, 'Select'),
+        btn('last.ckpt + config', () => { const d = defaultFileSelection(pk.files); pk.sel = new Set(d.refs); pk.note = d.note; redraw(); }, { class: 'btn-ghost' }),
+        btn('All checkpoints + configs', () => { pk.sel = new Set(everything); pk.note = 'Every checkpoint and composed config of the run.'; pk.allOpen = true; redraw(); }, { class: 'btn-ghost', 'data-role': 'select-all' }),
+        btn('None', () => { pk.sel.clear(); pk.allOpen = true; redraw(); }, { class: 'btn-ghost' })),
       filter, ...parts);
     const go = async () => {
       if (allPicked && n > MAX_FILE_PICKS) {
@@ -329,60 +360,47 @@ export function mount(root, ctx) {
       try { job = await api.downloadFiles(pk.run, [...pk.sel]); ts.job = job; note = ''; drawJob(); follow(); } catch (e) { note = err(e); drawJob(); }
     };
     box.append(
-      h('div', { class: 'mfb-step', 'data-step': '2' }, h('span', { class: 'mfb-step-n', 'aria-hidden': 'true' }, '2'),
-        h('div', { class: 'mfb-step-body mfb-picker', role: 'group', 'aria-label': 'choose files to download' },
-          h('div', { class: 'mfb-step-title' }, 'Choose what to download'),
-          h('label', { class: 'mfb-field' }, h('span', { class: 'mfb-label' }, `Checkpoint (${ckpts.length} in the run)`), ckSelect),
-          configs.length ? h('div', { class: 'mfb-field' }, h('span', { class: 'mfb-label' }, 'Configs'),
-            h('div', { class: 'mfb-files-grid', 'data-role': 'config-picks' }, ...configs.map((f) => tick(f, `${stageOf(f)}composed_config.yaml${f.cached ? ' - already downloaded' : ''}`)))) : null,
-          h('div', { class: 'hint', 'data-role': 'preselect-note' }, pk.note),
-          all,
-          dir ? h('label', { class: 'mfb-check' }, h('input', { type: 'checkbox', 'data-role': 'place-after', checked: ts.placeAfter !== false, onchange: (/** @type {Event} */ e) => { ts.placeAfter = /** @type {HTMLInputElement} */ (e.target).checked; } }),
-            ` then place the checkpoint in ${dir} (a link, no extra space)`) : null)),
-      h('div', { class: 'mfb-step', 'data-step': '3' }, h('span', { class: 'mfb-step-n', 'aria-hidden': 'true' }, '3'),
-        h('div', { class: 'mfb-step-body' },
-          h('div', { class: 'mfb-step-title' }, 'Download'),
-          h('div', { class: 'mfb-get' },
-            h('button', { class: 'btn btn-primary', 'data-role': 'download-selected', disabled: off,
-              title: allPicked && n > MAX_FILE_PICKS ? 'mf download RUN --profile checkpoint_only, then configs: every checkpoint and config of the run' : 'mf download RUN --path ... for exactly the chosen files', onclick: go }, 'Download'),
-            h('span', { class: 'mfb-picked', 'data-role': 'picked' }, `${pickedSummary(pk.files, pk.sel)}${n > MAX_FILE_PICKS && !allPicked ? ` - at most ${MAX_FILE_PICKS} files at once (or choose "All checkpoints + configs")` : ''}`)))));
+      h('div', { class: 'mfb-pickgroup', role: 'group', 'aria-label': 'choose files to download' },
+        row(`Checkpoint`, ckSelect, h('span', { class: 'mfb-quiet' }, `${ckpts.length} in the run`)),
+        configs.length ? row('Configs', h('div', { class: 'mfb-files-grid', 'data-role': 'config-picks' }, ...configs.map((f) => tick(f, `${configLabel(f, configs)}${f.cached ? ' - already downloaded' : ''}`)))) : null,
+        h('div', { class: 'mfb-quiet', 'data-role': 'preselect-note' }, pk.note),
+        all,
+        dir ? h('label', { class: 'mfb-check' }, h('input', { type: 'checkbox', 'data-role': 'place-after', checked: ts.placeAfter !== false, onchange: (/** @type {Event} */ e) => { ts.placeAfter = /** @type {HTMLInputElement} */ (e.target).checked; } }),
+          h('span', null, 'Then place the checkpoint in the checkpoint folder (a link, no extra space)'), pathEl(dir, { max: 36, copy: false })) : null),
+      h('div', { class: 'mfb-line mfb-go' },
+        h('button', { class: 'btn btn-primary', type: 'button', 'data-role': 'download-selected', disabled: off,
+          title: allPicked && n > MAX_FILE_PICKS ? 'mf download RUN --profile checkpoint_only, then configs: every checkpoint and config of the run' : 'mf download RUN --path ... for exactly the chosen files', onclick: go }, 'Download'),
+        h('span', { class: 'mfb-picked', 'data-role': 'picked' }, `${pickedSummary(pk.files, pk.sel)}${n > MAX_FILE_PICKS && !allPicked ? ` - at most ${MAX_FILE_PICKS} files at once (or choose "All checkpoints + configs")` : ''}`)));
   }
 
-  /** "On this machine": the downloaded checkpoints and configs of the run, and what to do with them. @param {any} r a runRows() row or null */
+  /** "On this machine": the downloaded checkpoints and configs of the run, and what to do with them. @param {any} r a runRows() row */
   function localCard(r) {
-    const el = h('section', { class: 'mfb-panel', 'data-role': 'local' }, h('h3', null, 'On this machine'));
-    if (!r) {
-      el.append(h('div', { class: 'mfb-none' }, 'Nothing of this run is downloaded yet.'));
-      return el;
-    }
     const exported = exportedOf(r);
-    /** @param {...(Node | null)} kids */
-    const add = (...kids) => { for (const k of kids) if (k) el.append(k); };
-    add(
-      r.stages.length ? h('div', { class: 'hint' }, `stage folders: ${r.stages.map((/** @type {any} */ s) => `${s.stage} = ${s.folder}`).join(', ')}`) : null,
-      r.checkpoints.length > 1 ? h('label', { class: 'mfb-field' }, h('span', { class: 'mfb-label' }, `Checkpoint (${r.total} here)`),
-        h('select', { class: 'input mfb-ckpt', 'aria-label': `checkpoint of ${r.run}`, onchange: (/** @type {Event} */ e) => { ts.ckptChoice[r.run] = /** @type {HTMLSelectElement} */ (e.target).value; drawDetail(); } },
-          ...r.checkpoints.map((/** @type {any} */ c) => h('option', { value: c.path, selected: c.path === r.selected }, ckptLabel(c))))) : null,
-      h('div', { class: 'mfb-filerow' }, h('span', { class: 'mfb-label' }, 'checkpoint'), h('span', { class: 'mono mfb-path', 'data-role': 'ckpt-path' }, r.checkpointShown || r.checkpoint),
-        r.checkpointPath ? h('span', { class: 'hint' }, ` ${r.checkpoint}`) : null,
-        r.canUse ? h('button', { class: 'btn btn-ghost btn-xs', onclick: () => { copy(r.checkpointShown); } }, 'Copy') : null),
-      ...r.configs.map((/** @type {any} */ c) => h('div', { class: 'mfb-filerow' }, h('span', { class: 'mfb-label' }, `config ${c.name}`), h('span', { class: 'mono mfb-path' }, c.path),
-        h('button', { class: 'btn btn-ghost btn-xs', onclick: () => { copy(c.path); } }, 'Copy'))),
-      !r.configs.length ? h('div', { class: 'hint' }, 'No composed config here yet (Get files preselects the training one).') : null,
-      exported ? h('div', { class: 'mfb-filerow', 'data-role': 'exported' }, h('span', { class: 'mfb-label' }, 'in checkpoint folder'), h('span', { class: 'mono mfb-path' }, exported),
-        h('button', { class: 'btn btn-ghost btn-xs', onclick: () => { copy(exported); } }, 'Copy'),
-        h('button', { class: 'btn btn-sm', 'data-role': 'use-exported', title: 'Put this path into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useExported(r); } }, 'Use this path for recompute')) : null,
-      h('div', { class: 'mfb-get' },
-        h('button', { class: 'btn btn-primary', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
-        status.checkpoint_dir ? h('button', { class: 'btn', 'data-role': 'export', disabled: !r.canUse || busy() || !!lanView(status), title: `Place the selected checkpoint in ${status.checkpoint_dir} as <run name>_<file> (a link to Model Forensic's copy)`, onclick: () => { startExport(r.run, r.checkpointPath, 'ask'); } }, 'Place in checkpoint folder') : null));
-    return el;
+    const rs = roots();
+    return panel('On this machine', { role: 'local' },
+      r.checkpoints.length > 1 ? row('Checkpoint',
+        h('select', { class: 'select mfb-ckpt', 'aria-label': `checkpoint of ${r.run}`, onchange: (/** @type {Event} */ e) => { ts.ckptChoice[r.run] = /** @type {HTMLSelectElement} */ (e.target).value; drawDetail(); } },
+          ...r.checkpoints.map((/** @type {any} */ c) => h('option', { value: c.path, selected: c.path === r.selected }, ckptLabel(c)))), h('span', { class: 'mfb-quiet' }, `${r.total} here`)) : null,
+      h('div', { class: 'mfb-files' },
+        h('div', { class: 'mfb-filerow' }, h('span', { class: 'mfb-row-label' }, 'Checkpoint'), h('span', { class: 'mfb-filename' }, r.canUse ? r.checkpoint : 'none yet'),
+          r.canUse ? pathEl(r.checkpointShown, { roots: rs, role: 'ckpt-path', max: 44 }) : null),
+        ...r.configs.map((/** @type {any} */ c) => h('div', { class: 'mfb-filerow' }, h('span', { class: 'mfb-row-label', 'data-full': `Config ${c.label}`, tabindex: '0' }, `Config ${c.label}`), h('span', { class: 'mfb-filename' }, 'composed_config.yaml'), pathEl(c.path, { roots: rs, max: 44 }))),
+        exported ? h('div', { class: 'mfb-filerow', 'data-role': 'exported' }, h('span', { class: 'mfb-row-label' }, 'Placed'), h('span', { class: 'mfb-filename' }, exported.split(/[\\/]/).pop()), pathEl(exported, { roots: rs, max: 44 })) : null),
+      !r.configs.length ? h('div', { class: 'mfb-quiet' }, 'No composed config here yet: "Fetch file list" preselects the training one.') : null,
+      h('div', { class: 'mfb-line mfb-go' },
+        h('button', { class: 'btn btn-primary', type: 'button', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
+        exported ? h('button', { class: 'btn', type: 'button', 'data-role': 'use-exported', title: 'Put the placed file into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useExported(r); } }, 'Use the placed file') : null,
+        status.checkpoint_dir ? h('button', { class: 'btn', type: 'button', 'data-role': 'export', disabled: !r.canUse || busy() || !!lanParts(status), title: `Place the selected checkpoint in ${status.checkpoint_dir} as <run name>_<file> (a link to Model Forensic's copy)`, onclick: () => { startExport(r.run, r.checkpointPath, 'ask'); } }, 'Place in checkpoint folder') : null),
+      r.stages.length || r.moreConfigs.length ? fold('Details', { role: 'run-details' },
+        r.stages.length ? h('div', { class: 'mfb-quiet' }, `Stage folders: ${r.stages.map((/** @type {any} */ s) => `${s.stage} = ${s.folder}`).join(', ')}`) : null,
+        ...r.moreConfigs.map((/** @type {any} */ c) => h('div', { class: 'mfb-line mfb-quiet', 'data-role': 'config-copy' }, `Copy of config ${c.name}:`, pathEl(c.path, { roots: rs, max: 44 })))) : null);
   }
 
   // ------------------------------------------------------------------ jobs
   /** "Fetch file list": list the run's files first; nothing is downloaded until the owner presses Download in the list. @param {string} run */
   async function startList(run) {
     problem = runIdProblem(run);
-    if (problem) { drawList(); return; }
+    if (problem) { drawDetail(); return; }
     picker = null;                                     // the old list goes at once: what is shown is always the list being fetched
     drawDetail();
     try {
@@ -395,7 +413,7 @@ export function mount(root, ctx) {
       follow();
     } catch (e) {
       problem = err(e);
-      drawList();
+      drawDetail();
     }
   }
 
@@ -421,7 +439,7 @@ export function mount(root, ctx) {
     try {
       job = await api.sync();
       ts.job = job;
-      note = 'mf sync started: Model Forensic fetches the newest runs from Azure ML into its index.';
+      note = '';
       drawJob();
       follow();
     } catch (e) {
@@ -434,7 +452,7 @@ export function mount(root, ctx) {
     try {
       job = await api.doctor(true);
       ts.job = job;
-      note = 'mf doctor --live started: its output is below.';
+      note = '';
       drawJob();
       follow();
     } catch (e) {
@@ -443,14 +461,16 @@ export function mount(root, ctx) {
     }
   }
 
-  /** The status again, without the loading state; the whole tab is drawn again only when availability changed. */
+  /** What decides the shape of the page: when it changes, everything is drawn again. @param {any} s */
+  const shapeOf = (s) => (s ? [s.available, s.runnable, s.state, s.launch_allowed, s.needs_confirm, s.confirmed, s.path, s.cache_dir, s.checkpoint_dir, (s.command || []).join(' ')].join('|') : '');
+
+  /** The status again, without the loading state; the whole tab is drawn again only when its shape changed. */
   async function refreshStatus() {
-    const before = status ? `${status.available}|${status.runnable}|${status.path}|${status.cache_dir}|${status.checkpoint_dir}` : '';
+    const before = shapeOf(status);
     try { status = await api.status(); } catch { return; }
     if (disposed) return;
     if (setupOpts) setupOpts.status = status;
-    const after = `${status.available}|${status.runnable}|${status.path}|${status.cache_dir}|${status.checkpoint_dir}`;
-    if (before !== after) { render(); loadRuns(); } else { const old = body.querySelector('[data-role="status"]'); if (old) old.replaceWith(headerEl()); }
+    if (before !== shapeOf(status)) { render(); loadRuns(); if (!searchDoc && !blockedReason()) search(); } else { const old = body.querySelector('[data-role="status"]'); if (old) old.replaceWith(headerEl()); }
   }
 
   /** @param {any} r a runRows() row */
@@ -516,28 +536,17 @@ export function mount(root, ctx) {
       const ex = job.result.export;
       if (ex.state === 'placed' || ex.state === 'same') {
         ts.exported[`${ts.exportReq.run}|${ts.exportReq.path}`] = ex.target;
-        note = ex.state === 'same' ? `${ex.name} is already in the checkpoint folder: ${ex.target}` : `Placed ${ex.target} (${ex.how === 'link' ? 'a link to Model Forensic\'s copy: no extra disk space' : 'a copy'}).`;
+        note = ex.state === 'same' ? `${ex.name} is already in the checkpoint folder.` : `Placed ${ex.name} in the checkpoint folder (${ex.how === 'link' ? 'a link to Model Forensic\'s copy: no extra disk space' : 'a copy'}).`;
         drawJob();
       }
     }
   }
 
-  /** @param {string} text */
-  async function copy(text) {
-    try { await navigator.clipboard.writeText(text); toast('Path copied'); } catch { toast('Copy is not available here: select the path text instead', 'warn'); }
-  }
-
   /** @type {any} */ let setupOpts = null;
 
   function setupSection() {
-    setupOpts = { api, status, ts, onChanged: () => refreshStatus(), onDoctor: () => { startDoctor(); } };
-    const sc = setupCard(setupOpts);
-    return sc.el;
-  }
-
-  function scrollToSetup() {
-    const s = body.querySelector('[data-role="setup"]');
-    if (s && /** @type {any} */ (s).scrollIntoView) /** @type {any} */ (s).scrollIntoView({ block: 'start' });
+    setupOpts = { api, status, ts, onChanged: () => refreshStatus() };
+    return setupView(setupOpts).el;
   }
 
   function render() {
@@ -548,22 +557,21 @@ export function mount(root, ctx) {
     renderMain();
   }
 
-  /** Everything below the header. */
+  /** Everything below the title row: the activity line, then the Runs view or the Setup view. */
   function renderMain() {
     for (const el of Array.from(body.children)) if (/** @type {HTMLElement} */ (el).dataset.role !== 'status') el.remove();
     const head = body.querySelector('[data-role="status"]');
     if (head) head.replaceWith(headerEl());
     if (status.enabled === false) return;
-    if (!status.available) { body.append(setupSection()); return; }
     const activity = h('div', { class: 'mfb-activity', 'data-role': 'activity', 'aria-live': 'polite' });
-    activityInto(activity);
     body.append(activity);
-    const listPane = h('aside', { class: 'mfb-listpane', 'data-role': 'list', 'aria-label': 'runs' });
+    activityInto(activity);
+    if (inSetup()) { body.append(setupSection()); return; }
+    const listPane = h('aside', { class: 'mfb-card mfb-listpane', 'data-role': 'list', 'aria-label': 'runs' });
     const detailPane = h('div', { class: 'mfb-detail', 'data-role': 'detail' });
     body.append(h('div', { class: 'mfb-grid' }, listPane, detailPane));
     listInto(listPane);
     detailInto(detailPane);
-    if (ts.setupOpen) body.append(setupSection());
   }
 
   async function loadRuns() {
@@ -593,8 +601,8 @@ export function mount(root, ctx) {
         if (disposed) return;
         failures++;
         const msg = err(e);
-        if (/** @type {any} */ (e).status === 404) note = 'The backend no longer knows this job (restarted?). Press "Check again".';
-        else if (failures >= POLL_RETRIES) note = `Lost contact with the backend (${msg}). The download may still be running: press "Check again".`;
+        if (/** @type {any} */ (e).status === 404) note = 'The backend no longer knows this job (restarted?). Press "Refresh".';
+        else if (failures >= POLL_RETRIES) note = `Lost contact with the backend (${msg}). The download may still be running: press "Refresh".`;
         else { follow(); return; }
         drawJob();
         return;
@@ -641,6 +649,7 @@ export function mount(root, ctx) {
       disposed = true;
       stopTimer();
       if (ctl) ctl.abort();
+      noFullText();
       clear(root);
     },
   };

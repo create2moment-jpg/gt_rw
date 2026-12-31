@@ -684,11 +684,12 @@ class Runner:
                     doc = None
                 break
         files = doc.get("files") if isinstance(doc, dict) else None
+        repeated = 0
         if not isinstance(files, list):
             job.error = "Model Forensic's file list could not be read (see the log): is this Model Forensic new enough for \"download --list\"?"
             job.state = "failed"
             return
-        kept: list[dict] = []
+        by_ref: dict[str, dict] = {}                # one entry per address: MF joins two listings of a stage, and a file can be in both (once without its size)
         for f in files[:MAX_LISTED]:
             if not isinstance(f, dict):
                 continue
@@ -697,10 +698,16 @@ class Runner:
                     and not any(ord(c) < 32 or ord(c) == 127 for c in ref + path)):
                 continue
             size = f.get("size")
-            kept.append({"path": path[:1024], "ref": ref, "stage": f.get("stage") if isinstance(f.get("stage"), str) else "",
+            row = {"path": path[:1024], "ref": ref, "stage": f.get("stage") if isinstance(f.get("stage"), str) else "",
                          "size": size if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None,
-                         "kind": f.get("kind") if isinstance(f.get("kind"), str) else "other", "cached": f.get("cached") is True})
-        total = doc.get("total") if isinstance(doc.get("total"), int) else len(kept)
+                         "kind": f.get("kind") if isinstance(f.get("kind"), str) else "other", "cached": f.get("cached") is True}
+            seen = by_ref.setdefault(ref, row)
+            if seen is not row:
+                repeated += 1
+                seen["size"] = row["size"] if seen["size"] is None else seen["size"]
+                seen["cached"] = seen["cached"] or row["cached"]
+        kept = list(by_ref.values())
+        total = max(len(kept), doc["total"] - repeated) if isinstance(doc.get("total"), int) else len(kept)
         truncated = bool(doc.get("truncated")) or len(files) > MAX_LISTED
         with self._lock:
             self._listings[job.run] = {"files": kept, "refs": {f["ref"] for f in kept}, "total": total, "truncated": truncated}

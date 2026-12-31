@@ -181,9 +181,11 @@ export async function register(base) {
         if (u.endsWith('/status')) return jsonRes({ available: false, found: false, enabled: true, reason: 'no Model Forensic folder: set mf.path or GTDEBUG_MF_PATH' });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => (root.textContent || '').includes('not found'));
-        expect(root.textContent).toContain('Model Forensic not found.');
-        expect(root.textContent).toContain('set mf.path or GTDEBUG_MF_PATH');
+        await wait(() => !!role(root, 'setup-failed'));
+        expect(role(root, 'state').dataset.state).toBe('no_folder');                    // the badge says the truth, from the fields of an older backend too
+        expect(role(root, 'state').textContent).toBe('not set up');
+        expect(root.textContent).toContain('Model Forensic was not found. Choose its folder.');
+        expect(!!button(root, 'Try again')).toBe(true);                                // the setup answer did not come: said, with the way out
         expect(role(root, 'fetch')).toBeNull();
         expect(role(root, 'search')).toBeNull();
         expect(root.querySelector('[data-role="setup"]') !== null).toBe(true);         // the Setup card is the fix
@@ -219,15 +221,18 @@ export async function register(base) {
         button(root, 'Detect folders').click();
         await wait(() => (root.textContent || '').includes('/home/me/model_forensic_x'));
         const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-pathin'));
+        expect(input.getAttribute('aria-label')).toBe('Model Forensic folder');
         input.value = '/data/mf_x';
         button(root, 'Use this folder').click();
         await wait(() => rec.saves.length === 1 && !!role(root, 'search'));
         expect(rec.saves).toEqual(['{"path":"/data/mf_x"}']);
-        expect(root.textContent).toContain('Model Forensic 1.0.0rc2 found.');
-        button(root, 'Open setup')?.click();
+        expect(root.textContent).toContain('version 1.0.0rc2');
+        expect(role(root, 'state').textContent).toBe('ready');
+        role(root, 'setup-toggle').click();
         await wait(() => !!root.querySelector('[data-role="setup"]'));
-        await wait(() => !!button(root, 'Test'));
-        button(root, 'Test').click();
+        await wait(() => !!root.querySelector('[data-env="folder"] [data-role="test"]'));
+        expect(role(root, 'search')).toBeNull();                                        // Setup is a view of its own, not a wall under the runs
+        /** @type {HTMLButtonElement} */ (root.querySelector('[data-env="folder"] [data-role="test"]')).click();
         await wait(() => (root.textContent || '').includes('Usage: mf [OPTIONS]'));
         expect(rec.tests).toEqual(['{"command_id":"folder_venv"}']);
         expect(root.textContent).toContain('Starts fine');
@@ -240,11 +245,14 @@ export async function register(base) {
         await wait(() => !!root.querySelector('.mfb-pathin'));
         /** @type {HTMLInputElement} */ (root.querySelector('.mfb-pathin')).value = '/data/mf_x';
         button(root, 'Use this folder').click();
-        await wait(() => rec.saves.length === 1 && !!button(root, 'Open setup'));
-        button(root, 'Open setup').click();
-        await wait(() => Array.from(root.querySelectorAll('button')).some((b) => b.textContent === 'Use' && !b.disabled));
-        Array.from(root.querySelectorAll('button')).find((b) => b.textContent === 'Use' && !b.disabled)?.click();
+        await wait(() => rec.saves.length === 1 && !!role(root, 'setup-toggle'));
+        role(root, 'setup-toggle').click();
+        await wait(() => !!root.querySelector('[data-env="folder"] input[type="radio"]:not(:disabled)'));
+        const radio = /** @type {HTMLInputElement} */ (root.querySelector('[data-env="folder"] input[type="radio"]'));
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change'));                                        // the row is the choice
         await wait(() => rec.saves.length === 2);
+        expect(root.querySelectorAll('.mfb-env').length).toBe(3);                       // always three: Model Forensic folder, project root, another one
         expect(rec.saves[1]).toBe('{"command_id":"folder_venv"}');
         expect(root.querySelector('input[aria-label="command"]')).toBeNull();
       });
@@ -263,20 +271,23 @@ export async function register(base) {
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Open setup'));
-        button(root, 'Open setup').click();
-        await wait(() => (root.textContent || '').includes('broken (interpreter /old/.venv/bin/python missing)'));
-        expect(root.textContent).toContain('broken (interpreter /old/.venv/bin/python missing)');
-        const uses = Array.from(root.querySelectorAll('.mfb-cand')).map((c) => /** @type {HTMLButtonElement} */ (Array.from(c.querySelectorAll('button')).find((b) => b.textContent === 'Use')));
-        expect(uses[0].disabled).toBe(true);                       // broken: cannot be chosen
+        await wait(() => !!role(root, 'setup-toggle'));
+        role(root, 'setup-toggle').click();
+        await wait(() => !!root.querySelector('[data-env="folder"]'));
+        const folder = /** @type {HTMLElement} */ (root.querySelector('[data-env="folder"]'));
+        expect(folder.dataset.state).toBe('broken');
+        expect(folder.textContent).toContain('interpreter /old/.venv/bin/python missing');     // why, once, in the row
+        expect(/** @type {HTMLInputElement} */ (folder.querySelector('input[type="radio"]')).disabled).toBe(true);                       // broken: cannot be chosen
+        expect(root.querySelector('[data-env="root"]')?.classList.contains('on')).toBe(true);
+        role(root, 'edit-venv').click();
         const input = /** @type {HTMLInputElement} */ (root.querySelector('input[aria-label="Python environment folder"]'));
         expect(!!input).toBe(true);
         input.value = '/data/.venv';
         button(root, 'Use this environment').click();
         await wait(() => saves.length === 1);
         expect(saves).toEqual(['{"venv":"/data/.venv"}']);
-        await wait(() => (root.textContent || '').includes('chosen here'));
-        expect(root.textContent).toContain('chosen here');
+        await wait(() => !!role(root, 'env-auto'));
+        expect(role(root, 'env-auto').textContent).toBe('Back to automatic');           // a choice made by hand can be dropped again
       });
     });
 
@@ -350,11 +361,13 @@ export async function register(base) {
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
-        await wait(() => !!button(root, 'Use /other/art as download folder'));
-        button(root, 'Use /other/art as download folder').click();
+        await wait(() => !!role(root, 'fail-fix'));
+        expect(role(root, 'fail-hint').querySelector('[data-full="/other/art"]') !== null).toBe(true);
+        expect(role(root, 'fail-fix').textContent).toBe('Use it as download folder');
+        role(root, 'fail-fix').click();
         await wait(() => saves.length === 1);
         expect(saves).toEqual(['{"cache_dir":"/other/art"}']);
-        await wait(() => (root.textContent || '').includes('Download folder set to /other/art'));
+        await wait(() => (root.textContent || '').includes('Download folder changed'));
       }, (ctx) => { ctx.tabState('mf_bridge').job = job; });
       expect(L.cacheFixFromError(job.error)).toBe('/other/art');
       expect(L.failureHint(job).kind).toBe('cache');
@@ -373,11 +386,12 @@ export async function register(base) {
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       }, async (root) => {
         await wait(() => !!button(root, 'Choose environment'));
-        expect(root.textContent).toContain('could not be started: /home/u/dev/mf/.venv/bin/mf: line 2');
-        expect(root.textContent).toContain('pick another environment above');
-        const tail = root.querySelector('[data-role="fail-tail"]');
-        expect(!!tail).toBe(true);
-        expect((tail && tail.textContent) || '').toContain('third');
+        expect(role(root, 'fail-hint').textContent).toContain('The Python environment could not start Model Forensic (exit code 127).');
+        const out = /** @type {HTMLDetailsElement} */ (/** @type {any} */ (role(root, 'output')));
+        expect(out.open).toBe(false);                                                  // the program's own words are there once, behind "Output"
+        expect(out.textContent || '').toContain('/old/place/.venv/bin/python: No such file or directory');
+        expect(out.textContent || '').toContain('third');
+        expect(((root.textContent || '').match(/No such file or directory/g) || []).length).toBe(1);
         button(root, 'Choose environment').click();
         await wait(() => !!root.querySelector('[data-role="setup"]'));
         expect(!!root.querySelector('[data-role="setup"]')).toBe(true);
@@ -398,7 +412,7 @@ export async function register(base) {
         /** @type {HTMLButtonElement} */ (root.querySelector('.mfb-item[data-run="ws1:sleepy_1"]')).click();
         await wait(() => (root.querySelector('[data-role="run-title"]')?.textContent || '') === 'ws1:sleepy_1');
         expect(root.textContent).toContain('last.ckpt');
-        expect(root.textContent).toContain('config evaluate_torch_offline');
+        expect(root.textContent).toContain('Config evaluate_torch_offline');
         expect(root.querySelector('.mfb-item.on')?.getAttribute('data-run')).toBe('ws1:sleepy_1');
         button(root, 'Use for recompute').click();
         await wait(() => ctx.nav === 'launcher');
@@ -478,7 +492,8 @@ export async function register(base) {
         expect(sleepy[1].textContent).toContain('✓ checkpoint');
         keen.click();
         await wait(() => (root.querySelector('[data-role="run-title"]')?.textContent || '') === 'ws1:keen_2');
-        expect(root.textContent).toContain('Nothing of this run is downloaded yet.');
+        expect(root.textContent).toContain('not downloaded');
+        expect(role(root, 'local')).toBeNull();                                          // no empty card for a run that is not here
         expect(!!role(root, 'fetch')).toBe(true);
         const input = /** @type {HTMLInputElement} */ (root.querySelector('.mfb-run'));
         input.value = 'sparse';
@@ -528,7 +543,7 @@ export async function register(base) {
         await wait(() => !!root.querySelector('.mfb-run'));
         openRun(root, 'ws1:r');
         await wait(() => !!role(root, 'fetch'));
-        expect(role(root, 'download-selected').disabled).toBe(true);                       // step 3 is off until the list is fetched
+        expect(role(root, 'download-selected')).toBeNull();                              // nothing to download before the list is fetched
         role(root, 'fetch').click();
         await wait(() => !!role(root, 'ckpt-pick'));
         expect(posts).toEqual(['list {"run_id":"ws1:r"}']);                               // listed only: nothing downloaded yet
@@ -658,7 +673,7 @@ export async function register(base) {
         button(root, 'Replace').click();
         await wait(() => !!role(root, 'exported'));
         expect(JSON.parse(posts[1]).on_conflict).toBe('replace');
-        expect(role(root, 'exported').textContent).toContain('/home/u/ckpts/keen_1_last.ckpt');
+        expect(role(root, 'exported').querySelector('[data-full="/home/u/ckpts/keen_1_last.ckpt"]')?.textContent).toBe('checkpoints/keen_1_last.ckpt');   // short, relative to a named folder
         expect(root.textContent).toContain('a link to Model Forensic\'s copy');
         role(root, 'use-exported').click();
         await wait(() => ctx.nav === 'launcher');
@@ -826,6 +841,140 @@ export async function register(base) {
       }, (ctx) => { ctx.tabState('mf_bridge').job = { id: 'mf-3', run: 'ws1:r3', state: 'running', finished: false, step: 1, steps: ['configs'], elapsed_s: 1, log: [], log_total: 0, summary: {} }; ctx.tabState('mf_bridge').pollMs = 15; });
     });
 
+    const MFDIR = '/home/user/dev/project/tools/model_forensic_pipeline_v2';
+    /** The three environments as the backend sends them. @param {string} sel the selected id @param {any} [x] per id overrides */
+    const ENVS = (sel, x = {}) => [
+      { id: 'folder', title: 'Model Forensic folder', path: `${MFDIR}/.venv`, state: 'ready', detail: '', missing: [], fix: '', selected: sel === 'folder', automatic: false, command_id: 'folder_venv', ...(x.folder || {}) },
+      { id: 'root', title: 'Project root', path: '/home/user/dev/project/.venv', state: 'ready', detail: '', missing: [], fix: '', selected: sel === 'root', automatic: false, command_id: 'parent_venv_1a2b3c4d', ...(x.root || {}) },
+      { id: 'custom', title: 'Another environment', path: '', state: 'unset', detail: '', missing: [], fix: '', selected: false, automatic: false, command_id: '', ...(x.custom || {}) }];
+    const SETUP = (/** @type {any} */ status, /** @type {any[]} */ environments, /** @type {any} */ local = {}) => ({ workspace: '/home/user/dev/project/gt_rw', sibling: MFDIR, local_file: '/home/user/dev/project/gt_rw/config/mf.local.toml',
+      local: { path: '', command: '', cache_dir: '', venv: '', ...local }, local_error: '', locations: [], shadowed: {}, env: [], environments, cache_dir_exists: true, status,
+      candidates: [{ id: 'folder_venv', label: 'the .venv of the MF folder', program: `${MFDIR}/.venv/bin/mf`, exists: true, broken: '', venv: `${MFDIR}/.venv`, selected: false },
+        { id: 'parent_venv_1a2b3c4d', label: 'the .venv of the project', program: '/home/user/dev/project/.venv/bin/mf', exists: true, broken: '', venv: '/home/user/dev/project/.venv', selected: false },
+        { id: 'path', label: 'mf on the PATH', program: '/usr/local/bin/mf', exists: true, broken: '', venv: '', selected: false }] });
+
+    it('a broken environment: the badge is not "ready", the reason is said once with the button that fixes it, and nothing is started', async () => {
+      /** @type {string[]} */ const calls = [];
+      const WHY = 'Its Python is gone: /home/user/dev/oldname/.venv/bin/python';
+      const broken = { ...STATUS, path: MFDIR, runnable: false, state: 'broken', state_text: 'The chosen Python environment cannot start Model Forensic. Choose another one.', environment: { id: 'folder', path: `${MFDIR}/.venv`, how: 'mf' } };
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(broken);
+        if (u.endsWith('/search')) { calls.push('search'); return jsonRes({ error: { code: 'bad_request', message: WHY } }, 400); }
+        if (u.endsWith('/setup') && !(o && o.method === 'POST')) return jsonRes(SETUP(broken, ENVS('folder', { folder: { state: 'broken', detail: WHY, command_id: '', fix: `uv venv --allow-existing ${MFDIR}/.venv` } })));
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [RUN] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!role(root, 'state-problem') && !!button(root, 'Use for recompute'));
+        expect(role(root, 'state').dataset.state).toBe('broken');
+        expect(role(root, 'state').textContent).toBe('not working');                     // never "ready" from `available`
+        const said = (/** @type {string} */ t) => ((root.textContent || '').split(t).length - 1);
+        expect(said('The chosen Python environment cannot start Model Forensic.')).toBe(1);
+        expect(root.querySelectorAll('[role="alert"]').length).toBe(1);
+        expect(calls).toEqual([]);                                                       // a search that cannot work is not tried, so its error is not a second notice
+        expect(role(root, 'search').disabled).toBe(true);
+        expect(role(root, 'search-off').textContent).toBe('Not available until a Python environment can start Model Forensic.');
+        expect(role(root, 'blocked').textContent).toBe('Not available until a Python environment can start Model Forensic.');
+        expect(role(root, 'fetch').disabled).toBe(true);
+        expect(button(root, 'Use for recompute').disabled).toBe(false);                  // what is on this machine stays usable
+        button(root, 'Open setup').click();
+        await wait(() => !!root.querySelector('[data-env="folder"]'));
+        expect(role(root, 'state-problem')).toBeNull();                                  // in Setup the row says it, next to its fix
+        const row = /** @type {HTMLElement} */ (root.querySelector('[data-env="folder"]'));
+        expect(row.classList.contains('on')).toBe(true);
+        expect(row.textContent).toContain(WHY);
+        expect(said(WHY)).toBe(1);
+        expect(row.querySelector('.badge-fp')?.textContent).toBe('broken');
+        expect(!!row.querySelector('[data-role="copy-fix"]')).toBe(true);
+        expect(role(root, 'search')).toBeNull();
+      });
+    });
+
+    it('the Python environment: always three rows; a row is chosen by its id, another folder by its path, and "Back to automatic" drops the choice', async () => {
+      /** @type {string[]} */ const saves = [];
+      let sel = 'folder';
+      /** @type {any} */ let custom = {};
+      const doc = () => SETUP(STATUS, ENVS(sel, { folder: { automatic: sel === 'folder' && !saves.length }, root: { state: 'packages', missing: ['typer'], detail: 'Model Forensic is not installed there.', fix: 'uv pip install -e x', command_id: 'parent_venv_1a2b3c4d' }, custom }), saves.length && sel !== 'folder' ? { command: 'x' } : {});
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes({ ...STATUS, path: MFDIR, state: 'ready', state_text: '' });
+        if (u.endsWith('/setup') && o && o.method === 'POST') {
+          saves.push(o.body);
+          const b = JSON.parse(o.body);
+          if (b.venv) { custom = { path: b.venv, state: 'ready', selected: true }; sel = 'custom'; } else if (b.command_id === 'auto') { sel = 'folder'; custom = {}; } else sel = b.command_id === 'folder_venv' ? 'folder' : 'root';
+          return jsonRes(doc());
+        }
+        if (u.endsWith('/setup')) return jsonRes(doc());
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => root.querySelectorAll('.mfb-env').length === 3);
+        const rows = () => Array.from(root.querySelectorAll('.mfb-env')).map((el) => /** @type {HTMLElement} */ (el));
+        expect(rows().map((el) => el.dataset.env)).toEqual(['folder', 'root', 'custom']);
+        expect(rows().map((el) => el.querySelector('.mfb-env-title')?.firstChild?.textContent)).toEqual(['Model Forensic folder', 'Project root', 'Another environment']);
+        expect(rows()[0].textContent).toContain('in use · automatic');
+        expect(rows()[1].textContent).toContain('missing typer');
+        expect(rows()[0].querySelector('.mfb-path')?.getAttribute('data-full')).toBe(`${MFDIR}/.venv`);           // short on the page, in full on hover and with Copy
+        expect(rows()[0].querySelector('.mfb-path')?.textContent).toBe('Model Forensic/.venv');
+        expect(root.textContent).toContain('The code that runs is always Model Forensic\'s own.');
+        expect(role(root, 'env-auto')).toBeNull();                                       // nothing was chosen by hand yet
+        expect(root.querySelector('[data-role="other-programs"]')?.textContent).toContain('mf on the PATH');       // any other program: under Advanced
+        expect(root.querySelector('input[aria-label="command"]')).toBeNull();
+        const pick = (/** @type {number} */ i) => { const r = /** @type {HTMLInputElement} */ (rows()[i].querySelector('input[type="radio"]')); r.checked = true; r.dispatchEvent(new Event('change')); };
+        pick(1);
+        await wait(() => saves.length === 1 && rows()[1].classList.contains('on'));
+        expect(saves[0]).toBe('{"command_id":"parent_venv_1a2b3c4d"}');
+        role(root, 'edit-venv').click();
+        const input = /** @type {HTMLInputElement} */ (root.querySelector('input[aria-label="Python environment folder"]'));
+        input.value = '/home/user/envs/mf/.venv';
+        button(root, 'Use this environment').click();
+        await wait(() => saves.length === 2 && rows()[2].classList.contains('on'));
+        expect(saves[1]).toBe('{"venv":"/home/user/envs/mf/.venv"}');
+        role(root, 'env-auto').click();
+        await wait(() => saves.length === 3 && rows()[0].classList.contains('on'));
+        expect(saves[2]).toBe('{"command_id":"auto"}');
+      }, (ctx) => { ctx.tabState('mf_bridge').setupOpen = true; });
+    });
+
+    it('a test of a program that is not allowed yet shows its full path first; "Confirm and test" allows it and starts it', async () => {
+      /** @type {string[]} */ const posts = [];
+      let allowed = false;
+      const st = { ...STATUS, path: MFDIR, state: 'ready', state_text: '' };
+      await withTab((u, o) => {
+        if (u.endsWith('/status')) return jsonRes(st);
+        if (u.endsWith('/setup/test')) { posts.push(`test ${o.body}`); return allowed ? jsonRes({ ok: true, exit_code: 0, timed_out: false, elapsed_s: 1, output: 'Usage: mf', command: ['mf'] }) : jsonRes({ error: { code: 'conflict', message: 'confirm the program first' } }, 409); }
+        if (u.endsWith('/setup/confirm')) { posts.push(`confirm ${o.body}`); allowed = true; return jsonRes(SETUP(st, ENVS('folder'))); }
+        if (u.endsWith('/setup')) return jsonRes(SETUP(st, ENVS('folder')));
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: '', runs: [] });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root) => {
+        await wait(() => !!root.querySelector('[data-env="root"] [data-role="test"]'));
+        /** @type {HTMLButtonElement} */ (root.querySelector('[data-env="root"] [data-role="test"]')).click();
+        await wait(() => !!role(root, 'confirm-test'));
+        expect(role(root, 'confirm-test').textContent).toContain('/home/user/dev/project/.venv/bin/mf');          // the full program path, as text
+        expect(posts).toEqual(['test {"command_id":"parent_venv_1a2b3c4d"}']);
+        button(root, 'Confirm and test').click();
+        await wait(() => !!role(root, 'test-result'));
+        expect(posts.slice(1)).toEqual(['confirm {"command_id":"parent_venv_1a2b3c4d"}', 'test {"command_id":"parent_venv_1a2b3c4d"}']);
+        expect(role(root, 'test-result').textContent).toContain('Starts fine');
+      }, (ctx) => { ctx.tabState('mf_bridge').setupOpen = true; });
+    });
+
+    it('switched off: one sentence and the way to Settings, nothing else', async () => {
+      await withTab((u) => {
+        if (u.endsWith('/status')) return jsonRes({ enabled: false, found: false, available: false, runnable: false, state: 'off', state_text: 'Switched off in Settings.' });
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      }, async (root, ctx) => {
+        await wait(() => !!role(root, 'state-problem'));
+        expect(role(root, 'state').textContent).toBe('off');
+        expect(role(root, 'state-problem').textContent).toContain('Switched off in Settings.');
+        expect(role(root, 'setup')).toBeNull();
+        button(root, 'Open Settings').click();
+        expect(ctx.nav).toBe('settings');
+      });
+    });
+
     it('an unverifiable process is a note without a Kill button', () => {
       const t = L.orphanView({ orphan: null, orphan_unverified: { pid: 77, run: 'ws1:x' } });
       expect(t).toContain('process 77');
@@ -873,6 +1022,156 @@ export async function register(base) {
       expect(L.runList(doc, null, 'ws9:new_run').open).toBe('ws9:new_run');
       expect(L.runList(doc, null, 'sleepy_1').open).toBe('');
       expect(L.runList(doc, null, 'a b').open).toBe('');
+    });
+  });
+
+  describe('model forensic page state, paths and environments', () => {
+    it('the badge comes from `state`, never from `available`; an older backend is read from its old fields', () => {
+      const v = L.stateView({ available: true, found: true, runnable: false, state: 'broken', state_text: 'The chosen Python environment cannot start Model Forensic. Choose another one.' });
+      expect([v.state, v.label, v.kind, v.fix, v.ready]).toEqual(['broken', 'not working', 'err', 'setup', false]);
+      expect(v.text).toContain('Choose another one.');
+      expect(L.stateView({ available: true, state: 'confirm' }).label).toBe('needs confirming');
+      expect(L.stateView({ available: true, state: 'no_program' }).label).toBe('not set up');
+      expect(L.stateView({ available: true, runnable: true, state: 'ready' }).ready).toBe(true);
+      expect(L.stateView({ enabled: false }).state).toBe('off');
+      expect(L.stateView({ enabled: true, found: false, available: false }).state).toBe('no_folder');
+      expect(L.stateView({ ...STATUS, runnable: false }).state).toBe('broken');
+      expect(L.stateView({ ...STATUS, runnable: false, command: null }).state).toBe('no_program');
+      expect(L.stateView({ ...STATUS, needs_confirm: true, confirmed: false, program: '/x/mf' }).state).toBe('confirm');
+      expect(L.stateView(STATUS).state).toBe('ready');
+      expect(L.stateView({ ...STATUS, state: 'something new' }).state).toBe('ready');          // an unknown word is not trusted: the old fields decide
+      expect(L.stateView(null).state).toBe('unknown');
+      expect(L.stateView(null).ready).toBe(false);
+    });
+    it('what the lower parts say while nothing can start, and which one notice is shown', () => {
+      expect(L.blockedText(STATUS)).toBe('');
+      expect(L.blockedText({ ...STATUS, state: 'broken' })).toBe('Not available until a Python environment can start Model Forensic.');
+      expect(L.blockedText({ ...STATUS, state: 'confirm' })).toBe('Not available until the program is confirmed.');
+      expect(L.blockedText({ ...STATUS, launch_allowed: false })).toBe('Not available: view only.');
+      expect(L.blockedText(null)).toContain('no answer');
+      const conf = { ...STATUS, state: 'confirm', needs_confirm: true, confirmed: false, program: '/x/mf' };
+      expect(L.noticeKind({ ...conf, launch_allowed: false, orphan: { pid: 1 } }, false)).toBe('lan');       // one at a time, by priority
+      expect(L.noticeKind({ ...conf, orphan: { pid: 1 } }, false)).toBe('confirm');
+      expect(L.noticeKind(conf, true)).toBe('confirm');                                          // the confirmation is on top in Setup too
+      expect(L.noticeKind({ ...STATUS, state: 'broken', orphan: { pid: 1 } }, false)).toBe('state');
+      expect(L.noticeKind({ ...STATUS, state: 'broken' }, true)).toBe('');                       // in Setup the card says it
+      expect(L.noticeKind({ enabled: false, state: 'off' }, true)).toBe('state');
+      expect(L.noticeKind({ ...STATUS, orphan: { pid: 1, run: 'r' } }, false)).toBe('orphan');
+      expect(L.noticeKind(STATUS, false)).toBe('');
+      expect(L.noticeKind(null, false)).toBe('');
+      const lan = L.lanParts({ launch_allowed: false, bind_host: '0.0.0.0' });
+      expect(lan && lan.text).toContain('listens on 0.0.0.0');
+      expect(lan && lan.fix).toContain('GTWB_ALLOW_LAUNCH=1');
+      expect(L.lanParts({})).toBeNull();
+    });
+    it('paths are short: relative to a named folder, else the middle folders go; the file name always stays', () => {
+      const long = '/home/user/dev/project/tmp/scripts_collection/_tooling/azure_tooling/model_forensic_pipeline_v2/.mf/artifacts/runs/demo/funny_parrot/stages/train/stage_output/checkpoints/last.ckpt';
+      const roots = [{ name: 'downloads', path: '/home/user/dev/project/tmp/scripts_collection/_tooling/azure_tooling/model_forensic_pipeline_v2/.mf/artifacts' }, { name: 'Model Forensic', path: '/home/user/dev/project/tmp/scripts_collection/_tooling/azure_tooling/model_forensic_pipeline_v2/' }];
+      expect(L.shortPath('/data/mf/last.ckpt')).toBe('/data/mf/last.ckpt');
+      expect(L.shortPath(long, { roots, max: 56 })).toBe('downloads/…/train/stage_output/checkpoints/last.ckpt');       // the longest matching folder names it
+      expect(L.shortPath(long, { max: 44 })).toBe('/home/…/stage_output/checkpoints/last.ckpt');
+      expect(L.shortPath(`${roots[1].path}.venv`, { roots })).toBe('Model Forensic/.venv');
+      expect(L.shortPath(roots[0].path, { roots })).toBe('downloads');
+      expect(L.shortPath(`${roots[0].path}x/a.ckpt`, { roots, max: 200 })).toBe('Model Forensic/.mf/artifactsx/a.ckpt');   // a folder is a prefix only at a separator
+      for (const p of [long, 'C:\\Users\\user\\dev\\project\\model_forensic_pipeline_v2\\.mf\\artifacts\\runs\\demo\\funny\\last.ckpt', `/a/${'x'.repeat(300)}.ckpt`]) {
+        for (const max of [20, 44, 56]) {
+          const s = L.shortPath(p, { max });
+          expect(s.length <= max).toBe(true);
+          expect(s.endsWith('.ckpt')).toBe(true);
+        }
+      }
+      expect(L.shortPath('C:\\Data\\MF\\.mf\\artifacts\\runs\\a\\last.ckpt', { roots: [{ name: 'downloads', path: 'c:/data/mf/.mf/artifacts' }] })).toBe('downloads/runs/a/last.ckpt');
+      expect(L.shortPath('')).toBe('');
+      expect(L.shortPath(null)).toBe('');
+      expect(L.pathRoots({ cache_dir: '/c', path: '/m' }).map((/** @type {any} */ r) => r.name)).toEqual(['downloads', 'Model Forensic']);
+      expect(L.pathRoots(null)).toEqual([]);
+    });
+    it('the environments: always three rows in order; missing fields are filled; what is sent is an id or a folder, never a command', () => {
+      const rows = L.environmentRows({ environments: [
+        { id: 'root', title: 'Project root', path: '/p/.venv', state: 'packages', detail: 'not installed', missing: ['typer', 'a', 'b', 'c'], fix: 'uv pip install x', selected: false, automatic: false, command_id: 'parent_venv_1' },
+        { id: 'folder', path: '/p/mf/.venv', state: 'ready', selected: true, automatic: true, command_id: 'folder_venv' }],
+      candidates: [{ id: 'folder_venv', label: 'l', program: '/p/mf/.venv/bin/mf', exists: true, venv: '/p/mf/.venv' }, { id: 'path', label: 'mf on PATH', program: '/usr/bin/mf', exists: true }] });
+      expect(rows.map((/** @type {any} */ r) => r.id)).toEqual(['folder', 'root', 'custom']);
+      expect(rows[0].title).toBe('Model Forensic folder');
+      expect(rows[0].program).toBe('/p/mf/.venv/bin/mf');                           // the full path that a confirmation shows
+      expect([rows[0].selected, rows[0].automatic]).toEqual([true, true]);
+      expect(rows[2].state).toBe('unset');
+      expect(L.envStateView(rows[0])).toEqual({ word: 'ready', kind: 'tp' });
+      expect(L.envStateView(rows[1])).toEqual({ word: 'missing typer, a, b +1', kind: 'warn' });
+      expect(L.envStateView(rows[2]).word).toBe('not chosen');
+      expect(L.envStateView({ ...rows[1], state: 'broken' }).kind).toBe('fp');
+      expect(L.envStateView({ ...rows[1], state: 'missing' }).word).toBe('not found');
+      expect(L.envChoice(rows[0])).toEqual({ command_id: 'folder_venv' });
+      expect(L.envChoice({ ...rows[0], commandId: '' })).toBeNull();
+      expect(L.envChoice(rows[2])).toBeNull();
+      expect(L.envChoice({ ...rows[2], path: '/e/.venv', state: 'ready', commandId: 'x' })).toEqual({ venv: '/e/.venv' });
+      expect(L.envChoice({ ...rows[2], path: '/e/.venv', state: 'broken' })).toBeNull();
+      expect(L.otherPrograms({ environments: [{ id: 'folder', path: '/p/mf/.venv', command_id: 'folder_venv' }], candidates: [{ id: 'folder_venv', program: 'a', venv: '/p/mf/.venv' }, { id: 'path', program: '/usr/bin/mf' }] }).map((/** @type {any} */ c) => c.id)).toEqual(['path']);
+      expect(L.environmentRows(null).map((/** @type {any} */ r) => r.state)).toEqual(['missing', 'missing', 'unset']);
+      expect(L.environmentRows({ environments: [{ id: 'folder', state: 'weird' }] })[0].state).toBe('missing');
+    });
+    it('the configs of a run: one per real step; a copy that a later stage repeats is not a second config, and nothing is dropped', () => {
+      const S = 'stage_output/summaries/';
+      const f = (/** @type {string} */ path, /** @type {string} */ stage, /** @type {string} */ run = `ws:${stage}-1`) => ({ path, ref: `${run}::${path}`, stage, size: 10, cached: false });
+      const names = (/** @type {any[]} */ xs) => xs.map((x) => `${x.stage}|${x.path.split('/').slice(-2)[0]}`);
+      // a plain run: the evaluate stage lists the training config again
+      const plain = [f(`${S}train/composed_config.yaml`, 'train'), f('stage_output/checkpoints/last.ckpt', 'train'), f(`${S}train/composed_config.yaml`, 'evaluate_torch'), f(`${S}evaluate_torch/composed_config.yaml`, 'evaluate_torch')];
+      const p = L.mainConfigs(plain);
+      expect(names(p.main)).toEqual(['train|train', 'evaluate_torch|evaluate_torch']);
+      expect(names(p.others)).toEqual(['evaluate_torch|train']);                            // still reachable under "All files"
+      expect(p.main.map((/** @type {any} */ x) => L.configLabel(x, p.main))).toEqual(['train · composed_config.yaml', 'evaluate_torch · composed_config.yaml']);
+      expect(L.defaultFileSelection(plain).refs).toEqual([plain[1].ref, plain[0].ref]);
+      // inside a stage the config directly in summaries/<folder>/ is the one; a deeper one is kept apart
+      const deep = [f(`${S}train/composed_config.yaml`, 'train'), f(`${S}train/hydra/composed_config.yaml`, 'train'), f('outputs/composed_config.yaml', 'export')];
+      expect(names(L.mainConfigs(deep).main)).toEqual(['train|train', 'export|outputs']);     // a stage without a direct one keeps what it has
+      expect(L.mainConfigs(deep).others.length).toBe(1);
+      // fine-tune, as two stages (the second repeats the first one's config) and as two folders of one stage
+      const ft = [f(`${S}train/composed_config.yaml`, 'train'), f(`${S}train/composed_config.yaml`, 'train_finetune'), f(`${S}train_finetune/composed_config.yaml`, 'train_finetune')];
+      expect(names(L.mainConfigs(ft).main)).toEqual(['train|train', 'train_finetune|train_finetune']);
+      const one = [f(`${S}train/composed_config.yaml`, 'train'), f(`${S}train_finetune/composed_config.yaml`, 'train')];
+      const o = L.mainConfigs(one);
+      expect(o.main.length).toBe(2);
+      expect(o.main.map((/** @type {any} */ x) => L.configLabel(x, o.main))).toEqual(['train · train · composed_config.yaml', 'train · train_finetune · composed_config.yaml']);
+      expect(L.defaultFileSelection(one).refs).toEqual([one[0].ref]);
+      // what Azure really holds: every stage saves its config twice, in outputs/ and in summaries/<folder>/
+      const real = [f('outputs/composed_config.yaml', 'train'), f(`${S}train/composed_config.yaml`, 'train'), f('outputs/composed_config.yaml', 'evaluate_torch'), f(`${S}evaluate_torch_offline/composed_config.yaml`, 'evaluate_torch')];
+      expect(names(L.mainConfigs(real).main)).toEqual(['train|train', 'evaluate_torch|evaluate_torch_offline']);
+      expect(L.mainConfigs(real).others.length).toBe(2);
+      // pretrain and train_finetune are both a training step: both write summaries/train, both are real, in the evaluation it is a copy
+      const two = [f(`${S}train/composed_config.yaml`, 'pretrain'), f(`${S}train/composed_config.yaml`, 'train_finetune'), f(`${S}train/composed_config.yaml`, 'evaluate_torch'), f(`${S}evaluate_torch_offline/composed_config.yaml`, 'evaluate_torch')];
+      expect(names(L.mainConfigs(two).main)).toEqual(['pretrain|train', 'train_finetune|train', 'evaluate_torch|evaluate_torch_offline']);
+      // whichever stage the listing names first
+      expect(names(L.mainConfigs([plain[2], plain[3], plain[0]]).main)).toEqual(['evaluate_torch|evaluate_torch', 'train|train']);
+      // a repeated step: the same stage and path under another run id; both are real and told apart by the run id
+      const rep = [f(`${S}train/composed_config.yaml`, 'train', 'ws:olden_ear_aaa111'), f(`${S}train/composed_config.yaml`, 'train', 'ws:olden_ear_bbb222')];
+      const r = L.mainConfigs(rep);
+      expect(r.main.length).toBe(2);
+      expect(r.others.length).toBe(0);
+      expect(r.main.map((/** @type {any} */ x) => L.configLabel(x, r.main))).toEqual(['train · aaa111 · composed_config.yaml', 'train · bbb222 · composed_config.yaml']);
+      expect(L.mainConfigs([])).toEqual({ main: [], others: [] });
+      expect(L.mainConfigs(/** @type {any} */ (null))).toEqual({ main: [], others: [] });
+      expect(L.configLabel({ path: 'composed_config.yaml', stage: '' }, [])).toBe('composed_config.yaml');
+    });
+    it('downloaded configs follow the same rule: the copy of another stage is not listed as a second config', () => {
+      const c = (/** @type {string} */ rel) => ({ name: rel.split('/').slice(-2)[0], rel_path: rel, path: `/c/runs/ws/r/${rel}` });
+      const both = L.localConfigs([c('stages/train/stage_output/summaries/train/composed_config.yaml'), c('stages/evaluate_torch/stage_output/summaries/train/composed_config.yaml'), c('stages/evaluate_torch/stage_output/summaries/evaluate_torch/composed_config.yaml')]);
+      expect(both.main.map((x) => x.label)).toEqual(['train', 'evaluate_torch']);
+      expect(both.others.map((x) => x.path)).toEqual(['/c/runs/ws/r/stages/evaluate_torch/stage_output/summaries/train/composed_config.yaml']);
+      expect(L.localConfigs(RUN.configs).main.map((x) => x.label)).toEqual(['train', 'evaluate_torch_offline']);
+      const rows = L.runRows({ runs: [{ run: 'ws:r', checkpoint: null, configs: [c('stages/train/stage_output/summaries/train/composed_config.yaml'), c('stages/evaluate_torch/stage_output/summaries/train/composed_config.yaml')] }] });
+      expect([rows[0].configs.length, rows[0].moreConfigs.length]).toEqual([1, 1]);
+      expect(L.localConfigs(null)).toEqual({ main: [], others: [] });
+    });
+    it('an older backend without `environments`: the rows are read from its candidates', () => {
+      const old = { local: { venv: '/e/.venv' }, venv_problem: '', candidates: [
+        { id: 'folder_venv', label: 'a', program: '/m/.venv/bin/mf', exists: true, broken: 'interpreter missing', venv: '/m/.venv', selected: false },
+        { id: 'parent_venv_9', label: 'b', program: '/p/.venv/bin/mf', exists: true, broken: '', venv: '/p/.venv', selected: true },
+        { id: 'custom_venv', label: 'c', program: '/e/.venv/bin/mf', exists: true, broken: '', venv: '/e/.venv', selected: false }] };
+      const rows = L.environmentRows(old);
+      expect(rows.map((/** @type {any} */ r) => [r.state, r.selected, r.commandId])).toEqual([['broken', false, ''], ['ready', true, 'parent_venv_9'], ['ready', false, '']]);
+      expect(rows[0].detail).toBe('interpreter missing');
+      expect(rows[2].path).toBe('/e/.venv');
+      expect(L.environmentRows({ ...old, local: { venv: '/p/.venv' } })[2].state).toBe('unset');                  // the project root is not listed a second time
     });
   });
 
@@ -1006,8 +1305,8 @@ export async function register(base) {
       const f = (/** @type {any} */ x) => L.failureHint({ finished: true, state: 'failed', log: [], ...x });
       const h127 = f({ exit_code: 127, log: ['sh: 1: /x/python: not found'], error: 'Model Forensic exited with code 127 (see the log)' });
       expect(h127.kind).toBe('env');
-      expect(h127.text).toBe('The program or its Python interpreter could not be started: sh: 1: /x/python: not found; pick another environment above.');
-      expect(f({ error: 'Model Forensic exited with code 127 (see the log)' }).text).toBe('The program or its Python interpreter could not be started; pick another environment above.');
+      expect(h127.text).toBe('The program or its Python interpreter could not be started: sh: 1: /x/python: not found; choose another Python environment in Model Forensic\'s Setup.');
+      expect(f({ error: 'Model Forensic exited with code 127 (see the log)' }).text).toBe('The program or its Python interpreter could not be started; choose another Python environment in Model Forensic\'s Setup.');
       expect(f({ exit_code: 126 }).text).toContain('not executable');
       // the line that says why, not simply the first one
       const noisy = f({ exit_code: 127, log: ['starting', 'INFO loading', '/m/.venv/bin/mf: line 2: /gone/python: No such file or directory', 'trailing'] });
