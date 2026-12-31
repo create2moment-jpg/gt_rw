@@ -7,6 +7,11 @@
 import { h, clear } from '../core/util.js';
 import { bus } from '../core/events.js';
 import * as L from './layouts_logic.js';
+import { TABS } from '../tabs/registry.js';
+import { TAB_ORDERS, findTabs, sectionLabel, sortTabs } from '../tabs/tab_list.js';
+
+/** What the list of tabs shows now; kept while the page draws itself again after an edit. */
+const view = { q: '', by: 'sidebar' };
 
 /** @typedef {import('./manager.js').LayoutManager} LayoutManager */
 
@@ -67,36 +72,54 @@ export function renderLayouts(pane, mgr, rerender) {
   const order = [...shown, ...all.filter((t) => !shown.includes(t))];
   const list = h('ul', { class: 'lay-tabs', 'aria-label': 'Tabs of the layout' });
   /** @type {string | null} */ let dragging = null;
-  for (const id of order) {
-    const on = shown.includes(id);
-    const pinned = id === L.PINNED_TAB;
-    const cb = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: on, disabled: pinned, 'aria-label': `Show ${mgr.tabLabel(id)}` }));
-    cb.addEventListener('change', () => { mgr.edit((l) => L.withTabShown(l, id, cb.checked, all)); rerender(); });
-    const i = shown.indexOf(id);
-    const li = h('li', { class: `lay-tab${on ? '' : ' off'}`, draggable: on ? 'true' : null, dataset: { tab: id } },
-      h('span', { class: 'lay-grip', 'aria-hidden': 'true', title: 'Drag to reorder' }, on ? '⋮⋮' : ''), cb,
-      h('span', { class: 'lay-label' }, mgr.tabLabel(id), pinned ? h('span', { class: 'lay-note' }, '  always shown') : null), h('span', { class: 'lay-id' }, id),
-      h('button', { class: 'btn btn-icon', type: 'button', title: 'Move up', 'aria-label': `Move ${mgr.tabLabel(id)} up`, disabled: !on || i <= 0, onclick: () => { mgr.edit((l) => L.withTabMoved(l, id, -1, all)); rerender(); } }, '↑'),
-      h('button', { class: 'btn btn-icon', type: 'button', title: 'Move down', 'aria-label': `Move ${mgr.tabLabel(id)} down`, disabled: !on || i < 0 || i >= shown.length - 1, onclick: () => { mgr.edit((l) => L.withTabMoved(l, id, 1, all)); rerender(); } }, '↓'));
-    li.addEventListener('dragstart', (e) => { dragging = id; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); } });
-    li.addEventListener('dragover', (e) => { if (dragging && on) { e.preventDefault(); li.classList.add('dragover'); } });
-    li.addEventListener('dragleave', () => li.classList.remove('dragover'));
-    li.addEventListener('drop', (e) => {
-      e.preventDefault();
-      li.classList.remove('dragover');
-      if (dragging && on && dragging !== id) { const t = dragging; mgr.edit((l) => L.withTabDropped(l, t, id, all)); rerender(); }
-      dragging = null;
-    });
-    li.addEventListener('dragend', () => { dragging = null; });
-    list.append(li);
-  }
+  const infos = order.map((id) => { const d = TABS.find((x) => x.id === id); return { id, label: mgr.tabLabel(id), section: d ? d.section : '', title: d ? d.title : '' }; });
+  const listed = () => findTabs(sortTabs(infos, view.by, (id) => shown.includes(id)), view.q);
+  const search = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'input', placeholder: 'Find a tab', 'aria-label': 'Find a tab in this list', value: view.q, spellcheck: 'false', oninput: () => { view.q = search.value; drawTabs(); } }));
+  const orderSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Order of this list', onchange: () => { view.by = orderSel.value; drawTabs(); } }, TAB_ORDERS.map((x) => h('option', { value: x.id }, x.label))));
+  orderSel.value = view.by;
+  const useOrder = h('button', { class: 'btn', type: 'button', title: 'The tabs of the sidebar take this order, inside each section', onclick: () => {
+    const ids = sortTabs(infos, view.by, (id) => shown.includes(id)).map((x) => x.id);
+    view.by = 'sidebar';
+    mgr.edit((l) => L.withTabOrder(l, ids, all));
+    rerender();
+  } }, 'Use in the sidebar');
+  const drawTabs = () => {
+    const plain = view.by === 'sidebar' && !view.q.trim();                   // only then does a move mean what it looks like
+    clear(list);
+    for (const { id, section } of listed()) {
+      const on = shown.includes(id);
+      const pinned = id === L.PINNED_TAB;
+      const cb = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: on, disabled: pinned, 'aria-label': `Show ${mgr.tabLabel(id)}` }));
+      cb.addEventListener('change', () => { mgr.edit((l) => L.withTabShown(l, id, cb.checked, all)); rerender(); });
+      const i = shown.indexOf(id);
+      const li = h('li', { class: `lay-tab${on ? '' : ' off'}`, draggable: on && plain ? 'true' : null, dataset: { tab: id } },
+        h('span', { class: 'lay-grip', 'aria-hidden': 'true', title: 'Drag to reorder' }, on && plain ? '⋮⋮' : ''), cb,
+        h('span', { class: 'lay-label' }, mgr.tabLabel(id), pinned ? h('span', { class: 'lay-note' }, '  always shown') : null), h('span', { class: 'lay-id' }, sectionLabel({ id, label: '', section })),
+        h('button', { class: 'btn btn-icon', type: 'button', title: 'Move up', 'aria-label': `Move ${mgr.tabLabel(id)} up`, disabled: !on || i <= 0, hidden: !plain, onclick: () => { mgr.edit((l) => L.withTabMoved(l, id, -1, all)); rerender(); } }, '↑'),
+        h('button', { class: 'btn btn-icon', type: 'button', title: 'Move down', 'aria-label': `Move ${mgr.tabLabel(id)} down`, hidden: !plain, disabled: !on || i < 0 || i >= shown.length - 1, onclick: () => { mgr.edit((l) => L.withTabMoved(l, id, 1, all)); rerender(); } }, '↓'));
+      li.addEventListener('dragstart', (e) => { dragging = id; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); } });
+      li.addEventListener('dragover', (e) => { if (dragging && on) { e.preventDefault(); li.classList.add('dragover'); } });
+      li.addEventListener('dragleave', () => li.classList.remove('dragover'));
+      li.addEventListener('drop', (e) => {
+        e.preventDefault();
+        li.classList.remove('dragover');
+        if (dragging && on && dragging !== id) { const t = dragging; mgr.edit((l) => L.withTabDropped(l, t, id, all)); rerender(); }
+        dragging = null;
+      });
+      li.addEventListener('dragend', () => { dragging = null; });
+      list.append(li);
+    }
+    if (!list.children.length) list.append(h('li', { class: 'lay-note', role: 'status' }, `No tab for "${view.q.trim()}"`));
+    useOrder.hidden = view.by === 'sidebar';
+  };
+  drawTabs();
   const startSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Start tab' }));
   startSel.append(h('option', { value: '' }, '(first tab)'));
   for (const id of shown) startSel.append(h('option', { value: id }, mgr.tabLabel(id)));
   startSel.value = lay && lay.start_tab && shown.includes(lay.start_tab) ? lay.start_tab : '';
   startSel.addEventListener('change', () => { mgr.edit((l) => L.withStartTab(l, startSel.value)); rerender(); });
-  blocks.push(card('Tabs', [h('p', { class: 'lay-note' }, 'Tick the tabs to show; drag the rows or use the arrows to reorder. A hidden tab can still be opened by its link (a banner offers to show it).'),
-    list, h('div', { class: 'lay-row' }, h('label', null, 'Start tab', startSel))]));
+  blocks.push(card('Tabs', [h('p', { class: 'lay-note' }, 'Tick the tabs to show; drag the rows or use the arrows to reorder, or sort the list and take that order. A hidden tab can still be opened by its link (a banner offers to show it) and is found with Ctrl+K.'),
+    h('div', { class: 'lay-row lay-tools' }, search, h('label', null, 'Sort', orderSel), useOrder), list, h('div', { class: 'lay-row' }, h('label', null, 'Start tab', startSel))]));
 
   // ---- panels and splits
   const saved = Object.keys((lay && lay.tab) || {});

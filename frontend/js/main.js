@@ -23,6 +23,8 @@ import { createClientFromLocation } from './api/client.js';
 import { DataService } from './api/data.js';
 import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections, tabGate, usesFrames } from './tabs/registry.js';
 import { probeTabs } from './tabs/probe.js';
+import { tabFinder } from './tabs/tab_finder.js';
+import { sortTabs } from './tabs/tab_list.js';
 import { CTX_API_VERSION, applyPlugins, offCard, offPlugin, routableTabs } from './tabs/plugins.js';
 import { mountInspector } from './components/Inspector.js';
 import { Timeline } from './components/Timeline.js';
@@ -547,17 +549,28 @@ async function boot() {
     h('button', { class: 'nav-btn', dataset: { tab: t.id, navI: String(i) }, title: `${t.title}${keyHint(t.key)}`, onclick: () => store.set({ tab: t.id }) },
       h('span', { class: 'nav-ico', 'aria-hidden': 'true' }), h('span', { class: 'nav-label' }, t.label),
       t.key ? h('kbd', { class: 'nav-key' }, t.key) : null)]));
+  const navIcon = (/** @type {string} */ id) => (settings.get('appearance.nav_icons', 'emoji') !== 'letters' && EMOJI[id] ? EMOJI[id] : tabDef(id).short);
+  const finder = tabFinder({
+    tabs: () => TABS.filter((t) => navButtons.get(t.id)?.style.display !== 'none'),   // an add-on that is not there is not offered
+    current: () => store.getState().tab, icon: navIcon, open: (id) => store.set({ tab: id }),
+    hidden: (id) => { const b = navButtons.get(id); return !b || b.classList.contains('nav-off-layout') || !!b.closest('.nav-sec.closed'); },
+  });
+  const findBtn = h('button', { class: 'nav-find', type: 'button', title: 'Find a tab (Ctrl+K)', 'aria-label': 'Find a tab', 'aria-haspopup': 'dialog', onclick: () => finder.open() },
+    h('span', { class: 'nav-ico is-emoji', 'aria-hidden': 'true' }, '🔍'), h('span', { class: 'nav-label' }, 'Find a tab'), h('kbd', { class: 'nav-key' }, 'Ctrl K'));
+  window.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); finder.open(); } });
   /** Sections for the mode. A layout that lists its own tabs has made the choice already: no "More tools" then. */
   const arrangeNav = () => {
     const own = layoutMgr && Array.isArray(layoutMgr.active()?.tabs);
+    const by = !own && settings.get('appearance.nav_order', 'usual') === 'name' ? 'name' : 'sidebar';
     const boxes = navSections(developerMode() || !!own).map(({ section, tabs }) => {
       const head = h('button', { class: 'nav-sec-head', 'aria-expanded': 'true', title: `${section.label}: show / hide`, onclick: () => toggleSection(section.id) },
         h('span', { class: 'nav-sec-emoji', 'aria-hidden': 'true' }, section.emoji), h('span', { class: 'nav-sec-label' }, section.label),
         h('span', { class: 'nav-sec-chev', 'aria-hidden': 'true' }, '›'));
-      const items = h('div', { class: 'nav-sec-items', role: 'group', 'aria-label': section.label }, tabs.map((t) => navButtons.get(t.id)));
+      const items = h('div', { class: 'nav-sec-items', role: 'group', 'aria-label': section.label }, sortTabs(tabs, by).map((t) => navButtons.get(t.id)));
       return h('div', { class: `nav-sec${section.bottom ? ' nav-sec-bottom' : ''}`, dataset: { sec: section.id } }, head, items);
     });
-    nav.replaceChildren(...boxes);
+    nav.replaceChildren(findBtn, ...boxes);
+    nav.querySelectorAll('.nav-btn').forEach((b, i) => { /** @type {HTMLElement} */ (b).dataset.navI = String(i); });   // the usual place, for a layout without an order
   };
   arrangeNav();
   // Optional add-ons (TabDef.probe): hidden until the backend says they are available (tabs/probe.js)
@@ -842,6 +855,7 @@ async function boot() {
   settings.on('appearance.', (k) => {
     applyAppearance();
     if (k === 'appearance.theme') store.set({ theme: resolveTheme(String(settings.get('appearance.theme', 'dark'))) });
+    if (k === 'appearance.nav_order') rearrangeNav();
     if (k === 'appearance.emoji' || k === 'appearance.nav_icons') updateNav();
   });
   try {

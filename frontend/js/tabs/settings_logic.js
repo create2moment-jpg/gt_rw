@@ -24,7 +24,7 @@ export const CATEGORIES = [
 
 /** Everyday settings: always visible in their category. Everything else is in "Advanced". */
 export const ESSENTIAL = new Set([
-  'appearance.developer_mode', 'appearance.theme', 'appearance.ego_style', 'appearance.density', 'appearance.nav_icons', 'appearance.emoji', 'appearance.progress_bar',
+  'appearance.developer_mode', 'appearance.theme', 'appearance.ego_style', 'appearance.density', 'appearance.nav_order', 'appearance.nav_icons', 'appearance.emoji', 'appearance.progress_bar',
   'player.lidar.max_points', 'player.radar.max_points', 'player.point_size', 'player.bev_range_m', 'player.play_speed',
   'player.decimation',
   'camera.view', 'camera.overlay.boxes', 'camera.overlay.points', 'camera.overlay.lidar', 'camera.overlay.radar',

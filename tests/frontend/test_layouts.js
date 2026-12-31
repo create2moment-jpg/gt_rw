@@ -552,6 +552,35 @@ export async function register(/** @type {string} */ base) {
       expect(L.withSplitReset(r, 'detections', 'rows')).toBe(r);
       expect(L.withSplitReset(lay(), 'player', 'main').tab).toEqual({});
     });
+    it('the list of tabs is searched and sorted without touching the layout, until its order is taken', async () => {
+      const SEC = await import(base + 'js/layouts/settings_section.js');
+      const { mgr, off } = makeMgr([lay({ id: 'focused', title: 'Focused', source: 'repo', sha: 'h', tab: {}, tabs: ['scorecard', 'launcher', 'docs'] })], 'focused');
+      await mgr.load();
+      const pane = document.createElement('div');
+      document.body.append(pane);
+      const again = () => SEC.renderLayouts(pane, mgr, again);
+      again();
+      const get = (/** @type {string} */ s) => /** @type {any} */ (pane.querySelector(s));
+      const rows = () => [...pane.querySelectorAll('.lay-tab')].map((x) => /** @type {HTMLElement} */ (x).dataset.tab);
+      const count = rows().length, use = () => /** @type {HTMLButtonElement} */ ([...pane.querySelectorAll('button')].find((b) => b.textContent === 'Use in the sidebar'));
+      expect(rows().slice(0, 3).join() + use().hidden).toBe('scorecard,launcher,docstrue');
+      const search = get('[aria-label="Find a tab in this list"]');
+      search.value = 'launcher'; search.dispatchEvent(new Event('input'));
+      expect(rows().join()).toBe('launcher');
+      search.value = ''; search.dispatchEvent(new Event('input'));
+      const order = get('[aria-label="Order of this list"]');
+      order.value = 'shown'; order.dispatchEvent(new Event('change'));
+      expect(rows().slice(0, 3).join()).toBe('docs,launcher,scorecard');
+      expect(rows().length).toBe(count);
+      expect(mgr.activeId).toBe('focused');
+      use().click();
+      expect(mgr.activeId).toBe('focused-mine');
+      expect(mgr.active()?.tabs.filter((/** @type {string} */ t) => t !== 'settings').join()).toBe('docs,launcher,scorecard');
+      expect(get('[aria-label="Order of this list"]').value).toBe('sidebar');
+      await mgr.flush();
+      pane.remove();
+      off();
+    });
     it('the Settings section shows each split as a percentage; typing a number saves it in a copy, Reset forgets it', async () => {
       const SEC = await import(base + 'js/layouts/settings_section.js');
       const { mgr, off } = makeMgr([lay({ id: 'focused', title: 'Focused', source: 'repo', sha: 'h', tab: {} })], 'focused');

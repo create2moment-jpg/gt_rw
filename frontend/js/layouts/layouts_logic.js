@@ -76,6 +76,12 @@ export function tabRanks(layout, allTabs) {
 
 // ------------------------------------------------------------------------------------------------ edits (immutable)
 
+/** The shown tabs in the order of ``order``; hidden ones stay hidden. @param {Layout} l @param {string[]} order @param {string[]} allTabs @returns {Layout} */
+export function withTabOrder(l, order, allTabs) {
+  const shown = visibleTabs(l, allTabs), at = (/** @type {string} */ t) => { const i = order.indexOf(t); return i < 0 ? order.length : i; };
+  return { ...l, tabs: shown.slice().sort((a, b) => at(a) - at(b)) };
+}
+
 /** @param {Layout} l @param {string[]} allTabs @returns {string[]} */
 function tabsOf(l, allTabs) {
   return Array.isArray(l.tabs) ? l.tabs.slice() : allTabs.slice();
