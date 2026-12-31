@@ -53,6 +53,7 @@ import { createResultLayers } from './result_layers.js';
 import { createStage } from './player_stage.js';
 import { layoutCams } from './player_camlayout.js';
 import { aheadOf, createPlayBuffer, isOriginal } from './player_buffer.js';
+import { createRefLidar, REF_LIDAR } from './player_ref_lidar.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 /** @typedef {import('./player_logic.js').Cloud} Cloud */
@@ -221,6 +222,8 @@ export function mount(root, ctx) {
   // ------------------------------------------------------------------ loading
   const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => { viewState = st; overlay.set(st, err); } });
 
+  const refLidar = createRefLidar({ ctx, reload: () => watcher.reload() });
+
   /** @param {any} b @param {AbortSignal} signal */
   async function onFrame(b, signal) {
     timing = { key: `${b.run}/${b.seq}/${b.index}`, start: performance.now(), clouds: 0, drawn: 0, rendered: 0 };
@@ -241,6 +244,8 @@ export function mount(root, ctx) {
         const off = settings.get('player.sensors.disabled', []) || [];
         for (const s of pointSensors()) if (ts.enabled[s.id] === undefined) ts.enabled[s.id] = !off.includes(s.id);
       }
+      await refLidar.sync(b, meta, signal);
+      if (signal.aborted || bundle !== b) { staleDropped++; return; }
       const ps = pointSensors();
       await loadQueryTensors(b, signal);
       if (signal.aborted || bundle !== b) { staleDropped++; return; }
@@ -262,7 +267,7 @@ export function mount(root, ctx) {
         return;
       }
       showNotice(null);
-      const loaded = await Promise.all(ps.map((s) => loadCloud(b.run, b.seq, b.index, s.id, signal)));
+      const loaded = await Promise.all(ps.map((s) => (s.id === REF_LIDAR ? loadCloud(b.run, b.seq, b.index, s.id, signal).catch((e) => { if (isAbortError(e)) throw e; return null; }) : loadCloud(b.run, b.seq, b.index, s.id, signal))));
       if (signal.aborted || bundle !== b) { staleDropped++; return; }
       timing.clouds = performance.now();
       clouds = new Map();
@@ -336,12 +341,16 @@ export function mount(root, ctx) {
   }
 
   function pointSensors() {
-    return ((meta && meta.sensors) || []).filter((/** @type {any} */ s) => s.kind !== 'camera');
+    return [...((meta && meta.sensors) || []).filter((/** @type {any} */ s) => s.kind !== 'camera'), ...refLidar.specs()];
   }
 
   /** @type {import('../../core/frameBuffer.js').Fetcher} */
-  const fetchCloud = (run, seq, index, sensor, fields) => apiGet(ctx, `/runs/${enc(run)}/frames/${enc(seq)}/${index}/points`,
-    { sensor, format: 'bin', fields: fields ? fields.join(',') : undefined }, { binary: true });
+  const fetchCloud = async (run, seq, index, sensor, fields) => {
+    const at = refLidar.address(run, seq, index, sensor);
+    if (!at) throw Object.assign(new Error('no points of this sensor in this frame'), { status: 404 });
+    return apiGet(ctx, `${framePath(at)}/points`, { sensor: at.sensor, format: 'bin', fields: fields ? fields.join(',') : undefined }, { binary: true });
+  };
+  const framePath = (/** @type {{run: string, seq: string, index: number}} */ at) => `/runs/${enc(at.run)}/frames/${enc(at.seq)}/${at.index}`;
 
   /** Columns this tab needs for a sensor (null = everything, for sensors without a field list). @param {string} sid */
   function fieldsFor(sid) {
@@ -370,7 +379,7 @@ export function mount(root, ctx) {
   function prefetch(b) {
     const frames = frameList(b.manifest, b.seq);
     const ahead = aheadOf(b);
-    frameBuffer.setWindow(ahead, Number(settings.get('player.prefetch.frames_behind', 1)), isOriginal(b) ? 4 : 2);      // two frames (lidar and radar) at a time
+    frameBuffer.setWindow(ahead, Number(settings.get('player.prefetch.frames_behind', 1)), isOriginal(b) || refLidar.specs().length ? 4 : 2);      // two frames (lidar and radar) at a time
     frameBuffer.prefetch(fetchCloud, b.run, b.seq, frames, b.index,
       pointSensors().filter((/** @type {any} */ s) => ts.enabled[s.id] !== false).map((/** @type {any} */ s) => ({ sensor: s.id, fields: fieldsFor(s.id) || ['x', 'y', 'z'] })));
     const pos = frames.indexOf(b.index);
@@ -918,7 +927,10 @@ export function mount(root, ctx) {
     adv(health.chip);
     if (!meta) return;
     const pal = palette();
+    const ref = refLidar.chip(clouds.get(REF_LIDAR)?.header.total ?? null, pal.accent);
+    if (ref) toolbar.append(ref);
     for (const s of pointSensors()) {
+      if (s.id === REF_LIDAR) continue;                      // its switch also loads and drops it
       const cl = clouds.get(s.id);
       const on = ts.enabled[s.id] !== false;
       toolbar.append(h('button', {
@@ -1077,7 +1089,9 @@ export function mount(root, ctx) {
     clear(sideHost);
     sideHost.append(loading('Loading point…'));
     try {
-      const r = await apiGet(ctx, `/runs/${enc(bundle.run)}/frames/${enc(bundle.seq)}/${bundle.index}/point`, { sensor: selPoint.sensor, i: selPoint.i }, { signal });
+      const at = refLidar.address(bundle.run, bundle.seq, bundle.index, selPoint.sensor);
+      if (!at) return;
+      const r = await apiGet(ctx, `${framePath(at)}/point`, { sensor: at.sensor, i: selPoint.i }, { signal });
       clear(sideHost);
       sideHost.append(pointCard(r));
     } catch (err) {
@@ -1196,8 +1210,10 @@ export function mount(root, ctx) {
   let histChart = null;
   const scatter = new ScatterPlot(h('div'), { height: 280, onPick: (p) => {
     if (!bundle || !ts.stats.sensor) return;
-    if (p.frame === bundle.index) selectPoint(ts.stats.sensor, p.i);
-    else { pendingSelect = { sensor: ts.stats.sensor, i: p.i, frame: p.frame }; ctx.store.set({ frame: p.frame }); }
+    const frame = refLidar.frameOf(ts.stats.sensor, p.frame);
+    if (frame === undefined) return;
+    if (frame === bundle.index) selectPoint(ts.stats.sensor, p.i);
+    else { pendingSelect = { sensor: ts.stats.sensor, i: p.i, frame }; ctx.store.set({ frame }); }
   } });
 
   function loadStats() {
@@ -1241,11 +1257,13 @@ export function mount(root, ctx) {
     scBox.append(scatter.root);
     statsCtl = new AbortController();
     const signal = statsCtl.signal;
-    const base = `/runs/${enc(bundle.run)}/frames/${enc(bundle.seq)}/${bundle.index}/stats`;
+    const at = refLidar.address(bundle.run, bundle.seq, bundle.index, sid);
+    if (!at) return;
+    const base = `${framePath(at)}/stats`;
     const where = whereParam(ts.filters, cols);
     const group = ts.stats.group === 'none' ? undefined : ts.stats.group;
     const labelFn = (/** @type {string} */ g) => labelGroup(ts.stats.group, g, sid);
-    apiGet(ctx, `${base}/hist`, { sensor: sid, field: ts.stats.histField, bins: ts.stats.bins, group, scope: ts.stats.scope, where: where || undefined }, { signal, cache: false })
+    apiGet(ctx, `${base}/hist`, { sensor: at.sensor, field: ts.stats.histField, bins: ts.stats.bins, group, scope: ts.stats.scope, where: where || undefined }, { signal, cache: false })
       .then((r) => {
         if (signal.aborted) return;
         if (histChart) histChart.destroy();
@@ -1257,7 +1275,7 @@ export function mount(root, ctx) {
         histChart = createChart(histBox, 'bar', { labels, series, stacked: true }, { height: 240, title: `${r.field}${r.unit ? ' [' + r.unit + ']' : ''} · n=${r.n - r.nan} · p50 ${fmtField(r.summary.p50)} · ${r.scope}${r.frames > 1 ? ' (' + r.frames + ' frames)' : ''}` });
       })
       .catch((err) => { if (!isAbortError(err)) histBox.append(errorBox(err)); });
-    apiGet(ctx, `${base}/scatter`, { sensor: sid, x: ts.stats.x, y: ts.stats.y, bins: 70, group, scope: ts.stats.scope, where: where || undefined, curve: ts.stats.curve ? 'static' : undefined, max_points: 4000 }, { signal, cache: false })
+    apiGet(ctx, `${base}/scatter`, { sensor: at.sensor, x: ts.stats.x, y: ts.stats.y, bins: 70, group, scope: ts.stats.scope, where: where || undefined, curve: ts.stats.curve ? 'static' : undefined, max_points: 4000 }, { signal, cache: false })
       .then((r) => scatter.setData(r, labelFn))
       .catch((err) => { if (!isAbortError(err)) scBox.append(errorBox(err)); });
   }

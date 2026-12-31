@@ -2218,8 +2218,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                 for h, miss in short.items():
                     if h not in complete:
                         mrec[h] = {"status": "pending_catchup", "missing": miss, "chunk": cid}
-                if short:
-                    n.say(f"{cid}: {sum(1 for h in short if h not in complete)} recording(s) lack frames (tail of the chunk?): "
+                if again := sum(1 for h in short if h not in complete):  # the others lack a frame or two and are taken as they are
+                    n.say(f"{cid}: {again} recording(s) lack frames (tail of the chunk?): "
                           "they are evaluated again with batch 1 at the end", warn=not catch)
                 c["ingested"] = ingest_chunk(n, n.state["models"][model], cid, shas[model], complete)
                 n.save()

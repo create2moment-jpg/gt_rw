@@ -38,6 +38,10 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      corner for that camera's default size; **Reset sizes** in the camera bar returns to the automatic layout.
    - **Camera bar** (below the views): camera size S / M / L, what is drawn on the images (**lidar**, **radar**,
      **boxes**; saved as settings `camera.overlay.lidar / .radar / .boxes`), and back to all cameras after a focus.
+   - **Lidar for a run without lidar** (1v5r): the button **+ lidar (not used by the model)** shows the lidar of the same recording from the
+     original data, only for looking. Off (the default, setting `player.ref_lidar`) nothing is loaded. It needs the dataset folder and split in the
+     Sensor state settings, and a capture that carries the split hash of its recording; the button says what is missing.
+     In "Original data" the lidar has its usual button, also with the boxes of a night drawn over it.
    - **Each camera:** zoom with Ctrl + wheel (or click the image, then wheel), `+` / `-`; drag to pan; double-click
      or `0` resets. The image is drawn again at the zoomed resolution, so boxes and points stay sharp, and the zoom
      stays while you step frames. ⤢ shows that camera alone at full width (for example fc1), ⛶ maximises it.
