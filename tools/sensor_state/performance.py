@@ -34,6 +34,9 @@ def kind_of(stage: str) -> str:
     return "wait" if stage.endswith(PR.NEXT) else "copy" if stage.endswith(PR.COPY) else "model" if stage == PR.MODEL else "main"
 
 
+DISK_LIMIT = 0.25  # "the disk is the limit" from this gain with the data in memory; a smaller one is worth taking, but something else sets the speed
+
+
 def pc(share: float) -> str:
     return f"{100 * share:.0f} %"
 
@@ -227,9 +230,13 @@ def next_steps(d: dict[str, Any]) -> list[dict[str, Any]]:
     if big:
         add(f"Batch {big['batch']} was {pc(gain[big['id']])} faster ({big['gpu_mb']} MB of GPU memory). It cuts off the ends of more recordings, which are evaluated again: rehearse with it first.", NIGHT_BATCH=str(big["batch"]))
     disk = t.get("disk_gain")
+    now = by.get("now") or {}
+    if d["kind"] == "tune" and (now.get("startup_s") or 0) >= 30 and base and (s.get("chunk") or 0) < 100:
+        add(f"Every start of the evaluator takes {PT.seconds(now['startup_s'])}: in that time it could predict {now['startup_s'] * base:.0f} frames. For a new night: 100 recordings per evaluator run, so it starts less often. "
+            "A night that goes on must keep its number.", NIGHT_MODE="night", NIGHT_CHUNK="100")
     if disk is not None and disk > least:
-        add(f"With the data in memory it was {pc(disk)} faster: switch on 'Read ahead into RAM', or put the test recordings on an SSD.", NIGHT_READ_AHEAD="1")
-    elif limit == "loaders":
+        add(f"With the data in memory it was {pc(disk)} faster: switch on 'Read ahead into RAM'" + (", or put the test recordings on an SSD." if disk > DISK_LIMIT else ". An SSD would bring no more than that."), NIGHT_READ_AHEAD="1")
+    if limit == "loaders" and not (disk is not None and disk > least):
         more = max((r for r in by.values() if r["id"].startswith("loaders_") and gain.get(r["id"], 0) > least), key=lambda r: r["frames_s"], default=None)
         if more:
             add(f"{more['workers']} loader processes were {pc(gain[more['id']])} faster.", NIGHT_WORKERS=str(more["workers"]))
@@ -291,7 +298,7 @@ def document(kind: str, version: str, settings: dict[str, Any], *, inside: dict[
     if not inside:
         d["left_out"] = left_out
     d["answer"] = answer_of(d, said)
-    if trials and (trials["disk_gain"] or 0) > (trials["limit"] or 1) and d["answer"]["limit"] != "loaders":  # tried out, so it weighs more than the look
+    if trials and (trials["disk_gain"] or 0) > max(DISK_LIMIT, trials["limit"] or 0) and d["answer"]["limit"] != "loaders":  # tried out, so it weighs more than the look
         d["answer"] = {"limit": "loaders", "sentence": said, "sure": False, "doubts": ["in the look inside the evaluator hardly waited for data: the disk may be slow only at times"] if inside else []}
     d["next"] = next_steps(d)
     return d

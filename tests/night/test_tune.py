@@ -163,6 +163,21 @@ def test_what_does_not_fit_gives_the_next_smaller_one_its_turn(here: Path, monke
     assert "Copy to the GPU ahead is 20% faster. Not saved" in text and "Batch 16 fits: 900 MB" in text and "not clearly faster. Not saved." in text and "Batch 1 gives" in text
 
 
+def test_a_disk_that_costs_a_little_is_not_the_limit() -> None:
+    """The A6000 on 2026-12-31: 7 % with the data in memory, the GPU busy for a third of the time. "The disk is the limit" was wrong, and hid the other trials."""
+    def rows(memory: float) -> list[T.Row]:
+        load = {"gpu_pct": 36.0, "machine_cores": 5.0, "main_cores": 1.0, "wait_pct": 32.0}
+        trials = {t.id: t for t in T.trials_of(5, 8, 10, lean=True)}
+        return [T.Row(trials[k], seconds=200, rate=r, rounds=1, load=load, startup_s=108) for k, r in {"now": 28.2, "memory": memory, "now_again": 28.4}.items()]
+
+    later = [t for t in T.trials_of(5, 8, 10, lean=True) if t.id in ("lean_off", "copy_ahead", "two")]
+    v = T.judge(rows(30.2))
+    assert v and v.disk == pytest.approx(0.07, abs=0.002) and [T.needless(t, rows(30.2)) for t in later] == ["", "", ""]
+    assert T.bottleneck(v, rows(30.2), 10).startswith("the main process") and "does not set the speed" in T.disk_text(v, True)
+    much = T.judge(rows(45))
+    assert much and T.bottleneck(much, rows(45), 10).startswith("the disk") and [T.needless(t, rows(45)) for t in later] == ["the disk is the limit"] * 3
+
+
 def test_two_evaluators_are_left_out_when_the_gpu_is_busy() -> None:
     now, _memory, again, *_rest, two = T.trials_of(5, 8, 10)
     rows = [T.Row(now, rate=10.0, load={"gpu_pct": 97}), T.Row(again, rate=10.0)]

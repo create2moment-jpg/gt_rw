@@ -69,3 +69,5 @@ Invariant: the sampler starts after the loader processes were forked and ends be
   Looked at in dark, light and phone width with example reports.
 - NOT checked: the real model on a GPU, the share of time the samples miss there, the cost of the profiler there, whether the project's functions are recognised as such.
 - Next: the owner runs Tune on the A6000 and opens the page. The function it names is the next change.
+- 2026-12-31, Tune of the owner on the A6000 (release_temporal_1v5r_trifocal, batch 8, 5 loaders): 28.2 / 28.4 frames/s, in memory 30.2 (+7 %), 8 loaders +1 %, batch 24 -8 % (25.9), batch 1 8.2; GPU 36 % busy, start-up 1m48s.
+  The disk was named as the limit at 7 %: wrong, corrected (from 25 %). The look inside ran; its functions are on the page, not seen by us yet.

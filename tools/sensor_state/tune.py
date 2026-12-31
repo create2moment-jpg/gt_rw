@@ -151,7 +151,7 @@ def needless(t: Trial, rows: Sequence[Row]) -> str:
         for r in rows:
             if r.trial.id in v.gains and r.trial.id.startswith("batch_") and r.trial.batch > t.batch and (t.batch > 1 or v.gains[r.trial.id] > v.limit):
                 return f"batch {r.trial.batch} fits" + (" and is faster" if v.gains[r.trial.id] > v.limit else "")
-    elif v.disk is not None and v.disk > v.limit:
+    elif v.disk is not None and v.disk > max(v.limit, PF.DISK_LIMIT):
         return "the disk is the limit"
     elif t.evaluators > 1 and (now.of("gpu_pct") or 0) >= PT.BUSY:
         return "the GPU is busy already"
@@ -351,7 +351,7 @@ def bottleneck(v: Verdict, rows: Sequence[Row], threads: int) -> str:
     """What holds the evaluation up, in one sentence."""
     now = next(r for r in rows if r.trial.id == "now")
     gpu, cpu, main, wait = (now.of(k) for k in ("gpu_pct", "machine_cores", "main_cores", "wait_pct"))
-    if v.disk is not None and v.disk > v.limit:
+    if v.disk is not None and v.disk > max(v.limit, PF.DISK_LIMIT):
         return f"the disk. With the data already in memory it is {v.disk:.0%} faster"
     if v.disk is None and wait is not None and wait >= 20:
         return f"probably the disk: the processor waits for it {wait:.0f} % of its time"
@@ -369,6 +369,9 @@ def bottleneck(v: Verdict, rows: Sequence[Row], threads: int) -> str:
 def disk_text(v: Verdict, dropped: bool) -> str:
     if v.disk is None or not dropped:
         return "What a faster disk would bring is not known: " + ("the trial with the data in memory gave no number." if dropped else "the files could not be taken out of the memory here.")
+    if v.limit < v.disk <= PF.DISK_LIMIT:
+        return (f"The disk costs a little, about {1 - 1 / (1 + v.disk):.0%} of the time, but it does not set the speed: an SSD would bring no more than that. "
+                "The night now reads the next part into free memory by itself (Read ahead into RAM).")
     if v.disk > v.limit:
         return f"Your disk costs about {1 - 1 / (1 + v.disk):.0%} of the time: copying the test sequences to an SSD could make the predictions up to {1 + v.disk:.1f} times as fast. The night now reads the next part into free memory by itself (Read ahead into RAM)."
     return "The disk is not the limit: an SSD would bring little now."
@@ -607,7 +610,7 @@ def performance(n: Any, rows: list[Row], v: Verdict | None, threads: int, look: 
         inside, why = look(t, rate)
         if why:
             n.say("no look inside: " + {"time": "the time was not enough (NIGHT_TUNE_MINUTES)", "off": "the run time profiler is off (NIGHT_TUNE_LOOK)"}.get(why, why))
-        settings = {"config": s.config, "batch": t.batch, "workers": t.workers, "lean": s.lean, "threads": threads}
+        settings = {"config": s.config, "batch": t.batch, "workers": t.workers, "lean": s.lean, "chunk": s.chunk, "threads": threads}
         d = PF.document("tune", OV.version_text(), settings, inside=inside, trials=PF.trials_of([asdict(r) for r in rows], asdict(v) if v else None),
                         said=f"The limit: {bottleneck(v, rows, threads)}." if v else "", left_out=why)
         said = d["answer"]["sentence"]
