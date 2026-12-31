@@ -149,7 +149,7 @@ def test_the_plugin_listing(server):
     st, _, body = get("/api/plugins")
     doc = json.loads(body)
     rows = {p["id"]: p for p in doc["plugins"]}
-    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == (28 if helpers.INTEGRATION_PRESENT else 26)
+    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == (29 if helpers.INTEGRATION_PRESENT else 27)
     assert (rows["app.aeb"]["state"], rows["app.aeb"]["usable"]) == ("disabled", False)
     assert (rows["app.aeb_review"]["state"], rows["task.det3d"]["usable"]) == ("disabled", True)
     assert rows["app.demo"]["tabs"] == [{"id": "demo", "label": "Demo", "section": "debug", "module": "tab.js", "title": "", "needs": []}]

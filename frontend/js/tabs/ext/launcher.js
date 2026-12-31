@@ -1493,7 +1493,7 @@ export function mount(root, ctx) {
     logPre.hidden = !r;
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
     const next = steps.of(r, () => logPre.textContent || '', allRows());   // what a scene facts run or a night leads to
-    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? `${next.sig}${!!(cat && cat.can_launch)}` : '', (r.report_files || []).join('|'), JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
+    const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? `${next.sig}${!!(cat && cat.can_launch)}` : '', (r.report_files || []).join('|'), r.performance, JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';
     if (logHead.dataset.sig === sig && logHead.childNodes.length) return;
     logHead.dataset.sig = sig;
     clear(logHead);
@@ -1510,7 +1510,8 @@ export function mount(root, ctx) {
       } }, h('option', { value: '' }, `report (${r.report_files.length} files)…`), r.report_files.map((/** @type {string} */ f) => h('option', { value: f }, f))) : null,
       stopButton(r));
     // the next step stands where the eye is when a run ends: under its last line (owner request 2026-12-23)
-    const buttons = [r.export_run ? h('button', { class: 'btn btn-primary', type: 'button', title: r.export_run, onclick: () => openRun(r.export_run, r.opens) }, `Open in ${tabName(r.opens)}`) : null,
+    const buttons = [r.performance ? h('button', { class: 'btn', type: 'button', title: 'Where the time of this run went', onclick: () => { ctx.tabState('performance').run = r.name; ctx.navigate('performance'); } }, 'Performance report') : null,
+      r.export_run ? h('button', { class: 'btn btn-primary', type: 'button', title: r.export_run, onclick: () => openRun(r.export_run, r.opens) }, `Open in ${tabName(r.opens)}`) : null,
       ...captureButtons(r, false), ...(next ? next.actions() : [])].filter((x) => !!x);
     if (buttons.length || (next && next.said)) {
       const said = next ? next.said : si.live ? 'The run so far' : r.status === 'ok' ? 'The result is ready' : `The run is ${si.label}; what it wrote so far`;

@@ -1027,6 +1027,8 @@ class Launcher:
                 if len(files) > 50:
                     break
         row["report_files"] = sorted(files)[:50]
+        # which report the page "Performance" can draw; asked for by name, because the list above is cut
+        row["performance"] = next((f"report/{f}" for f in ("performance.json", "tuning.json") if os.path.isfile(os.path.join(rep, f))), "")
         return row
 
     def runs(self, limit: int = 50) -> dict:

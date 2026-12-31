@@ -88,7 +88,7 @@ export const SECTIONS = [
  * Tabs not listed keep their place after the listed ones.
  */
 export const NAV_ORDER = [
-  'launcher', 'debug_runs',
+  'launcher', 'performance', 'debug_runs',
   'scorecard', 'cohorts', 'overview', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
@@ -117,6 +117,7 @@ export const TABS = [
   { id: 'docs', daily: true, frames: false, section: 'workbench', label: 'Docs', short: 'DO', key: '', title: 'Read and search the documents of this repository: improvement plans, prompts, dataset checks, feature pages', load: () => import('./ext/docs.js') },
   { id: 'storage', daily: true, frames: false, section: 'workbench', label: 'Storage', short: 'ST', key: '', probe: '/api/x/storage', title: 'What uses disk space: the results store with its models, captures by part, caches and checkpoint folders (read-only); pin, move to trash, restore, slim a capture, empty the trash', load: () => import('./ext/storage.js') },
   { id: 'launcher', daily: true, frames: false, section: 'run', label: 'Run Control', short: 'RC', key: '', title: 'Start the commands (sensor export, validation, checks) with their options, follow progress and logs, stop runs, see every workspace process - no terminal needed', load: () => import('./ext/launcher.js') },
+  { id: 'performance', daily: true, frames: false, section: 'run', label: 'Performance', short: 'PF', key: '', title: 'Where the time of a night, a rehearsal or a Tune goes: what holds it up, which code it is, and what to change next', load: () => import('./ext/performance.js') },
   { id: 'debug_runs', daily: true, frames: false, section: 'run', label: 'Debug', short: 'DB', key: '', title: 'One click finds out why a run failed or what it is doing now; the answer stands beside the button', load: () => import('./ext/debug_runs.js') },
   { id: 'player', daily: true, section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
   { id: 'radar_attrs', section: 'data', label: 'Radar attributes', short: 'RA', key: '', title: 'Which radar attributes separate water spray and vegetation false positives from real objects: ranking, distributions, scatter, per-track series, hypothesis presets (capture-only debug fields included)', load: () => import('./ext/radar_attrs.js') },

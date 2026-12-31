@@ -38,9 +38,11 @@ import debug_text as DT  # pyrefly: ignore[missing-import]
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
 import lean_run as LR  # pyrefly: ignore[missing-import]
+import load_meter as LM  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
 import night_tuning as NT  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
+import performance as PF  # pyrefly: ignore[missing-import]
 import profile_run as PR  # pyrefly: ignore[missing-import]
 import read_ahead as RA  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
@@ -283,6 +285,7 @@ class Night:
         self.frame_times: dict[str, list[int]] | None = None
         self.facts_thread: threading.Thread | None = None  # builds the scene facts beside the GPU (NIGHT_PARALLEL)
         self.facts_note = ""  # what the summary says about the scene facts of NIGHT_BASE
+        self.looked_at = ""  # the part this start looked into with the profiler
         self.temporary = False  # the work folder is removed at the end of the checks
         self.checked: tuple[list[str], list[str]] | None = None  # result of ``run_check``, when ``own_folder`` did it
         self.version = ""  # the version of the scene facts to use, when it is known already
@@ -1340,16 +1343,26 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     if profiled:
         cmd = [*cmd[:2], str(Path(PR.__file__).resolve()), *cmd[2:]]
         env[PR.ENV_OUT] = str(cdir / "profile.json")
+        env[PR.ENV_SKIP] = str(2 * (workers or loader_workers(s)))
     n.gpu_peak_mb = 0
+    last: list[tuple[int, int | None]] = [(0, None)]
 
     def gpu() -> tuple[int, int | None]:
         used, busy = gpu_now()
         n.gpu_now_mb, n.gpu_peak_mb = used, max(n.gpu_peak_mb, used)
+        last[0] = used, busy
         return used, busy
 
     timing = PT.PartTiming(cdir / "log.txt", dump, gpu)
+    meter = LM.Meter(lambda: last[0], time.time, LM.disk_of(Path(s.data)).device) if profiled else None
+
+    def watch(pid: int) -> None:
+        timing.tick(pid)
+        if meter is not None:
+            meter.tick(pid)
+
     t = time.time()
-    rc, why = n.run_proc(cmd, cdir / "log.txt", env=env, cwd=cdir, timeout_s=s.chunk_timeout_s, watch=timing.tick,
+    rc, why = n.run_proc(cmd, cdir / "log.txt", env=env, cwd=cdir, timeout_s=s.chunk_timeout_s, watch=watch,
                          enough=None if s.project_metrics else lambda: saver_finished(dump))
     tail = ""
     with contextlib.suppress(OSError):
@@ -1362,6 +1375,9 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     secs = time.time() - t
     rec: dict[str, Any] = {"seconds": round(secs, 1), "batch": batch, "exit": rc, "reason": why, "gpu_peak_mb": n.gpu_peak_mb,
                            "recordings": len(hashes), "metrics_skipped": cut, "timing": timing.result(), **({"profiled": True} if profiled else {})}
+    if meter is not None and (seen := RF.read_json(cdir / "profile.json")):
+        n.looked_at = cid
+        PF.keep(cdir, PF.look_inside(seen, batch, data_from="not known", **meter.measured(seen)))
     rec["oom"] = no_memory and (rc != 0 or bool(why))
     # the project's own metrics run after the saver: when they fail, the predictions are complete (a stop can end the process before run_proc sees it)
     late = rc != 0 and not why and not rec["oom"] and not STOP.is_set() and saver_finished(dump)
@@ -1389,6 +1405,23 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
 def asked_key(s: Settings) -> str:
     """Identifies what the evaluator is asked, apart from the recordings, batch and folders: with the same key a mixed chunk would be mixed again."""
     return hashlib.sha256("\n".join([s.config, *evaluate_overrides(s, [], "", "", 0, 0)]).encode()).hexdigest()[:16]
+
+
+def performance_report(n: Night) -> None:
+    """The report of this run for the page "Performance" (``performance.py``). It never stops a night."""
+    s = n.s
+    try:
+        inside = RF.read_json(n.work / "chunks" / n.looked_at / PF.INSIDE) if n.looked_at else None
+        chunks = n.state.get("chunks", {})
+        parts = PF.parts_of(chunks)
+        limit = PT.limit_text(chunks, batch=s.batch, workers=loader_workers(s), cores=PT.cores_here(), rehearsal=s.rehearse)
+        if parts or inside:
+            settings = {"config": s.config, "batch": s.batch, "workers": loader_workers(s), "lean": s.lean, "chunk": s.chunk, "threads": PT.cores_here()}
+            left_out = "" if inside else "off" if not s.profiler else "the profiler wrote nothing; the log of the part says why"
+            d = PF.document("rehearsal" if s.rehearse else "night", version_text(), settings, inside=inside, parts=parts, said=limit and f"{limit[0].upper()}{limit[1:]}.", left_out=left_out)
+            PF.save(d, _env("RUN_DIR"))
+    except Exception as e:  # a picture of the run, never a reason to lose it
+        n.say(f"no performance report: {type(e).__name__}: {e}")
 
 
 def failed_line(n: Night, cid: str, rec: dict[str, Any]) -> str:
@@ -1967,6 +2000,7 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
     lines += PT.table(chunks)
     if limit := PT.limit_text(chunks, batch=n.s.batch, workers=loader_workers(n.s), cores=PT.cores_here(), rehearsal=n.s.rehearse):
         lines.append(f"WHAT LIMITS IT: {limit}")
+    performance_report(n)
     for k, v in extra.items():
         lines.append(f"{k}: {json.dumps(v, sort_keys=True)}")
     for w in dict.fromkeys(n.warnings):
@@ -2198,6 +2232,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.say(f"{cid}: {PT.part_line(rec['timing'], rec['frames'], PT.cores_here())}" + (" (with the profiler: a little slower)" if rec.get("profiled") else ""))
         if rec.get("profiled") and rec["status"] in ("done", "incomplete"):
             profile_report(n, cid)
+        performance_report(n)
         if rec["late_failure"]:
             n.say(f"{cid}: {late_text(rec)}", warn=True)
         if rec.get("foreign"):

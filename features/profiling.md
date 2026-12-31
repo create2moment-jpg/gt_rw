@@ -13,7 +13,8 @@ The log says at the start which profiler is used. The report is in the run folde
 | Command | Profiler | Report | It answers |
 |---|---|---|---|
 | Evaluate a checkpoint, AEB overnight (each of its captures) | the capture's own (L0, rest of this page) | `report.html`, `report.md` | data, forward, CPU work or writing, per forward |
-| Overnight | the evaluator's own, first part of a start | `profile_<part>.txt` | stages and blocks of the model |
+| Overnight | the evaluator's own, first part of a start | page **Performance**, `performance.json`, `profile_<part>.txt` | stages, functions, blocks of the model |
+| Overnight, Tune | the same, always, as its last step | page **Performance**, `performance.json` | the same, beside the trials |
 | Scene facts, and the facts of an overnight run | `tools/profiling/sampler.py` in front of the build | `facts/profile.txt` | which function in the workers the time goes to |
 | every other Python command, and sensor exports | `tools/profiling/sampler.py` (and `sampler_watch.py`) | `profile.txt`, `profile.json` | which function of ours the time goes to, and what it waits for |
 

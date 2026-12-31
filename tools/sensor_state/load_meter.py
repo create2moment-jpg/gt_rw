@@ -4,6 +4,7 @@ What cannot be read here (no Linux, a network drive) is None, never 0."""
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -143,6 +144,17 @@ class Meter:
         used, util = self.gpu()
         self.peak_mb = max(self.peak_mb, used)
         self.looks.append(Look(self.clock(), util, PT.group_ticks(pid, self.proc), PT.machine_ticks(self.proc), wait_ticks(self.proc), sectors_read(self.device, self.proc)))
+
+    def measured(self, seen: dict[str, Any]) -> dict[str, Any]:
+        """What ``performance.look_inside`` wants to know of the counted time of a profile (``profile_run.py``): the means, and the numbers over time as
+        ``[seconds, gpu_pct, main_cores, cpu_cores, disk_mb_s]``."""
+        start, end = seen.get("counted_from"), seen.get("counted_to")
+        if not start or not end:
+            return {}
+        looks = [x.t for x in self.looks if start <= x.t <= end]
+        names = ("gpu_pct", "main_cores", "cpu_cores", "disk_mb_s")
+        rows = [[round(b - start, 1), *(load[k] for k in names)] for a, b in itertools.pairwise(looks) if (load := self.between(a, b))]
+        return {"load": self.between(start, end), "series": rows}
 
     def between(self, start: float, end: float) -> dict[str, Any]:
         """Means between two times: ``gpu_pct``, ``cpu_cores`` (the evaluator with its loader processes), ``main_cores`` (its main process), ``machine_cores``

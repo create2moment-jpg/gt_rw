@@ -71,6 +71,7 @@ SUITES.push('./test_plugins.js');
 SUITES.push('./test_registry.js');
 SUITES.push('./test_scorecard.js');
 SUITES.push('./test_debug_runs.js');
+SUITES.push('./test_performance.js');
 SUITES.push('./test_identity.js');
 SUITES.push('./test_solution.js');
 SUITES.push('./test_layouts.js');

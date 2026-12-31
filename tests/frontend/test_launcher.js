@@ -288,7 +288,7 @@ export async function register(base) {
       for (const t of R.TABS) expect(ids.includes(t.section)).toBe(true);
       const groups = R.navSections();
       expect(groups.length).toBe(R.SECTIONS.length);           // no empty section
-      expect(groups[0].tabs.map((/** @type {any} */ t) => t.id).join()).toBe('launcher,debug_runs');
+      expect(groups[0].tabs.map((/** @type {any} */ t) => t.id).join()).toBe('launcher,performance,debug_runs');
       expect(groups[groups.length - 1].section.bottom).toBe(true);
       expect(groups.reduce((n, /** @type {any} */ g) => n + g.tabs.length, 0)).toBe(R.TABS.length);
       for (const t of R.TABS) {

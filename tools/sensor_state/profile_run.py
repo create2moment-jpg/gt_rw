@@ -6,6 +6,8 @@
 
 GPU work goes on beside the program, so without waiting for it the time of the model would be charged to whoever reads its result first. The profiler
 therefore waits for the GPU after moving a batch, and before and after the model. For ten batches it also does so around the blocks of the model.
+After that ``stage_functions.py`` notes which functions the main thread is in. With ``GTWB_PROFILE_SECONDS`` the document is written after so many seconds of
+counted batches (who started this then ends the evaluator), else at the end of the predictions.
 Whatever goes wrong in here switches the profiler off; the evaluator goes on."""
 
 from __future__ import annotations
@@ -21,12 +23,21 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I leaves this folder out
+import stage_functions as SF  # pyrefly: ignore[missing-import]
+
+del sys.path[0]
+
 ENV_OUT = "GTWB_PART_PROFILE"
+ENV_SECONDS = "GTWB_PROFILE_SECONDS"
+ENV_SKIP = "GTWB_PROFILE_SKIP"  # count only after so many batches: the loader's stock from before the first one is used up by then
+MAX_BATCHES = 5000  # kept one by one; the sums go on
 WARMUP = 5  # batches: kernels, caches and the loader's start
 BLOCKS_TO = 15  # batches WARMUP..BLOCKS_TO-1 measure the blocks of the model; the one after it settles
 BLOCK_DEPTH = 2
 NEXT, STEP, TO_GPU = "predict_next", "predict_step", "batch_to_device"
 MODEL, METRICS = "[model]", "[metrics]"
+COPY = (TO_GPU, "transfer_batch_to_device")
 GPU_WAIT = (STEP, TO_GPU)  # wait for the GPU when these end
 
 _NAMES = {NEXT: "waiting for the next batch (data loader)", TO_GPU: "moving the batch to the GPU", "transfer_batch_to_device": "moving the batch to the GPU",
@@ -41,8 +52,9 @@ def clean(action: str) -> str:
 class Stages:
     """Self time of nested stages, per batch. A batch lasts from one request for data to the next."""
 
-    def __init__(self, clock: Callable[[], float] = time.perf_counter) -> None:
-        self.clock = clock
+    def __init__(self, clock: Callable[[], float] = time.perf_counter, skip: int = BLOCKS_TO) -> None:
+        self.clock, self.skip = clock, max(BLOCKS_TO, skip)
+        self.rows: list[tuple[float, float, float, float]] = []  # counted batches: start, whole, waiting for data, model and copy (seconds)
         self.batch = -1  # number of the batch that is running
         self.seconds: dict[str, float] = {}  # of the counted batches
         self.counted = 0
@@ -52,7 +64,7 @@ class Stages:
         self._stack: list[list[Any]] = []  # [name, start, seconds of the stages inside]
 
     def counts(self) -> bool:
-        return self.batch > BLOCKS_TO
+        return self.batch > self.skip
 
     def start(self, name: str) -> None:
         t = self.clock()
@@ -60,10 +72,22 @@ class Stages:
             if self.batch >= 0 and self.counts():
                 self.counted += 1
                 self.whole += t - self._began
+                if len(self.rows) < MAX_BATCHES:
+                    self.rows.append((self._began, t - self._began, self._sum((NEXT,)), self._sum((MODEL, *COPY))))
                 for k, v in self._now.items():
                     self.seconds[k] = self.seconds.get(k, 0.0) + v
             self.batch, self._now, self._began, self._stack = self.batch + 1, {}, t, []
         self._stack.append([name, t, 0.0])
+
+    def _sum(self, ends: tuple[str, ...]) -> float:
+        return sum(v for k, v in self._now.items() if k.endswith(ends))
+
+    def current(self) -> str:
+        """The stage that is open; asked from another thread too."""
+        try:
+            return str(self._stack[-1][0])
+        except IndexError:
+            return SF.BETWEEN
 
     def stop(self, name: str) -> None:
         t = self.clock()
@@ -81,7 +105,11 @@ class Watch:
 
     def __init__(self, out: str, began: float, clock: Callable[[], float] = time.perf_counter) -> None:
         self.out, self.began, self.clock = out, began, clock
-        self.stages = Stages(clock)
+        self.stages = Stages(clock, int(os.environ.get(ENV_SKIP) or 0))
+        self.limit_s = float(os.environ.get(ENV_SECONDS) or 0)
+        self.functions: SF.Functions | None = None
+        self.counted_from: float | None = None  # time.time()
+        self._cpu = 0.0
         self.on = True
         self.trainer_s: float | None = None
         self.ready_s: float | None = None
@@ -100,6 +128,18 @@ class Watch:
                 self.on = False
                 print(f"PROFILER: switched off ({type(e).__name__})", flush=True)  # the text of an error may hold paths
 
+    def guard_functions(self, fn: Callable[[], None]) -> None:
+        """Without the functions the stages are still worth having."""
+        try:
+            fn()
+        except Exception as e:
+            self.functions = None
+            print(f"PROFILER: without the functions ({type(e).__name__})", flush=True)
+
+    def _look_at_functions(self) -> None:
+        self.functions = SF.Functions(self.stages.current, self.clock)
+        self.functions.start()
+
     def wait(self) -> None:
         import torch  # pyrefly: ignore[missing-import]
 
@@ -117,6 +157,11 @@ class Watch:
                 self._add_blocks()
             elif self.stages.batch == BLOCKS_TO:
                 self._remove_blocks()
+            if self.stages.counts() and self.counted_from is None:
+                self.counted_from, self._cpu = time.time(), time.thread_time()
+                self.guard_functions(self._look_at_functions)
+            if self.limit_s and self.stages.whole >= self.limit_s:
+                self.write()
         elif name.endswith("on_predict_epoch_end"):
             self.write()  # before the saver writes: who started this process may end it soon after that
         elif self.stages.batch >= 0:
@@ -189,12 +234,17 @@ class Watch:
         if self._written:
             return
         self._written = True
+        if self.functions is not None:
+            self.functions.stop()
         s = self.stages
         n = max(1, s.counted)
         doc = {"schema": 1, "batches": s.batch + 1, "counted": s.counted, "batch_ms": 1000 * s.whole / n,
                "stages_ms": {k: 1000 * v / n for k, v in s.seconds.items()}, "trainer_s": self.trainer_s, "ready_s": self.ready_s, "model_found": self.model_found,
                "block_batches": BLOCKS_TO - WARMUP, "blocks_ms": {k: 1000 * v / (BLOCKS_TO - WARMUP) if c else None for k, (v, c) in self.blocks.items()}
-               if s.batch >= BLOCKS_TO else {}}
+               if s.batch >= BLOCKS_TO else {},
+               "counted_from": self.counted_from, "counted_to": time.time(), "thread_s": time.thread_time() - self._cpu if self.counted_from else None,
+               "rows_ms": [[round(b - s.rows[0][0], 3), *(round(1000 * x, 2) for x in rest)] for b, *rest in s.rows],
+               "functions": self.functions.document() if self.functions else None}
         tmp = self.out + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, indent=1)

@@ -128,6 +128,7 @@ page per feature in `features/` (`features/README.md` is the catalogue).
 | `refpoints` | `refpoints/` | `refpoints.md` |
 | `layouts` (+ gadgets) | `layouts/` | `layouts.md`, `gadgets.md` |
 | `solution` (configurator: active solution, plugin switches) | `solutions/` | `solutions.md` |
+| `performance` (a page only; reads `report/performance.json` of a run) | `tools/sensor_state/performance.py`, `stage_functions.py` | `performance.md` |
 | profiling (capture side) | `perf/`, `adapters/capture/gtdebug_capture/perf_gate.py` | `profiling.md` |
 
 Terminal sessions that survive an SSH drop: `commands/70_session.sh` (the tool's own, no tmux/screen needed).

@@ -1,0 +1,12 @@
+[plugin]
+id = "task.performance"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Performance: where the time of an evaluation goes, drawn from the reports of Run Control"
+
+[requires]
+plugins = ["integ.launcher"]
+
+[provides]
+tabs = [{ id = "performance" }]

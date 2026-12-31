@@ -1,5 +1,5 @@
 """A small evaluator on the real Lightning, built like the project's (xtorch/inference): a module with backends that are no torch modules, a metrics
-container, a saver callback. Used by test_profile_run.py. Options: the file for the predictions, then ``compiled`` / ``spawn`` / ``short`` / ``crash``."""
+container, a saver callback. Used by test_profile_run.py. Options: the file for the predictions, then ``compiled`` / ``spawn`` / ``short`` / ``long`` / ``crash``."""
 
 import os
 import sys
@@ -15,7 +15,7 @@ PROFILERS = {"": lambda: None, "empty": PassThroughProfiler, "own": SimpleProfil
 
 class Frames(torch.utils.data.Dataset):
     def __len__(self):
-        return 12 if "short" in FLAGS else 40
+        return 12 if "short" in FLAGS else 200 if "long" in FLAGS else 40
 
     def __getitem__(self, i):
         time.sleep(0.004)

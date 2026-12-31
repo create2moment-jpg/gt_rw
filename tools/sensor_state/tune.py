@@ -32,6 +32,8 @@ import load_meter as LM  # pyrefly: ignore[missing-import]
 import night_tuning as NT  # pyrefly: ignore[missing-import]
 import overnight as OV  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
+import performance as PF  # pyrefly: ignore[missing-import]
+import profile_run as PR  # pyrefly: ignore[missing-import]
 
 RECORDINGS = 96  # about 5800 frames: enough for MEASURE_S up to some 40 frames per second. A trial ends when it is timed, so more of them cost nothing
 MEASURE_S = 120.0  # a trial is timed at least so long
@@ -44,6 +46,7 @@ CLEARLY = 0.05  # a gain below this is not called one, however small the noise
 FREE_GB = 2.0
 FORGET_S = 300
 GPU_BUSY_MB = 3000
+LOOK_S = 120  # the look inside at the end counts so long
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,7 @@ class Trial:
     evaluators: int = 1
     cached: bool = False  # the data stay in memory from the trial before
     needed: bool = False  # without it nothing can be compared
+    lean: bool = True  # with the lighter main process, when the settings have it
 
 
 @dataclass
@@ -116,7 +120,7 @@ def read_marks(file: Path) -> list[float]:
 
 
 # ------------------------------------------------------------------------------------------------ one trial
-def trials_of(now: int, batch: int, threads: int) -> list[Trial]:
+def trials_of(now: int, batch: int, threads: int, lean: bool = False) -> list[Trial]:
     """What can be tried, in this order. Large values come before small ones: ``needless`` leaves out what the results before a trial have answered."""
     most = max(1, min(MOST_LOADERS, threads - 2))
     counts = dict.fromkeys((most, (now + most) // 2, max(1, round(0.6 * now))))
@@ -124,6 +128,7 @@ def trials_of(now: int, batch: int, threads: int) -> list[Trial]:
     return [Trial("now", f"as now ({now} loader processes, batch {batch})", now, batch, needed=True),
             Trial("memory", "as now, data already in memory", now, batch, cached=True),
             Trial("now_again", "as now, once more", now, batch, needed=True),
+            *([Trial("lean_off", "without the lighter main process", now, batch, lean=False)] if lean else []),
             *(Trial(f"loaders_{w}", f"{w} loader processes", w, batch) for w in counts if w != now and w <= most),
             *(Trial(f"batch_{b}", f"batch {b} ({now} loader processes)", now, b) for b in LARGE_BATCHES if b > batch),
             *([Trial("batch_1", f"batch 1 ({now} loader processes)", now, 1)] if batch > 1 else []),
@@ -170,7 +175,7 @@ def plan_lines(s: Any, todo: Sequence[Trial], recordings: int) -> list[str]:
 def trial_lines(s: Any, i: int, t: Trial, now: Trial) -> list[str]:
     """The settings of a trial; what differs from "as now" is marked."""
     values = [("batch", t.batch, now.batch, "batch_size_val"), ("loader processes", t.workers, now.workers, "num_workers_val"), ("evaluators", t.evaluators, now.evaluators, ""),
-              ("copy ahead", copies(s, t), copies(s, now), "transfer_to_gpu"), ("data from", "memory" if t.cached else "disk", "disk", "")]
+              ("copy ahead", copies(s, t), copies(s, now), "transfer_to_gpu"), ("data from", "memory" if t.cached else "disk", "disk", ""), ("lighter main process", "on" if s.lean and t.lean else "off", "on" if s.lean else "off", "")]
     return DT.block(f"TRIAL {i}: {t.label}", [(name, value, f"{f'<- instead of {old}' if value != old else '':<25}{key}") for name, value, old, key in values])
 
 
@@ -212,7 +217,7 @@ class Progress:
 def run_trial(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, rounds: int = 0) -> Row:
     """One trial, from the start of the evaluator to its end by us. ``rounds``: count exactly so many (the trial with the data in memory: it must not read
     further than the one before it did)."""
-    s = replace(n.s, copy_ahead="1" if t.copy else n.s.copy_ahead)
+    s = replace(n.s, copy_ahead="1" if t.copy else n.s.copy_ahead, lean=n.s.lean and t.lean)
     share = len(hashes) // t.evaluators
     folders = [n.work / "chunks" / (t.id if t.evaluators == 1 else f"{t.id}_{i + 1}") for i in range(t.evaluators)]
     meters = [LM.Meter(OV.gpu_now if i == 0 else lambda: (0, None), time.time, device) for i in range(t.evaluators)]  # the GPU is looked at once
@@ -289,6 +294,30 @@ def _why_no_rate(n: Any, t: Trial, folders: list[Path], ended: list[tuple[int, s
     return note
 
 
+def look_inside(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, data_from: str, rate: float | None) -> tuple[dict[str, Any], str]:
+    """One more run with the settings of ``t`` and the profiler, ended after LOOK_S: (sections of the performance report, why there are none)."""
+    s, cdir = n.s, n.work / "chunks" / "look_inside"
+    meter = LM.Meter(OV.gpu_now, time.time, device)
+    try:
+        (cdir / "out").mkdir(parents=True)
+        (cdir / "dump").mkdir()
+        profile = cdir / "profile.json"
+        cmd = OV.evaluate_command(s, hashes, str(cdir / "out"), str(cdir / "dump"), s.checkpoints[0][1], t.batch, t.workers)
+        env = {**OV.eval_env(s), PR.ENV_OUT: str(profile), PR.ENV_SECONDS: str(LOOK_S), PR.ENV_SKIP: str(2 * t.workers)}
+        cmd = OV.lean(s, cmd, env)
+        rc, why = n.run_proc([*cmd[:2], str(Path(PR.__file__).resolve()), *cmd[2:]], cdir / "log.txt", env=env, cwd=cdir, timeout_s=limit_s, watch=meter.tick, enough=profile.exists)
+        seen = OV.RF.read_json(profile)
+        if seen:
+            inside = PF.look_inside(seen, t.batch, data_from=data_from, rate=rate, **meter.measured(seen))
+            return inside, "" if inside else "too few batches to look inside"
+        said = [x[10:] for x in FL.read_end(cdir / "log.txt").split("\n") if x.startswith("PROFILER: ") and "on for this run" not in x]
+        return {}, "stopped" if OV.STOP.is_set() else said[-1] if said else FL.explain(cdir / "log.txt", rc, why, limit_s).text if rc or why else "the profiler wrote nothing"
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        return {}, f"{type(exc).__name__}"
+    finally:
+        shutil.rmtree(cdir, ignore_errors=True)
+
+
 # ------------------------------------------------------------------------------------------------ what it means
 @dataclass(frozen=True)
 class Verdict:
@@ -360,6 +389,8 @@ def advice(v: Verdict, rows: Sequence[Row]) -> list[str]:
     """Faster settings that are not saved, each with what to do first."""
     out = []
     by = {r.trial.id: r for r in rows}
+    if "lean_off" in v.gains and (off := by["lean_off"].rate):
+        out.append(f"The lighter main process brings {v.base / off - 1:+.0%}: {v.base:.1f} frames/s with it, {off:.1f} without.")
     if v.gains.get("copy_ahead", 0) > v.limit:
         out.append(f"Copy to the GPU ahead is {v.gains['copy_ahead']:.0%} faster. Not saved: that the boxes stay the same is not checked yet. To try it: set 'Copy to the GPU ahead' to On "
                    "for one rehearsal and compare its results with one without.")
@@ -444,7 +475,7 @@ def tune(n: Any, minutes: int) -> int:
     if used > GPU_BUSY_MB or (util or 0) >= 20:
         n.say(f"the GPU is used already ({used} MB, {util} % busy): end the other program, or the numbers are too low", warn=True)
     threads = os.cpu_count() or 1
-    todo = trials_of(OV.loader_workers(s), s.batch, threads)
+    todo = trials_of(OV.loader_workers(s), s.batch, threads, s.lean)
     if any(x.startswith(OV.COPY_AHEAD + "=") for x in s.extra) or s.copy_ahead == "1":
         todo = [t for t in todo if not t.copy]
     todo = [t for t in todo if len(hashes) >= t.batch * t.evaluators]  # each evaluator needs a recording for every place of its batch
@@ -481,7 +512,7 @@ def tune(n: Any, minutes: int) -> int:
             n.say(f"left out: {t.label}: {why}")
             continue
         took = max((r.seconds for r in rows), default=0.0)  # a new trial takes as long as the longest so far
-        reserve = took if not t.needed and any(x.needed for x in todo[i:]) else 0.0
+        reserve = (took if any(x.needed for x in todo[i:]) else 0.0) + took if not t.needed else 0.0  # and for the look inside: it says more than the last trials
         if left() < max(took + reserve, 1.0):
             skipped.append(t)
             continue
@@ -506,10 +537,20 @@ def tune(n: Any, minutes: int) -> int:
             n.debug(result_lines(i, row))
         if t.id == "now" and not row.rate:
             break  # nothing to compare the others with: no hour of waiting for that
-    return finish(n, rows, skipped, answered, threads, disk, dropped, size)
+
+    def look(t: Trial, rate: float | None) -> tuple[dict[str, Any], str]:
+        if left() < max((r.seconds for r in rows), default=0.0):
+            return {}, "time"
+        end = time.time() + min(FORGET_S, left())
+        memory = not dropped or LM.forget_files(files, lambda: not OV.STOP.is_set() and time.time() < end) is None
+        n.say(f"STATUS a look inside: which code takes the time ({t.label}); at most {PT.seconds(left())} left for all")
+        return look_inside(n, t, hashes, int(max(1, min(TRIAL_LIMIT_S, left()))), disk.device, "memory" if memory else "disk", rate)
+
+    return finish(n, rows, skipped, answered, threads, disk, dropped, size, look)
 
 
-def finish(n: Any, rows: list[Row], skipped: list[Trial], answered: list[tuple[Trial, str]], threads: int, disk: LM.Disk, dropped: bool, size: int | None) -> int:
+def finish(n: Any, rows: list[Row], skipped: list[Trial], answered: list[tuple[Trial, str]], threads: int, disk: LM.Disk, dropped: bool, size: int | None,
+           look: Callable[[Trial, float | None], tuple[dict[str, Any], str]] | None = None) -> int:
     """The result in words and as a file, and what the next night uses."""
     s, stopped = n.s, OV.STOP.is_set()
     v = None if stopped else judge(rows)
@@ -544,8 +585,28 @@ def finish(n: Any, rows: list[Row], skipped: list[Trial], answered: list[tuple[T
         (folder / "tuning.json").write_text(json.dumps({"schema": "gtwb.tuning_result/1", "disk": disk.kind, "threads": threads, "rows": [asdict(r) for r in rows],
                                                         "skipped": [t.id for t in skipped], "answered": {t.id: why for t, why in answered}, "verdict": asdict(v) if v else None}, indent=1), encoding="utf-8")
     OV.show(text)
+    if not stopped and look is not None and any(r.rate for r in rows):  # the result is saved: whatever happens now does not touch it
+        performance(n, rows, v, threads, look)
     n.say("STATUS " + ("tuning stopped" if stopped else "tuning finished" if v else "tuning ended without a result"))
     return code
+
+
+def performance(n: Any, rows: list[Row], v: Verdict | None, threads: int, look: Callable[[Trial, float | None], tuple[dict[str, Any], str]]) -> None:
+    """The look inside and the report for the page "Performance"."""
+    s = n.s
+    t = v.best if v else rows[0].trial
+    rate = v.base if v and t.id == "now" else next((r.rate for r in rows if r.trial.id == t.id), None)
+    try:
+        inside, why = look(t, rate)
+        if why:
+            n.say("no look inside: " + ("the time was not enough (NIGHT_TUNE_MINUTES)" if why == "time" else why))
+        settings = {"config": s.config, "batch": t.batch, "workers": t.workers, "lean": s.lean, "threads": threads}
+        d = PF.document("tune", OV.version_text(), settings, inside=inside, trials=PF.trials_of([asdict(r) for r in rows], asdict(v) if v else None),
+                        said=f"The limit: {bottleneck(v, rows, threads)}." if v else "", left_out=why)
+        said = d["answer"]["sentence"]
+        n.say(f"PERFORMANCE: {said}" + (" The page Performance shows it" if PF.save(d, os.environ.get("RUN_DIR", "")) else " (no page: not started from Run Control)"))
+    except Exception as exc:  # the tuning is saved, only the picture is missing
+        n.say(f"no performance report: {type(exc).__name__}: {exc}")
 
 
 def main() -> int:

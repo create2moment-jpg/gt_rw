@@ -101,6 +101,8 @@ The main process is alone at the bottom; the other three are level at three to f
 **Estimated:** steps 1 and 2 at 40 frames/s: about 9 min predictions + 7 min starts, instead of about 47.
 **Rules:** each step has a switch, is applied from our side without changing the project, and must give the same boxes as before on a rehearsal. One change, one measurement.
 
+**See it yourself:** the page *Performance* of the workbench (built 2026-12-31) shows the stages, the functions behind them and the slowest part for every Tune, and compares two runs. It replaces the guesses below.
+
 **What else the main process does per frame** (Fable read the code on 2026-12-31; sizes are guesses):
 
 | What | Guess | State |

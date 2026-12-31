@@ -42,6 +42,15 @@ if os.environ.get("FAKE_FAIL") == str(w) or rate is None:
     sys.exit(1)
 rate = rate if cold else 2 * rate
 t = time.time()
+if out := os.environ.get("GTWB_PART_PROFILE"):  # the look inside, after the trials
+    print(f"look inside with {w}/{b}")
+    if os.environ.get("FAKE_LOOK") == "none":
+        sys.exit(1)
+    rows = [[i * 0.5, 500.0, 10.0, 150.0] for i in range(240)]
+    Path(out).write_text(json.dumps({"counted": 240, "batch_ms": 500.0, "stages_ms": {"x.predict_next": 10, "[model]": 150, "[Callback]Saver.on_predict_batch_end": 300}, "blocks_ms": {},
+        "counted_from": t - 120, "counted_to": t, "thread_s": 100.0, "rows_ms": rows, "functions": {"looks": 5000, "seconds": 120, "late_share": 0.02, "error": "",
+        "stages": [["[Callback]Saver.on_predict_batch_end", 0, [["xtorch_extensions/saver.py:Saver.decode", 10, [["~values.item", 50, []]]]]]]}}))
+    time.sleep(300)
 with open(os.environ["GTWB_BATCH_MARKS"], "a") as fh:
     for i in range(3000):
         fh.write(f"{t:.4f}\\n")
@@ -91,22 +100,50 @@ def test_a_whole_tuning(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pyt
     doc = json.loads((here / "run" / "report" / "tuning.json").read_text(encoding="utf-8"))
     rows = {r["trial"]["id"]: r for r in doc["rows"]}
     assert list(rows) == ["now", "memory", "now_again", "loaders_18", "loaders_14", "loaders_6", "batch_24"]
-    assert doc["answered"] == {"batch_16": "batch 24 fits and is faster", "batch_1": "batch 24 fits and is faster", "copy_ahead": "the disk is the limit", "two": "the disk is the limit"}
+    assert doc["answered"] == {"lean_off": "the disk is the limit", "batch_16": "batch 24 fits and is faster", "batch_1": "batch 24 fits and is faster", "copy_ahead": "the disk is the limit", "two": "the disk is the limit"}
     want = {"now": 10, "memory": 20, "loaders_6": 13, "loaders_18": 8, "loaders_14": 8.5, "now_again": 10, "batch_24": 14}
     for k, v in want.items():  # "memory" is fast because nothing was forgotten before it
         assert rows[k]["rate"] == pytest.approx(v, rel=0.02), (k, rows[k])
     assert rows["memory"]["rounds"] == rows["now"]["rounds"], "it reads no further than the trial before it"
     text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
     assert "WHAT HOLDS IT UP: the disk." in text and "SSD could make the predictions up to 2.0 times as fast" in text and text.strip() in said
-    assert "FASTEST: 6 loader processes, 30% faster than now." in text and "Left out, no longer needed: batch 16" in text
+    assert "FASTEST: 6 loader processes, 30% faster than now." in text and "Left out, no longer needed: without the lighter main process (the disk is the limit); batch 16" in text
     assert "Batch 24 fits: 900 MB of GPU memory at most." in text and "gives 10.0: faster. Not saved. A larger batch loses" in text
     assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 6, 8, slow_disk=True), "the read-ahead of the night goes by it"
     assert not list((here / "tmp").iterdir()), "the temporary folder is gone"
     debug = [line.split("DEBUG ", 1)[1] for line in said.splitlines() if "DEBUG " in line]
-    assert any(line.split()[:6] == ["7", "24", "10", "1", "as", "config"] for line in debug), debug
-    big = debug[next(i for i, line in enumerate(debug) if line.startswith("---- TRIAL 7: batch 24")):]
+    assert any(line.split()[:6] == ["8", "24", "10", "1", "as", "config"] for line in debug), debug
+    big = debug[next(i for i, line in enumerate(debug) if line.startswith("---- TRIAL 8: batch 24")):]
     assert big[1].split() == ["batch", "24", "<-", "instead", "of", "8", "batch_size_val"] and big[2].split() == ["loader", "processes", "10", "num_workers_val"]
     assert "  GPU memory        900 MB at most" in debug and "  speed             14.0 frames/s" in debug
+
+
+def test_the_look_inside_comes_last_and_its_report_names_the_function(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(T.LM, "files_of", lambda *_a: None)  # the disk is not known to be the limit
+    monkeypatch.setenv("FAKE_RATES", json.dumps({**RATES, "6/8/-": 10.0}))
+    assert T.main() == 0
+    said = capsys.readouterr().out
+    doc = json.loads((here / "run" / "report" / "performance.json").read_text(encoding="utf-8"))
+    assert said.index("SAVED: ") < said.index("STATUS a look inside") < said.index("PERFORMANCE: The main process is the limit") < said.index("STATUS tuning finished"), said[-3000:]
+    assert doc["schema"] == "gtwb.performance/1" and doc["kind"] == "tune" and doc["answer"]["limit"] == "main" and "Saver.decode (saver.py), 60 % of the time" in doc["answer"]["sentence"]
+    assert doc["functions"]["top"][0] == {"name": "xtorch_extensions/saver.py:Saver.decode", "stage": "Saver: on_predict_batch_end", "ms": 300, "share": 0.6, "call": "values.item", "call_ms": 250}
+    assert doc["speed"]["frames_s"] == pytest.approx(20, rel=0.02) and doc["speed"]["profiled_frames_s"] == 16.0 and doc["speed"]["with_profiler"] is False, "the speed is that of the trials"
+    assert "batch_24" in [r["id"] for r in doc["trials"]["rows"]] and doc["next"][0]["set"] == {"NIGHT_BATCH": "24"}
+    assert "lean_off" in [r["id"] for r in doc["trials"]["rows"]] and "The lighter main process brings" in said
+    assert str(here) not in json.dumps(doc) and not list((here / "tmp").iterdir()), "no folders in the report, none left behind"
+
+
+@pytest.mark.parametrize("why", ["none", "time"])
+def test_without_a_look_inside_the_tuning_stands_and_the_report_says_why(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], why: str) -> None:
+    monkeypatch.setenv("FAKE_LOOK", why)
+    if why == "time":
+        monkeypatch.setattr(T, "look_inside", lambda *_a: ({}, "time"))
+    assert T.main() == 0
+    said = capsys.readouterr().out
+    doc = json.loads((here / "run" / "report" / "performance.json").read_text(encoding="utf-8"))
+    assert "no look inside: " in said and "STATUS tuning finished" in said and NT.path().exists()
+    assert "batch" not in doc and doc["answer"]["sentence"].startswith("The limit: the disk") and doc["trials"]["disk_gain"] == pytest.approx(1, rel=0.05)
+    assert (doc["next"][-1]["set"] or {}).get("NIGHT_TUNE_MINUTES") == ("120" if why == "time" else None)
 
 
 def test_what_does_not_fit_gives_the_next_smaller_one_its_turn(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,7 +152,7 @@ def test_what_does_not_fit_gives_the_next_smaller_one_its_turn(here: Path, monke
     assert T.main() == 0
     doc = json.loads((here / "run" / "report" / "tuning.json").read_text(encoding="utf-8"))
     rows = {r["trial"]["id"]: r for r in doc["rows"]}
-    assert list(rows) == ["now", "now_again", "loaders_18", "loaders_14", "batch_24", "batch_16", "batch_1", "copy_ahead", "two"]
+    assert list(rows) == ["now", "now_again", "lean_off", "loaders_18", "loaders_14", "batch_24", "batch_16", "batch_1", "copy_ahead", "two"]
     assert doc["answered"] == {"loaders_6": "14 are as fast as now"}
     assert rows["batch_24"]["rate"] is None and "out of memory" in rows["batch_24"]["note"] and (here / "run" / "report" / "evaluator_batch_24.txt").is_file()
     text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
@@ -147,7 +184,7 @@ def test_a_trial_says_how_far_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     now = [time.time()]
     monkeypatch.setattr(T, "time", type("Clock", (), {"time": staticmethod(lambda: now[0]), "strftime": staticmethod(time.strftime)}))
-    rate = {"now": 10.0, "memory": 10.0, "now_again": 10.0, "loaders_18": 14.0, "batch_24": 10.0}
+    rate = {"now": 10.0, "memory": 10.0, "now_again": 10.0, "lean_off": 8.0, "loaders_18": 14.0, "batch_24": 10.0}
 
     def trial(_n: object, t: T.Trial, _h: list[str], limit_s: int, *_a: object) -> T.Row:
         now[0] += 7 * 60
@@ -155,15 +192,17 @@ def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkey
         return T.Row(t, seconds=7 * 60, rate=rate[t.id], rounds=1, load={})
 
     monkeypatch.setattr(T, "run_trial", trial)
-    monkeypatch.setenv("NIGHT_TUNE_MINUTES", "40")
+    monkeypatch.setenv("NIGHT_TUNE_MINUTES", "55")
+    monkeypatch.setattr(T, "look_inside", lambda _n, t, _h, limit_s, *_a: ({}, f"{t.id} {limit_s}"))
     monkeypatch.setenv("RUN_LOG_LEVEL", "info")
     began = now[0]
-    assert T.main() == 0 and now[0] - began <= 40 * 60
+    assert T.main() == 0 and now[0] - began <= 48 * 60, "7 minutes are kept for the look inside"
     doc = json.loads((here / "run" / "report" / "tuning.json").read_text(encoding="utf-8"))
     assert [r["trial"]["id"] for r in doc["rows"]] == list(rate) and doc["skipped"] == ["batch_1", "copy_ahead", "two"]
     assert doc["answered"] == {"loaders_14": "18 are faster than now", "loaders_6": "18 are faster than now", "batch_16": "batch 24 fits"}
     text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
-    assert "DEBUG" not in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "DEBUG" not in said and "no look inside: loaders_18 720" in said, "it looks at the best setting"
     assert "Not tried, the time was not enough: batch 1 (10 loader processes), copy to the GPU ahead" in text and "SAVED: 18 loader processes" in text and "The disk is not the limit" in text
 
 
@@ -199,7 +238,7 @@ import os, sys
 sys.path.insert(0, sys.argv[1])
 import overnight as OV, tune as T
 OV.doctor_keys = lambda s, n: ([f"{i:064x}" for i in range(40)], "")
-T.trials_of = lambda now, batch, threads: [T.Trial("two", "two", 2, batch, evaluators=2)]
+T.trials_of = lambda now, batch, threads, lean=False: [T.Trial("two", "two", 2, batch, evaluators=2)]
 raise SystemExit(T.main())
 """
 
