@@ -243,7 +243,7 @@ export function mount(root, ctx) {
     if (cur) {
       cmdHost.append(h('button', { type: 'button', class: 'lc-pick', 'aria-expanded': open ? 'true' : 'false', title: open ? 'Back to the form (Esc)' : 'Choose another command',
         onclick: () => show(!open) },
-      h('span', { class: 'lc-cmd-main' }, h('span', { class: 'lc-pick-title' }, cur.title), goalLine(cur)), h('span', { class: 'lc-pick-act' }, open ? 'Cancel' : 'Change')));
+      h('span', { class: 'lc-cmd-main' }, h('span', { class: 'lc-pick-title' }, cur.title), goalLine(cur)), h('span', { class: 'lc-pick-act' }, open ? 'Cancel' : 'All commands')));
     }
     if (!open) return null;
     const picker = commandPicker({ commands: cat.commands, current: ts.command, developer: developerMode(), close: cur ? () => show(false) : null,

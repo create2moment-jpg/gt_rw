@@ -33,12 +33,13 @@ export function listedCommands(cmds, developer) {
 }
 
 /**
- * The commands at the top of the picker: the last started ones, newest first, then the suggested ones.
+ * The commands at the top of the picker: the last started ones, newest first, then the suggested ones. Debug commands have their own tab and are
+ * started there: one of them must not become the form Run Control opens with.
  * @param {LCommand[]} cmds @param {number} [max] @returns {{label: string, commands: LCommand[]}}
  */
 export function topCommands(cmds, max = 3) {
   const at = (/** @type {LCommand} */ c) => Number(/** @type {any} */ (c).last_at) || 0;
-  const used = visible(cmds).filter((c) => at(c) > 0).sort((a, b) => at(b) - at(a));
+  const used = visible(cmds).filter((c) => at(c) > 0 && c.group !== 'Debug').sort((a, b) => at(b) - at(a));
   const more = SUGGESTED.map((id) => visible(cmds).find((c) => c.id === id)).filter((c) => !!c && !used.includes(c));
   return { label: used.length ? 'Recently used' : 'Suggested', commands: /** @type {LCommand[]} */ ([...used, ...more]).slice(0, max) };
 }

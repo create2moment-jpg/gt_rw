@@ -17,7 +17,7 @@ night: `overnight_{logic,open}.js`).
   usual run folder `artifacts/command_runs/<date_time>_<script>/` (`log.txt`, `command.txt`, `env.txt`, `pid`,
   `exit_code`, `report/`), and runs started in a terminal appear in the list too.
 - **Radar scans per sensor** (Capture, advanced; `EVAL_RADAR_FRAMES`, empty = model default 6): sets how many of the newest radar scans per sensor the voxelizer keeps (decision 0008). Not 6 = a what-if run; the run picker shows " · radar k=N".
-- **Finding a command**: "Change" opens the list with the search box "What do you want to do?". Type what you want ("play", "facts",
+- **Finding a command**: "All commands" opens the list with the search box "What do you want to do?". Type what you want ("play", "facts",
   "recompute", "night"): one list, best match first; arrow keys move, Enter takes the first or the focused one, Esc clears the text and then
   closes. Each command says in one line what you get (`goal`) and has more search words (`keywords`), both in the command table.
 - **The run card**: commands with a Config (Evaluate, sensor data, mirror, data checks, Overnight, What-if server, batch-size bench) or with a

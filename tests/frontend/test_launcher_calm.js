@@ -26,6 +26,11 @@ export async function register(base) {
       expect(ids(t.commands)).toBe('mirror,sensors_local,eval_capture');
       expect(C.firstCommand(list)).toBe('mirror');
     });
+    it('a command started on the Debug tab does not become the one Run Control opens with', () => {
+      const debug = { ...cmd('debug_x'), group: 'Debug', last_at: 99 };
+      expect(C.firstCommand([debug, { ...cmd('night'), last_at: 5 }])).toBe('night');
+      expect(C.firstCommand([debug, cmd('eval_capture')])).toBe('eval_capture');
+    });
     it('without a history: suggested; with neither: the first one', () => {
       expect(C.topCommands([cmd('a'), cmd('eval_capture')]).label).toBe('Suggested');
       expect(C.firstCommand([cmd('a'), cmd('eval_capture')])).toBe('eval_capture');
