@@ -73,3 +73,30 @@ Order: first look at how busy the GPU is **in training**. If it waits there too,
 1. The same sequences before and after, with a cold disk cache.
 2. Frames per second from the `time:` line of the part, not the time of the whole run.
 3. The same boxes: equal number per frame, equal places up to rounding. A faster run with other boxes is not a gain.
+
+## The whole chain and a better design (2026-12-31)
+
+Status: design, nothing built. Numbers marked *est.* are calculated from Tune's table (worklog/speed_a6000.md), not measured.
+
+**A night of 340 recordings (about 20400 frames) today:** predictions about 23 min (15 frames/s), start-ups about 24 min (14 x 1m45s), and on top the ends of recordings that the loader dropped, again with batch 1.
+
+| Stage | Works on | Limit, est. | Basis |
+|---|---|---|---|
+| Disk | files, in parallel | about 60 frames/s at 140 MB/s | 35 MB/s at 15 frames/s; small scattered reads can be slower |
+| Loaders | frames, in parallel | about 60 frames/s with 8 or 9 processes | about 2 threads busy at 15 frames/s |
+| GPU | batches | about 55 frames/s | 27 % busy at 15 frames/s |
+| **Main process** | **frame by frame** | **about 17 frames/s** | 59 ms per frame + 64 ms per batch |
+
+The main process is alone at the bottom; the other three are level at three to four times that. So first relieve it, then the others matter, all at about the same time (then read-ahead, more loaders and a larger batch can count too).
+
+**Box saver, measured on the development PC with tensors on the CPU:** 18 values per box one by one: 15.5 ms per 100 boxes. The same in one bulk copy: 0.05 ms, same values. With tensors on the GPU each value also waits for the GPU.
+
+**Target design**
+1. Main process only moves batches and starts the model. Boxes leave the GPU in one copy per batch; rows are built from that in bulk. The project's metrics are not updated when nobody reads them.
+2. Fewer starts: parts of 100 (4 starts). Later one evaluator for the whole night that saves after every N recordings, so a crash costs little.
+3. No second evaluation: the loader's dropped ends are filled up, or the longest recordings go first so that the lanes end together. Needs a check that fill frames never reach the results.
+4. Then batch 24 to 32, 8 loaders, read-ahead if the disk is the limit by then: run Tune again.
+5. Last, because it can change boxes: half precision, compiling.
+
+**Estimated:** steps 1 and 2 at 40 frames/s: about 9 min predictions + 7 min starts, instead of about 47.
+**Rules:** each step has a switch, is applied from our side without changing the project, and must give the same boxes as before on a rehearsal. One change, one measurement.
