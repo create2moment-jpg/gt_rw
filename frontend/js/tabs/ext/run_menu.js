@@ -65,7 +65,7 @@ export function createRunMenu(ctx, host) {
   const guards = () => ({ onScreen: [current(), ctx.store.getState().runB || null], storage: storage.runs, storageOn: storage.on, nightsOn: host.nights.infos() !== null });
 
   function refresh() {
-    entries = runEntries(host.runs(), host.nights.list(), host.nights.infos(), { root: storage.root, trashed: host.nights.trashed() });
+    entries = runEntries(host.runs(), host.nights.list(), host.nights.infos(), { root: storage.root, trashed: host.nights.trashed(), problem: host.nights.problem ? host.nights.problem() : '' });
     seenRuns = host.runs();
     stale = false;
   }

@@ -38,6 +38,7 @@ export function createNightMenu(ctx, changed, api = new LauncherApi(ctx.client.b
   /** @type {Record<string, NightInfo> | null} */ let infos = null;
   /** @type {string[]} */ let trashed = [];
   let sig = '[]';
+  let problem = '';
   const never = () => { throw new Error('the run menu starts nothing'); };
   const next = createNightNext(ctx, { canStart: () => ({ ok: false, why: '' }), night: never, useTuning: never, showLine: never, openFile: never,
     logText: async (name) => (await api.log(name, -1)).text || '' });
@@ -45,6 +46,8 @@ export function createNightMenu(ctx, changed, api = new LauncherApi(ctx.client.b
     list: () => list,
     /** What each night evaluated, by run name; null = the backend does not say. */
     infos: () => infos,
+    /** Why the numbers of the nights are not there; '' = they are. */
+    problem: () => problem,
     /** Results folders that are in the trash. */
     trashed: () => trashed,
     async refresh() {
@@ -53,10 +56,13 @@ export function createNightMenu(ctx, changed, api = new LauncherApi(ctx.client.b
       /** @type {Record<string, NightInfo> | null} */ let facts = null;
       /** @type {string[]} */ let bin = [];
       if (now.length && api.nights) {
-        try { facts = (await api.nights()).nights || {}; } catch (err) { if (!absent(err)) console.warn('run menu: the results folders of the nights cannot be read', err); }
+        try { facts = (await api.nights()).nights || {}; problem = ''; } catch (err) {
+          problem = `The numbers of the nights cannot be read: ${[404, 405].includes(/** @type {any} */ (err)?.status) ? 'restart the workbench, it still runs an older version' : String((/** @type {any} */ (err)).message || err)}`;
+          if (!absent(err)) console.warn('run menu: the results folders of the nights cannot be read', err);
+        }
         if (facts && api.nightTrashList) bin = await api.nightTrashList().then((/** @type {any} */ d) => (d.items || []).map((/** @type {any} */ x) => String(x.folder)), () => []);
       }
-      const s = JSON.stringify([now.map((n) => [n.name, n.started, n.config, n.rehearsal]), facts, bin]);
+      const s = JSON.stringify([now.map((n) => [n.name, n.started, n.config, n.rehearsal]), facts, bin, problem]);
       list = now; infos = facts; trashed = bin;
       if (s !== sig) { sig = s; changed(); }
     },

@@ -181,6 +181,16 @@ export async function register(base) {
   describe('run menu: play a night', () => {
     const cat = (/** @type {any} */ o = {}) => ({ models: [{ id: 'm1', state: 'ready' }, { id: 'm2', state: 'not_matched' }],
       recordings: [{ recording_key: 'b', layers: { m1: 40 } }, { recording_key: 'a', layers: { m1: 40, m3: 99 } }, { recording_key: 'c', layers: { m1: 12 } }, { recording_key: 'd', layers: { m3: 50 } }], ...o });
+    it('a night whose numbers are not known says why; runs that share a folder stay apart', () => {
+      const night = (/** @type {string} */ name) => ({ name, started: 1, config: 'c', rehearsal: false, run: {}, use: { store: '/s' } });
+      const none = { folder: '/s', evaluated: null, note: 'no state.json', shared: true };
+      const two = L.runEntries([], [night('a'), night('b')], { a: none, b: none });
+      expect(two.length).toBe(2);
+      expect(two[0].facts).toBe('numbers not known');
+      expect(two[0].details.includes('no state.json')).toBe(true);
+      expect(L.runEntries([], [night('a')], null, { problem: 'restart' })[0].details.includes('restart')).toBe(true);
+      expect(L.runEntries([], [night('a')], null)[0].facts).toBe('');
+    });
     it('starts with the recording that has most evaluated frames, the first by key among equals', () => {
       expect(JSON.stringify(L.firstRecording(cat(), 'm1'))).toBe('{"recording":"a","n":3,"why":""}');
     });

@@ -23,8 +23,21 @@ TRASH = "_trash"
 STATE_MAX = 64 << 20
 
 
-def _state(folder: str) -> dict[str, Any]:
-    path = os.path.join(folder, "night", "state.json")
+def work_folders(folder: str, facts: dict[str, str]) -> list[str]:
+    """Where the state of a run can be (``settings_from_env`` of tools/sensor_state/overnight.py): in its results folder, or beside the chosen one
+    when the run has no folder of its own (``<results>.night``, with the name of the run and ``_rehearsal``)."""
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "_", facts.get("run", "")).strip("._")
+    named, rehearsal = f"_{name}" if name not in ("", "night") else "", "_rehearsal" if facts.get("mode") == "rehearse" else ""
+    chosen = facts.get("store", "").strip().rstrip("/\\")
+    out = [os.path.join(folder, "night" + n) for n in ("", named)] if folder else []
+    for own in (facts.get("folder", ""), chosen):   # a run of before the run folders says the results folder itself
+        if own:
+            out.append(f"{own}.night{named}{rehearsal}")
+    return list(dict.fromkeys(out))
+
+
+def _state(work: str) -> dict[str, Any]:
+    path = os.path.join(work, "state.json")
     try:
         if os.path.getsize(path) > STATE_MAX:
             return {}
@@ -35,13 +48,15 @@ def _state(folder: str) -> dict[str, Any]:
     return doc if isinstance(doc, dict) else {}
 
 
-def summary(folder: str) -> dict[str, Any]:
-    """What a night has evaluated; None where it is not known."""
-    st = _state(folder)
+def summary(folder: str, facts: dict[str, str] | None = None) -> dict[str, Any]:
+    """What a night has evaluated; None where it is not known, then ``note`` says why."""
+    places = work_folders(folder, facts or {})
+    st = next((s for s in map(_state, places) if s), {})
     chunks = [c for c in (st.get("chunks") or {}).values() if isinstance(c, dict)]
     good = {h for c in chunks if c.get("frames") for h in c.get("hashes") or [] if h not in (c.get("missing") or [])}
     good |= {h for kept in (st.get("kept") or {}).values() for h in kept}
-    return {"folder": folder, "recordings": st.get("n_recordings"), "evaluated": len(good) if chunks or good else None, "left_out": len(st.get("left_out") or {}),
+    note = "" if st else "The numbers of this run are not known: no readable state.json in " + ", ".join(places)
+    return {"folder": folder, "note": note, "recordings": st.get("n_recordings"), "evaluated": len(good) if chunks or good else None, "left_out": len(st.get("left_out") or {}),
             "frames": sum(int(c.get("frames") or 0) for c in chunks) if chunks else None, "boxes": sum(int(c.get("boxes") or 0) for c in chunks) if chunks else None,
             "models": [str(m.get("run_name")) for m in (st.get("models") or {}).values() if isinstance(m, dict) and m.get("run_name")]}
 

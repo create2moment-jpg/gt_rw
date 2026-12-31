@@ -855,8 +855,10 @@ class Launcher:
 
     def _night_folders(self) -> list[tuple[str, str]]:
         """(run, the results folder it says it wrote) of the overnight runs, newest first."""
-        return [(str(r["name"]), str(r["facts"]["folder"])) for r in self.runs(limit=500)["runs"]
-                if r.get("command") == "overnight" and (r.get("facts") or {}).get("folder") and not r.get("is_workbench")]
+        return [(str(r["name"]), str(r["facts"]["folder"])) for r in self._night_rows() if r["facts"].get("folder")]
+
+    def _night_rows(self) -> list[dict[str, Any]]:
+        return [r for r in self.runs(limit=500)["runs"] if r.get("command") == "overnight" and r.get("facts") and not r.get("is_workbench")]
 
     def _night_folder(self, run: str) -> str:
         folder = next((f for name, f in self._night_folders() if name == run), "")
@@ -872,10 +874,16 @@ class Launcher:
 
     def nights(self) -> dict[str, Any]:
         """What each overnight run has evaluated and where it is, and whether it can go to the trash."""
-        live, out = self._live_nights(), {}
-        for name, folder in self._night_folders():
-            why = self._night_refusal(folder, live)
-            out[name] = {**NR.summary(folder), "can_delete": not why, "why": why}
+        rows, out = self._night_rows(), {}
+        live = {_real(r["facts"]["folder"]) for r in rows if r["status"] in ("running", "stopping") and r["facts"].get("folder")}
+        for r in rows:
+            facts = r["facts"]
+            if facts.get("mode") not in ("night", "rehearse"):
+                continue
+            own = str(facts.get("folder") or "")
+            folder = own or commands_data().written_store("overnight", facts)
+            why = self._night_refusal(folder, live) if own else "it has no results folder of its own: delete it by hand"
+            out[str(r["name"])] = {**NR.summary(folder, facts), "shared": not own, "can_delete": not why, "why": why}
         return {"nights": out}
 
     def night_trash(self, run: str, dry_run: bool = True) -> dict[str, Any]:

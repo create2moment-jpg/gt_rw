@@ -7,7 +7,8 @@
 
 /** @typedef {'night' | 'rehearsal' | 'capture' | 'sensors' | 'original'} Kind */
 /** @typedef {{folder?: string | null, recordings?: number | null, evaluated?: number | null, left_out?: number | null, frames?: number | null, boxes?: number | null, models?: string[],
- *   can_delete?: boolean, why?: string}} NightInfo  one value of GET nights; unknown = null */
+ *   can_delete?: boolean, why?: string, note?: string, shared?: boolean}} NightInfo  one value of GET nights; unknown = null; note: why the numbers are not known;
+ *   shared: the folder is not of this run alone */
 /** @typedef {{name: string, started: number | null, config: string, rehearsal: boolean, run: any, use: any, names?: string[]}} Night  an overnight run with results (night_menu.js); names: all runs that wrote to its folder */
 /**
  * @typedef {Object} Entry
@@ -72,15 +73,17 @@ function captureEntry(row, root = '') {
     text: [id, title, row.task_id, KIND_LABEL[kind], folder, ...radar].filter(Boolean).join(' ').toLowerCase() };
 }
 
-/** @param {Night} n @param {NightInfo | null} info @returns {Entry} */
-function nightEntry(n, info) {
+/** @param {Night} n @param {NightInfo | null} info @param {string} [problem] why there are no numbers of any night @returns {Entry} */
+function nightEntry(n, info, problem = '') {
   /** @type {Kind} */ const kind = n.rehearsal ? 'rehearsal' : 'night';
   const i = info || {}, num = (/** @type {any} */ v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const done = num(i.evaluated), asked = num(i.recordings), frames = num(i.frames), boxes = num(i.boxes), left = num(i.left_out) || 0, models = (i.models || []).filter(Boolean);
-  const facts = done === null ? '' : asked === null ? count(done, 'recording') : `${done.toLocaleString('en-US')} of ${count(asked, 'recording')}`;
+  const unknown = done === null ? i.note || problem : '';
+  const facts = done === null ? (unknown ? 'numbers not known' : '') : asked === null ? count(done, 'recording') : `${done.toLocaleString('en-US')} of ${count(asked, 'recording')}`;
   const names = n.names && n.names.length > 1 ? n.names : [];
   const details = [
     [KIND_LABEL[kind], done === null ? '' : `${facts} evaluated`, left ? `${left.toLocaleString('en-US')} left out` : '', frames === null ? '' : count(frames, 'frame'), boxes === null ? '' : count(boxes, 'box', 'boxes')].filter(Boolean).join(' · '),
+    unknown,
     models.length ? `${models.length === 1 ? 'Model' : 'Models'}: ${models.join(', ')}` : '',
     names.length ? `Continued: ${names.length} runs wrote these results (${names.join(', ')})` : ''].filter(Boolean);
   const folder = String(i.folder || (n.use && n.use.store) || '');
@@ -91,7 +94,7 @@ function nightEntry(n, info) {
 /**
  * Every entry of the menu. Nights that share a results folder (a night that was continued) are one entry, the newest; a night whose folder is in the trash is left out.
  * @param {any[]} runs GET /api/runs @param {Night[]} nights newest first @param {Record<string, NightInfo> | null} infos GET nights, null = the route is not there
- * @param {{root?: string, trashed?: string[]}} [o] root: the folder of the captures; trashed: results folders that are in the trash
+ * @param {{root?: string, trashed?: string[], problem?: string}} [o] root: the folder of the captures; trashed: results folders that are in the trash; problem: why the nights have no numbers
  * @returns {Entry[]}
  */
 export function runEntries(runs, nights, infos, o = {}) {
@@ -99,16 +102,16 @@ export function runEntries(runs, nights, infos, o = {}) {
   /** @type {Map<string, Night>} */ const byFolder = new Map();
   /** @type {Entry[]} */ const out = [];
   for (const n of nights || []) {
-    const info = (infos && infos[n.name]) || null, f = folderKey(info && info.folder);
+    const info = (infos && infos[n.name]) || null, f = info && info.shared ? '' : folderKey(info && info.folder);
     if (f && gone.has(f) && (info || {}).evaluated == null) continue;
     const first = f ? byFolder.get(f) : undefined;
     if (first) { (first.names ||= [first.name]).push(n.name); continue; }
     const own = { ...n, names: undefined };
     if (f) byFolder.set(f, own);
-    out.push(nightEntry(own, info));
+    out.push(nightEntry(own, info, o.problem));
   }
   // the names of a continued night are known only after the loop
-  return [...out.map((e) => (e.night && e.night.names ? nightEntry(e.night, e.info || null) : e)), ...(runs || []).map((r) => captureEntry(r, o.root))];
+  return [...out.map((e) => (e.night && e.night.names ? nightEntry(e.night, e.info || null, o.problem) : e)), ...(runs || []).map((r) => captureEntry(r, o.root))];
 }
 
 // ------------------------------------------------------------------ search

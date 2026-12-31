@@ -47,6 +47,26 @@ class NightResults(unittest.TestCase):
         self.assertEqual({k: got[k] for k in ("recordings", "evaluated", "left_out", "frames", "boxes", "models", "can_delete")},
                          {"recordings": 5, "evaluated": 2, "left_out": 1, "frames": 14, "boxes": 9, "models": ["model_a"], "can_delete": True})
 
+    def test_runs_without_a_folder_of_their_own_have_their_state_beside_the_chosen_one(self) -> None:
+        chosen = os.path.join(self.top, "store")
+        cases = {"old": ({"mode": "night", "store": chosen, "run": "night"}, ".night"),
+                 "named": ({"mode": "night", "store": chosen + "/", "run": "model b"}, ".night_model_b"),
+                 "reh": ({"mode": "rehearse", "store": chosen, "run": "night"}, ".night_rehearsal"),
+                 "said": ({"mode": "night", "store": chosen, "run": "night", "folder": chosen, "folder_base": ""}, ".night"),
+                 "lost": ({"mode": "night", "store": os.path.join(self.top, "gone")}, "")}
+        for _facts, work in cases.values():
+            if work:
+                os.makedirs(chosen + work, exist_ok=True)
+                with open(os.path.join(chosen + work, "state.json"), "w", encoding="utf-8") as fh:
+                    json.dump({**STATE, "n_recordings": 5}, fh)
+        rows = [{"name": n, "command": "overnight", "status": "ok", "facts": f} for n, (f, _) in cases.items()]
+        with mock.patch.object(self.lc, "runs", return_value={"runs": rows}):
+            got = self.lc.nights()["nights"]
+        self.assertEqual({n: got[n]["evaluated"] for n in cases}, {"old": 2, "named": 2, "reh": 2, "said": 2, "lost": None})
+        self.assertFalse(any(x["can_delete"] for x in got.values()))
+        self.assertIn("gone.night", got["lost"]["note"])
+        self.assertTrue(got["old"]["shared"])
+
     def test_a_damaged_state_is_unknown_not_an_error(self) -> None:
         with open(os.path.join(self.folder, "night", "state.json"), "w", encoding="utf-8") as fh:
             fh.write("{")
