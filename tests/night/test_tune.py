@@ -133,17 +133,21 @@ def test_the_look_inside_comes_last_and_its_report_names_the_function(here: Path
     assert str(here) not in json.dumps(doc) and not list((here / "tmp").iterdir()), "no folders in the report, none left behind"
 
 
-@pytest.mark.parametrize("why", ["none", "time"])
+@pytest.mark.parametrize("why", ["none", "time", "off"])
 def test_without_a_look_inside_the_tuning_stands_and_the_report_says_why(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], why: str) -> None:
     monkeypatch.setenv("FAKE_LOOK", why)
     if why == "time":
         monkeypatch.setattr(T, "look_inside", lambda *_a: ({}, "time"))
+    if why == "off":
+        monkeypatch.setenv("NIGHT_TUNE_LOOK", "0")
     assert T.main() == 0
     said = capsys.readouterr().out
+    assert ("STATUS a look inside" in said) is (why != "off")
     doc = json.loads((here / "run" / "report" / "performance.json").read_text(encoding="utf-8"))
     assert "no look inside: " in said and "STATUS tuning finished" in said and NT.path().exists()
     assert "batch" not in doc and doc["answer"]["sentence"].startswith("The limit: the disk") and doc["trials"]["disk_gain"] == pytest.approx(1, rel=0.05)
     assert (doc["next"][-1]["set"] or {}).get("NIGHT_TUNE_MINUTES") == ("120" if why == "time" else None)
+    assert (doc["next"][-1]["set"] or {}).get("NIGHT_TUNE_LOOK") == ("1" if why == "off" else None)
 
 
 def test_what_does_not_fit_gives_the_next_smaller_one_its_turn(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:

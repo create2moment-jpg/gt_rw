@@ -30,6 +30,7 @@
 #   NIGHT_READ_AHEAD      auto (default: when --tune found that the disk is the limit) | 1: the files of the next part are read into free memory | 0: never. Speed only
 #   NIGHT_COPY_AHEAD      auto (default: as the project does it) | 1: the next batch is copied to the GPU while the one before is worked on | 0: never. Speed only
 #   NIGHT_TUNE_MINUTES    --tune: the longest time for all trials together (default 90; 40 is enough for the most important ones)
+#   NIGHT_TUNE_LOOK       --tune: 1 (default): the last step looks inside the evaluator with the profiler, for the page Performance. 0: without it
 #   NIGHT_PARALLEL        0 (default): facts first, then the GPU. 1: facts run beside the GPU (nice; reads the same disk)
 #   NIGHT_PROGRESS_S      default 60: seconds between the progress lines while the scene facts are built
 #   NIGHT_PROJECT_METRICS 0 (default): the evaluator is ended when its predictions are written. 1: it also calculates the project's own metrics, 10 minutes
@@ -41,7 +42,7 @@
 #   NIGHT_CAMERAS         cameras the as-built totals count (default fc1; "all" = every camera). The results use the sensor set of each
 #                         model instead: python -m sensor_state sets list / assign
 #   NIGHT_RUN_NAME        name of the run (default night). A second model: a new name, the same NIGHT_STORE
-#   RUN_PROFILER          1: also measure where the evaluator's time goes, in the first part of this start (features/profiling.md). 0 (default): off
+#   RUN_PROFILER          1: also measure where the evaluator's time goes, in the first part of this start (features/profiling.md). 0 (default): off. --tune has NIGHT_TUNE_LOOK instead
 #   NIGHT_MODE            rehearse | night | tune | check (the Run Control form; the flags above do the same)
 . "$(dirname "$0")/_common.sh"
 _model="${GTVAL_PYTHON:-}"   # the chosen Model Python ("" = none): the evaluator keeps it (_common.sh dropped an auto-picked one)

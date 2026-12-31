@@ -1057,6 +1057,10 @@ class NightForm(unittest.TestCase):
         _c, _argv, env = lc.build("overnight", {"NIGHT_MODE": "tune", "NIGHT_DATA": data, "NIGHT_CHECKPOINT": ck})
         self.assertEqual((env["NIGHT_STORE"], env["NIGHT_TUNE_MINUTES"], env["NIGHT_WORKERS"]), ("", "90", "auto"))
         self.assertEqual(lc.build("overnight", {**v, "NIGHT_MODE": "tune"})[2]["NIGHT_STORE"], "")
+        # Tune measures by default, a night only when asked; each has its own switch and the other one is not sent as on
+        self.assertEqual((env["NIGHT_TUNE_LOOK"], env.get("RUN_PROFILER") == "1"), ("1", False))
+        night = lc.build("overnight", {**v, "RUN_PROFILER": "1", "NIGHT_TUNE_LOOK": "1"})[2]
+        self.assertEqual((night["RUN_PROFILER"], night.get("NIGHT_TUNE_LOOK") == "1"), ("1", False))
         with self.assertRaises(BadRequest):
             lc.build("overnight", {**v, "NIGHT_STORE": ""})
         self.assertFalse(os.path.exists(data + "/results"))   # asking makes nothing

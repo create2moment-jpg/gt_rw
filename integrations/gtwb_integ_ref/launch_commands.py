@@ -514,6 +514,9 @@ CATALOG: tuple[Command, ...] = (
                         "on a finished night, starting again then only matches again, without the GPU"),
              Param("NIGHT_TUNE_MINUTES", "Longest time (minutes)", "int", "90", when="NIGHT_MODE=tune", min_value=1,
                    help="for all trials together. When it gets short, the less important trials are left out and named. 40 is enough for the most important ones"),
+             Param("NIGHT_TUNE_LOOK", "Run time profiler", "bool", "1", when="NIGHT_MODE=tune",
+                   help="on (default): the last step looks inside the evaluator with the best setting, and the page Performance shows which code takes the time. The trials before it "
+                        "run without the profiler, so their speeds stay true. Off: a few minutes shorter, without the functions"),
              Param("NIGHT_WORKERS", "Loader processes", "parallel", "auto", choices=PARALLEL_CHOICES, advanced=True,
                    help="they read and decode the data for the GPU. auto = as Tune found for this machine, config and dataset; without a tuning half of the processor threads, at most 12. "
                         "A number also counts for the build of the scene facts"),
@@ -530,7 +533,8 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_PROJECT_METRICS", "The project's own metrics too", "bool", "0", advanced=True, when="NIGHT_MODE!=tune",
                    help="off (default): the evaluator ends when its predictions are written. On: it also calculates the project's metrics, often 10 minutes and more on the CPU "
                         "for every part. The workbench calculates its own from the predictions and does not read them"),
-             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True, when="NIGHT_MODE!=tune"), _P_LOG, _P_PY, _P_PROF, _P_HB),
+             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True, when="NIGHT_MODE!=tune"), _P_LOG, _P_PY,
+             replace(_P_PROF, when="NIGHT_MODE!=tune"), _P_HB),
             _GPU, "hours",
             daily=True,
             goal="The whole test set in one job: facts, model results, matches and tables",

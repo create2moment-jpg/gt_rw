@@ -246,7 +246,9 @@ def next_steps(d: dict[str, Any]) -> list[dict[str, Any]]:
         add("The GPU does its share. What is left is the model itself: half precision or compiling it, and both can change the boxes.")
     if "batch" not in d and d["kind"] != "tune":
         add("Look inside: switch on 'Run time profiler' and rehearse. Then this page shows which code takes the time.", NIGHT_MODE="rehearse", RUN_PROFILER="1")
-    if "batch" not in d and d["kind"] == "tune":
+    if "batch" not in d and d["kind"] == "tune" and d.get("left_out") == "off":
+        add("Start Tune with 'Run time profiler' on: then this page shows which code takes the time.", NIGHT_MODE="tune", NIGHT_TUNE_LOOK="1")
+    elif "batch" not in d and d["kind"] == "tune":
         add("Give Tune more time: the look inside comes last and was left out." if d.get("left_out") == "time" else "Rehearse with 'Run time profiler': the look inside gave nothing here.",
             **({"NIGHT_MODE": "tune", "NIGHT_TUNE_MINUTES": "120"} if d.get("left_out") == "time" else {"NIGHT_MODE": "rehearse", "RUN_PROFILER": "1"}))
     return out

@@ -294,6 +294,11 @@ def _why_no_rate(n: Any, t: Trial, folders: list[Path], ended: list[tuple[int, s
     return note
 
 
+def with_profiler() -> bool:
+    """The look inside at the end; only a clear no leaves it out (NIGHT_TUNE_LOOK)."""
+    return OV._env("NIGHT_TUNE_LOOK", "1").lower() not in ("0", "no", "off")
+
+
 def look_inside(n: Any, t: Trial, hashes: list[str], limit_s: int, device: str, data_from: str, rate: float | None) -> tuple[dict[str, Any], str]:
     """One more run with the settings of ``t`` and the profiler, ended after LOOK_S: (sections of the performance report, why there are none)."""
     s, cdir = n.s, n.work / "chunks" / "look_inside"
@@ -512,7 +517,7 @@ def tune(n: Any, minutes: int) -> int:
             n.say(f"left out: {t.label}: {why}")
             continue
         took = max((r.seconds for r in rows), default=0.0)  # a new trial takes as long as the longest so far
-        reserve = (took if any(x.needed for x in todo[i:]) else 0.0) + took if not t.needed else 0.0  # and for the look inside: it says more than the last trials
+        reserve = (took if any(x.needed for x in todo[i:]) else 0.0) + (took if with_profiler() else 0.0) if not t.needed else 0.0  # and for the look inside: it says more than the last trials
         if left() < max(took + reserve, 1.0):
             skipped.append(t)
             continue
@@ -539,6 +544,8 @@ def tune(n: Any, minutes: int) -> int:
             break  # nothing to compare the others with: no hour of waiting for that
 
     def look(t: Trial, rate: float | None) -> tuple[dict[str, Any], str]:
+        if not with_profiler():
+            return {}, "off"
         if left() < max((r.seconds for r in rows), default=0.0):
             return {}, "time"
         end = time.time() + min(FORGET_S, left())
@@ -599,7 +606,7 @@ def performance(n: Any, rows: list[Row], v: Verdict | None, threads: int, look: 
     try:
         inside, why = look(t, rate)
         if why:
-            n.say("no look inside: " + ("the time was not enough (NIGHT_TUNE_MINUTES)" if why == "time" else why))
+            n.say("no look inside: " + {"time": "the time was not enough (NIGHT_TUNE_MINUTES)", "off": "the run time profiler is off (NIGHT_TUNE_LOOK)"}.get(why, why))
         settings = {"config": s.config, "batch": t.batch, "workers": t.workers, "lean": s.lean, "threads": threads}
         d = PF.document("tune", OV.version_text(), settings, inside=inside, trials=PF.trials_of([asdict(r) for r in rows], asdict(v) if v else None),
                         said=f"The limit: {bottleneck(v, rows, threads)}." if v else "", left_out=why)

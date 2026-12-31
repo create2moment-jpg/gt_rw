@@ -74,7 +74,7 @@ export SENSOR_FRAMES="20"           # frames per sequence to export (from the se
 # export NIGHT_BATCH="8"                         # recordings at once; NIGHT_CHUNK="25" per evaluator run
 # export NIGHT_DATASET_VERSION="14"              # a number; NIGHT_DATASET_NAME="dyo_ground_truth"; NIGHT_SPLIT="TEST"
 # export NIGHT_PARALLEL="0"                      # 1 = facts beside the GPU run
-# export NIGHT_TUNE_MINUTES="90"                 # 63_overnight.sh --tune: the longest time for all trials
+# export NIGHT_TUNE_MINUTES="90"                 # 63_overnight.sh --tune: the longest time for all trials; NIGHT_TUNE_LOOK="0" = without the profiler at its end
 
 # --- workbench
 # export WORKBENCH_PORT="8765"      # default; a busy port moves to the next free one

@@ -9,7 +9,7 @@
 ## How to get a report
 | Run | The report has |
 |---|---|
-| **Tune** | everything: its trials, then a look inside the evaluator with the best setting (about 2 minutes of measuring and one start) |
+| **Tune** | everything: its trials, then a look inside the evaluator with the best setting (about 2 minutes of measuring and one start; its **Run time profiler** is on by default) |
 | Rehearsal or night with **Run time profiler** on | the look inside, from its first part, and the times of all parts |
 | Any other night or rehearsal | speed, how busy the GPU was, start-ups against predictions |
 | A Tune of a version before this one | its table of trials |
