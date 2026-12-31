@@ -23,7 +23,8 @@
 #   NIGHT_CONFIG          default sparse_detection_temporal_1v5r_loomy_trifocal
 #   NIGHT_DATASET_NAME    default dyo_ground_truth        NIGHT_DATASET_VERSION  a number, default 14   NIGHT_SPLIT  default TEST
 #   NIGHT_LABELS          auto (default) | label_dyo | label_dyo_ground_truth: the labels that count as the truth (as in the scene facts)
-#   NIGHT_BATCH           recordings per forward (default 8)       NIGHT_CHUNK  recordings per evaluator run (default 25, rounded to a multiple of the batch)
+#   NIGHT_BATCH           recordings per forward (auto: as --tune found, else 8)   NIGHT_CHUNK  recordings per evaluator run (auto: 100, rounded to a multiple of the batch).
+#                         On auto a run that goes on keeps the numbers it began with
 #   NIGHT_WORKERS         auto (default) or a number: data loader workers of the evaluator (auto: as --tune found, else half of the processor threads, at most 12)
 #                         and processes of the facts
 #   NIGHT_LEAN            1 (default): boxes copied from the GPU at once, no unused metrics per batch | 0: the evaluator as the project has it. Speed only

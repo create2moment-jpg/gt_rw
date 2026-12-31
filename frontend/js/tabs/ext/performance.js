@@ -8,7 +8,7 @@ import { empty, errorBox, loading, toast } from '../../components/ui.js';
 import { LauncherApi } from './launcher_api.js';
 import { openCommand } from './open_command.js';
 import { addStyle } from './performance_style.js';
-import { asText, boxesOf, compareStages, fromTuning, KIND_OF_RUN, KINDS, linePath, ms, n, nameParts, pct, reported, secs, top, WHO } from './performance_logic.js';
+import { asText, boardValues, boxesOf, compareStages, fromTuning, KIND_OF_RUN, KINDS, linePath, ms, n, nameParts, pct, reported, secs, top, WHO } from './performance_logic.js';
 
 const FEW = 60, MANY = 500, ROW = 26, SVG = 'http://www.w3.org/2000/svg';
 const dot = (/** @type {string} */ kind) => h('span', { class: `pf-${kind} pf-legend`, style: 'display:inline;margin:0' }, h('i', { 'aria-hidden': 'true' }));
@@ -109,6 +109,18 @@ function linesCard(title, about, rows, lines) {
 /** @param {number} g */
 const gain = (g) => (Math.abs(g) < 0.005 ? 'same' : `${g > 0 ? '+' : '−'}${Math.round(100 * Math.abs(g))} %`);
 
+/** Every config with the best speed known on this machine, the fastest first. @param {{rows: any[], problem: string}} b @param {any} ctx @returns {HTMLElement | null} */
+export function boardCard(b, ctx) {
+  if (b.problem) return cardOf('Best speed of every config', '', h('p', { class: 'pf-dim' }, `${b.problem[0].toUpperCase()}${b.problem.slice(1)}`));
+  if (!b.rows.length) return null;
+  const name = (/** @type {string} */ path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
+  return cardOf('Best speed of every config', 'on this machine, from Tune and whole nights; predictions only',
+    table(['', 'Config', 'Frames/s', 'Last', 'Batch', 'Loaders', 'GPU busy', 'Start-up', 'Measured', ''], b.rows.map((r, i) => [String(i + 1), h('span', null, r.config, h('small', { title: r.data }, name(r.data))), h('b', null, n(r.best.frames_s, 1)),
+      r.last.frames_s < 0.9 * r.best.frames_s ? h('span', { class: 'pf-worse', title: `${r.last.date}, ${r.last.version}: more than 10 % slower than the best` }, n(r.last.frames_s, 1)) : n(r.last.frames_s, 1),
+      String(r.best.batch), String(r.best.workers), typeof r.best.gpu_pct === 'number' ? `${n(r.best.gpu_pct)} %` : '?', secs(r.best.startup_s), h('span', { title: r.best.version }, `${r.best.date}, ${KIND_OF_RUN[r.best.kind] || r.best.kind}`),
+      h('button', { type: 'button', class: 'btn', title: 'Fills the form for a night with this config and its best settings. Choose the checkpoint there. Nothing is started', onclick: () => openCommand(ctx, 'overnight', boardValues(r)) }, 'Use in the night run')]), [2, 3, 4, 5, 6, 7]));
+}
+
 /** @param {any} d */
 function trialsCard(d) {
   const t = d.trials, most = Math.max(1, ...t.rows.map((/** @type {any} */ r) => r.frames_s || 0));
@@ -156,7 +168,7 @@ export function draw(d, ctx, other) {
  */
 export function mount(root, ctx, api = new LauncherApi(ctx.client.base || '')) {
   addStyle();
-  const bar = h('div', { class: 'pf-bar' }), body = h('div', { style: 'display:contents', 'aria-live': 'polite' }), page = h('div', { class: 'pf' }, h('div', { class: 'ov-title' }, h('h2', null, 'Performance')), bar, body);
+  const bar = h('div', { class: 'pf-bar' }), body = h('div', { style: 'display:contents', 'aria-live': 'polite' }), board = h('div', { style: 'display:contents' }), page = h('div', { class: 'pf' }, h('div', { class: 'ov-title' }, h('h2', null, 'Performance')), board, bar, body);
   root.append(h('div', { class: 'tab' }, h('div', { class: 'tab-scroll' }, page)));
   const state = /** @type {{run?: string, other?: string, many?: boolean}} */ (ctx.tabState('performance'));
   let dead = false, turn = 0;
@@ -208,8 +220,17 @@ export function mount(root, ctx, api = new LauncherApi(ctx.client.base || '')) {
     }
   }
 
+  async function loadBoard() {
+    const got = await api.call('GET', 'speeds').catch(() => null);   // an older server: the page works without it
+    if (dead || !got || !got.rows) return;
+    const card = boardCard(got, ctx);
+    clear(board);
+    if (card) board.append(card);
+  }
+
   async function load() {
     const my = ++turn;
+    void loadBoard();
     clear(body).append(loading('Looking for reports …'));
     try {
       const got = await api.call('GET', 'runs', undefined, { q: { limit: state.many ? MANY : FEW } });

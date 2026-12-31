@@ -7,6 +7,8 @@
 /** @typedef {{name: string, own?: boolean, self_ms: number, total_ms: number, children: Fn[], kind?: string}} Fn */
 /** @typedef {{x: number, w: number, depth: number, node: Fn, kind: string, path: string[]}} Box */
 
+import { BEST_OF_TUNE } from './overnight_logic.js';
+
 /** What a batch is made of, in the order it is drawn. */
 export const KINDS = [
   { id: 'model', label: 'Model', about: 'the step through the model: the GPU, and the code that starts its work' },
@@ -36,6 +38,12 @@ export function nameParts(name) {
 export const reported = (rows) => (rows || []).filter((r) => r.performance).map((r) => ({
   name: r.name, file: r.performance, label: `${r.started ? new Date(r.started * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''} ${r.name}`.trim(),
 }));
+
+/** What the button of a config on the board sets in the form of the night: what Tune saved is taken by "auto", a speed of a night by its numbers.
+ * @param {any} row @returns {Record<string, string>} */
+export function boardValues(row) {
+  return { ...BEST_OF_TUNE, NIGHT_CONFIG: row.config, NIGHT_DATA: row.data, ...(row.best.kind === 'tune' ? {} : { NIGHT_BATCH: String(row.best.batch), NIGHT_WORKERS: String(row.best.workers) }) };
+}
 
 /** The result of a Tune of an older version as such a document. @param {any} t tuning.json @param {string} text tuning.txt @returns {any} */
 export function fromTuning(t, text) {

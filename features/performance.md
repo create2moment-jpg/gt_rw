@@ -16,6 +16,12 @@
 
 **A report is always written.** The line *Profiling* only sets how much is in it: Basic, Short or Full.
 
+## Best speed of every config
+The table at the top: each config with its best and its last speed on this machine, the fastest first. Tune and every night above 2000 frames
+add to it. A last speed in red is more than 10 % below the best: something made it slower. **Use in the night run** fills the Overnight form with
+that config and its best settings and starts nothing; the same button stands under the log of a finished Tune. It counts the predictions only,
+and says nothing about how good a model is. File: `overnight_speed.json` beside the settings file, one per machine and user.
+
 ## How to read it
 1. **The answer** in one sentence, with "Measured" or "Likely" and the reason for a doubt. Below it what to change next; **Set in the form** fills the Overnight form and starts nothing.
 2. **Where the time of a batch goes:** the model, other work of the main process, the copy to the GPU, waiting for data.

@@ -10,7 +10,7 @@ export const NIGHT_COMMAND = 'overnight';
 const FIRST_RUN_NAME = 'night';   // the default of NIGHT_RUN_NAME: its folders carry no name
 
 /** @typedef {import('./scene_facts_logic.js').FactsUse & {base?: string, runs: string[], ids?: string[]}} NightUse a store with its dataset, and the names (and ids, from the log) of the model runs in it; ``base``: the store with its scene facts when it is a results folder */
-/** @typedef {'results' | 'night' | 'rehearse' | 'continue' | 'match'} NightStep */
+/** @typedef {'results' | 'night' | 'rehearse' | 'continue' | 'match' | 'use'} NightStep */
 /**
  * @typedef {Object} NightNext
  * @property {string} mode rehearse | night | tune | check | export, '' = not known
@@ -23,6 +23,9 @@ const FIRST_RUN_NAME = 'night';   // the default of NIGHT_RUN_NAME: its folders 
  * @property {boolean} [empty] parts were tried and none gave a result
  * @property {string} hint what to do by hand when there is no button
  */
+
+/** The form of a night that takes what Tune found (overnight.py: use_tuning). */
+export const BEST_OF_TUNE = { NIGHT_MODE: 'night', NIGHT_BATCH: 'auto', NIGHT_WORKERS: 'auto', NIGHT_CHUNK: 'auto' };
 
 // ------------------------------------------------------------------ from the facts to the model
 /**
@@ -136,7 +139,7 @@ function tuned(run, text) {
   const line = (/** @type {string} */ name) => bare((text.split('\n').find((l) => bare(l).startsWith(`${name}: `)) || '')).replace(/\.$/, '');
   if (run.status === 'ok') {
     return { status: 'tuned', kind: 'tp', said: [line('WHAT HOLDS IT UP'), line('FASTEST')].filter(Boolean).join('. ') || 'Tuned',
-      hint: 'The table is in the report tuning.txt. Next: set "What to do" to Rehearse or Night, leave Loader processes on auto, then Start.' };
+      ...(run.rerun === false || run.is_job ? { hint: 'Next: set "What to do" to Night, leave Batch and Loader processes on Automatic, then Start.' } : { steps: [{ step: 'use', label: 'Use in the night run' }], hint: '' }) };
   }
   if (['interrupted', 'stopped'].includes(run.status)) return { status: 'tuning stopped', said: 'Stopped before the end: nothing was saved, the settings stay as they were' };
   return { status: run.exit_code === 2 ? 'not started: a check failed' : 'tuning without a result', kind: 'fp', said: 'Nothing was saved, the settings stay as they were', hint: 'Correct the first problem, then Start.' };

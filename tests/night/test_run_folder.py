@@ -140,6 +140,7 @@ def test_the_forecast_of_the_form(tmp_path):
     assert got["kind"] == "resume" and got["folder"] == str(a) and "1 part done" in got["text"] and "unchanged" in got["text"]
     assert RF.forecast({**v, "NIGHT_CHECKPOINT": "/ck/b.ckpt"})["kind"] == "new"
     assert RF.forecast({**v, "NIGHT_BATCH": "8"})["kind"] == "resume" and RF.forecast({**v, "NIGHT_BATCH": "4"})["kind"] == "new"
+    assert RF.forecast({**v, "NIGHT_BATCH": "auto"})["kind"] == "resume", "it keeps its own"
     doc = json.loads((a / "night" / "state.json").read_text(encoding="utf-8"))
     del doc["sig"]["batch"]   # a run that did not note it: no difference, as for the driver
     (a / "night" / "state.json").write_text(json.dumps(doc), encoding="utf-8")

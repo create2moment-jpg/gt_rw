@@ -23,6 +23,7 @@ export async function register(base) {
     const root = document.createElement('div'), states = /** @type {any} */ ({ performance: state }), went = /** @type {string[]} */ ([]), limits = /** @type {number[]} */ ([]);
     document.body.append(root);
     const api = { call: async (/** @type {string} */ _m, /** @type {string} */ path, /** @type {any} */ _b, /** @type {any} */ o) => {
+      if (path === 'speeds' && files.speeds) return files.speeds;
       if (path === 'runs') { limits.push(o.q.limit); return { runs: runs.filter((r) => o.q.limit > 60 || !r.older) }; }
       const got = files[`${o.q.run}/${o.q.path}`];
       if (!got) throw new Error(`no file ${o.q.path}`);
@@ -45,6 +46,20 @@ export async function register(base) {
       p.button('Set in the form').click();
       expect(p.states.launcher.values.overnight).toEqual({ NIGHT_BATCH: '24' });
       expect(p.went).toEqual(['launcher']);
+      p.end();
+    });
+    it('the board: every config with its best speed, and the night with it', async () => {
+      const sp = (/** @type {number} */ v, /** @type {string} */ kind) => ({ kind, date: '2026-12-31', version: 'v1', frames_s: v, batch: 8, workers: 5, gpu_pct: 36, startup_s: 108, run: 'r' });
+      const row = (/** @type {string} */ config, /** @type {any} */ best, /** @type {any} */ last) => ({ config, data: '/data/set', gpu: 'g', threads: '10', best, last });
+      const p = page([], { speeds: { rows: [row('fast', sp(40, 'tune'), sp(40, 'tune')), row('slow', sp(28.3, 'night'), sp(20, 'night'))], problem: '' } });
+      await until(() => p.root.querySelector('.pf-table'));
+      expect([...p.root.querySelectorAll('.pf-table tbody tr')].map((r) => [...r.children].slice(0, 6).map((c) => c.textContent).join('|')).join(' ')).toBe('1|fastset|40.0|40.0|8|5 2|slowset|28.3|20.0|8|5');
+      expect(p.root.querySelectorAll('.pf-worse').length).toBe(1);
+      const use = /** @type {HTMLButtonElement[]} */ ([...p.root.querySelectorAll('.pf-table button')]);
+      use[0].click();
+      expect(p.states.launcher.values.overnight).toEqual({ NIGHT_MODE: 'night', NIGHT_BATCH: 'auto', NIGHT_WORKERS: 'auto', NIGHT_CHUNK: 'auto', NIGHT_CONFIG: 'fast', NIGHT_DATA: '/data/set' });
+      use[1].click();
+      expect(p.states.launcher.values.overnight.NIGHT_BATCH + p.states.launcher.values.overnight.NIGHT_WORKERS).toBe('85');   // of a night: its numbers, Tune saved none
       p.end();
     });
     it('the function chart goes in and out again', async () => {

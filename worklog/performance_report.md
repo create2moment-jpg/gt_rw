@@ -71,3 +71,6 @@ Invariant: the sampler starts after the loader processes were forked and ends be
 - Next: the owner runs Tune on the A6000 and opens the page. The function it names is the next change.
 - 2026-12-31, Tune of the owner on the A6000 (release_temporal_1v5r_trifocal, batch 8, 5 loaders): 28.2 / 28.4 frames/s, in memory 30.2 (+7 %), 8 loaders +1 %, batch 24 -8 % (25.9), batch 1 8.2; GPU 36 % busy, start-up 1m48s.
   The disk was named as the limit at 7 %: wrong, corrected (from 25 %). The look inside ran; its functions are on the page, not seen by us yet.
+- 2026-12-31, owner: the best config is the default of the nights, a step from Tune to the night, a board of all configs. Done: `NIGHT_BATCH` and `NIGHT_CHUNK` are "auto" (batch: the best single trial Tune measured, saved with its loaders; part size 100);
+  a run that goes on keeps its own numbers (`as_begun`). Saved forms keep an old 8 / 25 until they are set to Automatic. "Use in the night run" after Tune fills the form. Board: `overnight_speed.json` (`night_tuning.note_speed`), shown on Performance.
+  Loaders and batch are not tried together; copy ahead stays unsaved (boxes not compared).

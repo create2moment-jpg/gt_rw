@@ -17,7 +17,7 @@ import { closeLine, line, lineId, recentCheckpoints, showProblem } from './launc
 import { commandPicker, goalLine } from './launcher_picker.js';
 import { developerMode, DEVELOPER_KEY } from '../../core/mode.js';
 import { FACTS_COMMAND, buildValues, liveBuild, valuesOfRun } from './scene_facts_logic.js';
-import { NIGHT_COMMAND, modelValues } from './overnight_logic.js';
+import { BEST_OF_TUNE, NIGHT_COMMAND, modelValues } from './overnight_logic.js';
 import { TAKE_COMMAND } from './take_run_logic.js';
 import { createNextSteps } from './next_steps.js';
 import { createTrainingRun } from './training_run.js';
@@ -1525,7 +1525,7 @@ export function mount(root, ctx) {
 
   // ------------------------------------------------------------------ the next step after "Build scene facts" and after a night
   const steps = createNextSteps(ctx, { canStart: () => ({ ok: !!(cat && cat.can_launch), why: cat ? cat.reason : '' }), build: (r) => buildFacts(r),
-    addModel: (r, use) => addModel(r, use), night: (r, mode, goOn) => startNight(r, mode, goOn), showLine: (text) => showLogLine(text),
+    addModel: (r, use) => addModel(r, use), night: (r, mode, goOn) => startNight(r, mode, goOn), useTuning: (r) => useTuning(r), showLine: (text) => showLogLine(text),
     logText: async (name) => (await api.log(name, -1)).text || '', openFile: (name, path) => { window.open(api.url('file', { run: name, path }), '_blank', 'noopener'); } });
 
   /** Show a command's form with these values; nothing is started. @param {string} id @param {(c: LCommand) => Record<string, string>} values @returns {LCommand | null} */
@@ -1570,6 +1570,17 @@ export function mount(root, ctx) {
     if (why) { toast(`Not started. Training run id: ${why}`, 'warn'); return; }
     if (ts.command !== c.id || JSON.stringify(ts.values[c.id]) !== asked) { toast('Not started: the form was changed meanwhile. Check it, then press Start.', 'warn'); return; }
     await start(c, ts.values[c.id]);
+  };
+
+  /** The night with the config, checkpoint and data of this Tune; what it found is taken by the fields on Automatic. The results folder stays as it is in the form. @param {any} r */
+  const useTuning = async (r) => {
+    /** @type {any} */ let got;
+    try { got = await api.runValues(r.name); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
+    const c = fillForm(NIGHT_COMMAND, (cmd) => { const now = initialValues(cmd, ts.values[cmd.id]); return valuesOfRun(now, got.values, { ...BEST_OF_TUNE, NIGHT_STORE: now.NIGHT_STORE, NIGHT_RUNS: now.NIGHT_RUNS }); });
+    if (!c) return;
+    ts.recentNote[c.id] = { text: 'Filled from this Tune. Batch and Loader processes are on Automatic: they take the best it found. Check the results folder, then Start.' };
+    renderForm();
+    formHost.scrollIntoView({ block: 'nearest' });
   };
 
   /** Bring the first line with this text into view; only the log scrolls. @param {string} text */

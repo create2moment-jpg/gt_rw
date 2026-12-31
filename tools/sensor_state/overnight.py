@@ -88,6 +88,7 @@ class Settings:
     reader_split: str = ""
     chunk: int = 25
     batch: int = 8
+    auto: tuple[str, ...] = ()  # which of the two are "auto": a run that goes on keeps its own (``as_begun``), a new one takes what Tune found (``use_tuning``)
     workers: str = "auto"
     read_ahead: str = "auto"  # files of the next part into the free memory: auto (when Tune found that the disk is the limit) | 0 | 1. Speed only
     slow_disk: bool = False  # from the saved tuning
@@ -144,6 +145,14 @@ def _int(name: str, default: int) -> int:
         raise SystemExit(f"{name} must be a whole number (got '{raw}')") from None
 
 
+AUTO_CHUNK = 100  # recordings per evaluator run: a start takes 1 to 2 minutes, as long as 25 recordings
+
+
+def _auto_int(name: str, default: int) -> tuple[int, bool]:
+    """(the number, True when it was left to the program)"""
+    return (default, True) if _env(name, "auto").lower() in ("", "auto") else (_int(name, default), False)
+
+
 def profiling() -> str:
     """How much is measured: basic | short | full. The switch of the other commands (0 / 1) is understood too."""
     level = _env("RUN_PROFILER", "basic").lower()
@@ -166,8 +175,9 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.split = _env("NIGHT_SPLIT", s.split).upper()
     s.split = {"VAL": "VALIDATION", "TRAIN": "TRAINING"}.get(s.split, s.split)  # the forms' names -> the names of the evaluator's Usage
     s.reader_split = _env("NIGHT_READER_SPLIT") or SPLIT_FOLDERS.get(s.split, s.split.lower())
-    s.chunk = _int("NIGHT_CHUNK", s.chunk)
-    s.batch = _int("NIGHT_BATCH", s.batch)
+    s.chunk, auto_chunk = _auto_int("NIGHT_CHUNK", AUTO_CHUNK)
+    s.batch, auto_batch = _auto_int("NIGHT_BATCH", s.batch)
+    s.auto = (*(("batch",) if auto_batch else ()), *(("chunk",) if auto_chunk else ()))
     s.workers = _env("NIGHT_WORKERS", "auto") or "auto"
     s.copy_ahead = _env("NIGHT_COPY_AHEAD", "auto") or "auto"
     if s.copy_ahead not in ("auto", "0", "1"):
@@ -243,18 +253,34 @@ def settings_from_env(rehearse: bool) -> Settings:
 
 
 def use_tuning(s: Settings) -> None:
-    """Loader processes on "auto": take what the tuning (``tune.py``) found for this machine, config and dataset. Nothing saved: nothing changes."""
-    if not s.data or (s.workers != "auto" and s.read_ahead != "auto"):
+    """Loader processes and batch on "auto": take what the tuning (``tune.py``) found for this machine, config and dataset. Nothing saved: nothing changes."""
+    if not s.data or (s.workers != "auto" and s.read_ahead != "auto" and "batch" not in s.auto):
         return
     found, note = NT.load(s.config, s.data)
     s.slow_disk = found is not None and found.slow_disk
-    if s.workers != "auto":
+    if s.workers != "auto" and "batch" not in s.auto:
         return
     s.tuning = note
-    if found is not None:
+    if found is None:
+        return
+    used = []
+    if "batch" in s.auto:
+        s.batch = found.batch
+        used.append(f"batch {found.batch}")
+    if s.workers == "auto":
         s.tuned_workers = found.workers
-        s.tuning = f"settings from the tuning of {found.date}: {found.workers} loader processes" + (
-            f" (measured with batch {found.batch}, this run has {s.batch})" if found.batch != s.batch else "")
+        used.append(f"{found.workers} loader processes" + (f" (measured with batch {found.batch}, this run has {s.batch})" if found.batch != s.batch else ""))
+    s.tuning = f"settings from the tuning of {found.date}: {', '.join(used)}"
+
+
+def as_begun(s: Settings, sig: dict[str, Any]) -> str:
+    """A run that goes on keeps the batch and the part size it began with, where they are on "auto". Returns what the log says, "" = nothing to say."""
+    before = s.batch, s.chunk
+    if "batch" in s.auto:
+        s.batch = int(sig.get("batch", s.batch))
+    if "chunk" in s.auto:
+        s.chunk = int(sig.get("chunk", s.chunk))
+    return "" if (s.batch, s.chunk) == before else f"it keeps what it began with: batch {s.batch}, {s.chunk} recordings per evaluator run. A new run would take batch {before[0]} and {before[1]}"
 
 
 def version_text() -> str:
@@ -1419,6 +1445,15 @@ def asked_key(s: Settings) -> str:
     return hashlib.sha256("\n".join([s.config, *evaluate_overrides(s, [], "", "", 0, 0)]).encode()).hexdigest()[:16]
 
 
+BOARD_FRAMES = 2000  # a night with fewer frames says little about the speed
+
+
+def note_speed(n: Night, speed: NT.Speed) -> None:
+    """For the table "Best speed of every config" of the page Performance."""
+    best = NT.note_speed(speed, NT.key_of(n.s.config, n.s.data))
+    n.say(f"speed of {n.s.config}: {speed.frames_s:.1f} frames/s" + (", the best so far on this machine" if best else ". The best so far is on the page Performance"))
+
+
 def performance_report(n: Night) -> None:
     """The report of this run for the page "Performance" (``performance.py``). It never stops a night."""
     s = n.s
@@ -1432,6 +1467,9 @@ def performance_report(n: Night) -> None:
             left_out = "" if inside else "off" if not s.profiler else "the profiler wrote nothing; the log of the part says why"
             d = PF.document("rehearsal" if s.rehearse else "night", version_text(), settings, inside=inside, parts=parts, said=limit and f"{limit[0].upper()}{limit[1:]}.", left_out=left_out)
             PF.save(d, _env("RUN_DIR"))
+        speed = PF.speed_of(parts)
+        if not s.rehearse and s.data and speed.get("frames", 0) >= BOARD_FRAMES:
+            note_speed(n, NT.Speed("night", time.strftime("%Y-%m-%d"), version_text(), speed["frames_s"], s.batch, loader_workers(s), speed["gpu_pct"], speed["startup_s"], Path(_env("RUN_DIR")).name))
     except Exception as e:  # a picture of the run, never a reason to lose it
         n.say(f"no performance report: {type(e).__name__}: {e}")
 
@@ -2056,6 +2094,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         return 0
     hashes = todo
     n.load()
+    if n.state.get("sig") and not s.dated and not s.rehearse and (kept := as_begun(s, n.state["sig"])):
+        n.say(kept)
     sig = n.state["sig"] if s.dated and n.state.get("sig") else signature(s if s.dated else replace(s, runs=""), hashes, shas)  # dated: compared before
     if s.rehearse and n.state.get("sig") and n.state["sig"] != sig:
         n.say("the settings changed since the last rehearsal: it starts clean")
@@ -2481,9 +2521,12 @@ def own_folder(s: Settings, args: argparse.Namespace, track: Callable[[Night], N
         shas = {} if problems else {name: sha256_file(path) for name, path in s.checkpoints}
         choice, old = RF.Choice(None, ""), False
         if not problems:
-            sig = signature(s, hashes, shas)
+            sig = {k: v for k, v in signature(s, hashes, shas).items() if k not in s.auto}  # what is on "auto" is no reason for a new run
             old = s.runs == "resume" and not s.base and RF.old_run(s.work, sig, s.eval_range)
             choice = RF.choose(p, s.runs, sig, s.eval_range)
+            if (begun := choice.folder / "night" if choice.folder else Path(s.work) if old else None) and (kept := as_begun(s, RF.read_json(begun / "state.json").get("sig") or {})):
+                c.say(kept)
+            c.s.batch, c.s.chunk = s.batch, s.chunk
             if s.base:
                 groups, why = night_groups(c, hashes)
                 if not why:

@@ -107,9 +107,11 @@ def test_a_whole_tuning(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pyt
     assert rows["memory"]["rounds"] == rows["now"]["rounds"], "it reads no further than the trial before it"
     text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
     assert "WHAT HOLDS IT UP: the disk." in text and "SSD could make the predictions up to 2.0 times as fast" in text and text.strip() in said
-    assert "FASTEST: 6 loader processes, 30% faster than now." in text and "Left out, no longer needed: without the lighter main process (the disk is the limit); batch 16" in text
-    assert "Batch 24 fits: 900 MB of GPU memory at most." in text and "gives 10.0: faster. Not saved. A larger batch loses" in text
-    assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 6, 8, slow_disk=True), "the read-ahead of the night goes by it"
+    assert "FASTEST: batch 24 (10 loader processes), 40% faster than now." in text and "SAVED as the default of the nights: batch 24, 10 loader processes" in text and "Left out, no longer needed: without the lighter main process (the disk is the limit); batch 16" in text
+    assert "Batch 24 fits: 900 MB of GPU memory at most." in text and "gives 10.0: faster. Saved. A larger batch loses" in text
+    assert NT.load(OV.Settings.config, str(here / "data"))[0] == NT.Tuning(time.strftime("%Y-%m-%d"), 10, 24, slow_disk=True), "the read-ahead of the night goes by it"
+    [row] = NT.board()["rows"]
+    assert row["config"] == OV.Settings.config and (row["best"]["batch"], row["best"]["workers"], row["best"]["kind"]) == (24, 10, "tune") and row["best"]["frames_s"] == pytest.approx(14, rel=0.02)
     assert not list((here / "tmp").iterdir()), "the temporary folder is gone"
     debug = [line.split("DEBUG ", 1)[1] for line in said.splitlines() if "DEBUG " in line]
     assert any(line.split()[:6] == ["8", "24", "10", "1", "as", "config"] for line in debug), debug
@@ -124,11 +126,11 @@ def test_the_look_inside_comes_last_and_its_report_names_the_function(here: Path
     assert T.main() == 0
     said = capsys.readouterr().out
     doc = json.loads((here / "run" / "report" / "performance.json").read_text(encoding="utf-8"))
-    assert said.index("SAVED: ") < said.index("STATUS profiling, the last step") < said.index("PERFORMANCE: The main process is the limit") < said.index("STATUS tuning finished"), said[-3000:]
+    assert said.index("SAVED as") < said.index("STATUS profiling, the last step") < said.index("PERFORMANCE: The main process is the limit") < said.index("STATUS tuning finished"), said[-3000:]
     assert doc["schema"] == "gtwb.performance/1" and doc["kind"] == "tune" and doc["answer"]["limit"] == "main" and "Saver.decode (saver.py), 60 % of the time" in doc["answer"]["sentence"]
     assert doc["functions"]["top"][0] == {"name": "xtorch_extensions/saver.py:Saver.decode", "stage": "Saver: on_predict_batch_end", "ms": 300, "share": 0.6, "call": "values.item", "call_ms": 250}
-    assert doc["speed"]["frames_s"] == pytest.approx(20, rel=0.02) and doc["speed"]["profiled_frames_s"] == 16.0 and doc["speed"]["with_profiler"] is False, "the speed is that of the trials"
-    assert "batch_24" in [r["id"] for r in doc["trials"]["rows"]] and doc["next"][0]["set"] == {"NIGHT_BATCH": "24"}
+    assert doc["speed"]["frames_s"] == pytest.approx(28, rel=0.02) and doc["speed"]["profiled_frames_s"] == 48.0 and doc["speed"]["with_profiler"] is False, "the speed is that of the trials"
+    assert "batch_24" in [r["id"] for r in doc["trials"]["rows"]] and doc["next"][0]["set"] == {"NIGHT_BATCH": "auto"}
     assert "lean_off" in [r["id"] for r in doc["trials"]["rows"]] and "The lighter main process brings" in said
     assert str(here) not in json.dumps(doc) and not list((here / "tmp").iterdir()), "no folders in the report, none left behind"
 
@@ -178,6 +180,19 @@ def test_a_disk_that_costs_a_little_is_not_the_limit() -> None:
     assert much and T.bottleneck(much, rows(45), 10).startswith("the disk") and [T.needless(t, rows(45)) for t in later] == ["the disk is the limit"] * 3
 
 
+def test_the_board_keeps_the_best_and_the_last_speed_of_every_config(here: Path) -> None:
+    def speed(rate: float, kind: str = "tune") -> NT.Speed:
+        return NT.Speed(kind, "2026-12-31", "v1", rate, 8, 5, 36.0, 108.0, "run")
+
+    assert NT.board() == {"rows": [], "problem": ""}
+    a, b = NT.key_of("a", str(here)), NT.key_of("b", str(here))
+    assert [NT.note_speed(speed(28.3), a), NT.note_speed(speed(20.0, "night"), a), NT.note_speed(speed(40.0), b)] == [True, False, True]
+    assert [(r["config"], r["best"]["frames_s"], r["last"]["frames_s"], r["last"]["kind"]) for r in NT.board()["rows"]] == [("b", 40.0, 40.0, "tune"), ("a", 28.3, 20.0, "night")]
+    file = NT.path().with_name(NT.BOARD_FILE)
+    file.write_text("{", encoding="utf-8")
+    assert "cannot be read" in NT.board()["problem"] and NT.note_speed(speed(1.0), a) and len(NT.board()["rows"]) == 1
+
+
 def test_two_evaluators_are_left_out_when_the_gpu_is_busy() -> None:
     now, _memory, again, *_rest, two = T.trials_of(5, 8, 10)
     rows = [T.Row(now, rate=10.0, load={"gpu_pct": 97}), T.Row(again, rate=10.0)]
@@ -222,7 +237,7 @@ def test_the_total_limit_leaves_out_the_less_important_trials(here: Path, monkey
     text = (here / "run" / "report" / "tuning.txt").read_text(encoding="utf-8")
     said = capsys.readouterr().out
     assert "DEBUG" not in said and "no look inside: loaders_18 720" in said, "it looks at the best setting"
-    assert "Not tried, the time was not enough: batch 1 (10 loader processes), copy to the GPU ahead" in text and "SAVED: 18 loader processes" in text and "The disk is not the limit" in text
+    assert "Not tried, the time was not enough: batch 1 (10 loader processes), copy to the GPU ahead" in text and "batch 8, 18 loader processes" in text and "The disk is not the limit" in text
 
 
 def test_a_night_takes_the_saved_number_only_for_auto(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -236,11 +251,17 @@ def test_a_night_takes_the_saved_number_only_for_auto(here: Path, monkeypatch: p
     data = str(here / "data")
     NT.save(NT.Tuning("2026-12-30", 14, 8), NT.key_of(plain.config, data))
     s = night()
-    assert OV.loader_workers(s) == 14 and s.tuning == "settings from the tuning of 2026-12-30: 14 loader processes"
+    assert OV.loader_workers(s) == 14 and s.tuning == "settings from the tuning of 2026-12-30: batch 8, 14 loader processes"
     assert OV.signature(s, [], {"night": "x"}) == OV.signature(plain, [], {"night": "x"}) and OV.asked_key(s) == OV.asked_key(plain), "a night already begun goes on"
     assert OV.facts_workers(s) == OV.facts_workers(plain)
+    NT.save(NT.Tuning("2026-12-31", 14, 24), NT.key_of(plain.config, data))
+    s = night()
+    assert (s.batch, s.chunk, s.tuning) == (24, 100, "settings from the tuning of 2026-12-31: batch 24, 14 loader processes"), "the best config is the default of a new night"
+    assert "keeps what it began with: batch 8, 25" in OV.as_begun(s, {"batch": 8, "chunk": 25}) and (s.batch, s.chunk) == (8, 25)
+    monkeypatch.setenv("NIGHT_BATCH", "8")
     monkeypatch.setenv("NIGHT_WORKERS", "4")
-    assert (night().tuning, OV.loader_workers(night())) == ("", 4)
+    s = night()
+    assert (s.tuning, OV.loader_workers(s), s.batch) == ("", 4, 8) and OV.as_begun(s, {"batch": 6}) == "" and s.batch == 8, "what was chosen stays"
     monkeypatch.setenv("NIGHT_WORKERS", "auto")
     monkeypatch.setattr(NT, "gpu_name", lambda: "another")
     assert OV.loader_workers(night()) == 10, "tuned on another machine"

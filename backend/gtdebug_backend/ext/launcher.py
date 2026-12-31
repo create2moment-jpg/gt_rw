@@ -250,6 +250,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
                          q=str(query.get("q") or ""), only=str(query.get("only") or ""),
                          hidden=str(query.get("hidden") or "") == "1", offset=_int(query, "offset", 0),
                          limit=_int(query, "limit", B.LIST_LIMIT_DEFAULT))
+    if route == "speeds" and read:   # names the dataset folder: the same gate as the file browser
+        return lc.speeds() if browse_allowed(app)[0] else {"rows": [], "problem": ""}
     if route == "checkpoints" and read:
         ok, why = browse_allowed(app)
         if not ok:

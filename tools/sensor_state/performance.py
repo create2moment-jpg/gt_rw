@@ -226,9 +226,9 @@ def next_steps(d: dict[str, Any]) -> list[dict[str, Any]]:
         starts, every = sum(x["startup_s"] for x in known), sum(x["total_s"] for x in known)
         if starts / every >= STARTS and (s.get("chunk") or 0) < 100:
             add(f"Starting the evaluator {len(known)} times took {PT.seconds(starts)}, {pc(starts / every)} of all. For the next new night: 100 recordings per evaluator run. A night that goes on must keep its number.", NIGHT_CHUNK="100")
-    big = max((r for r in by.values() if r["id"].startswith("batch_") and r["batch"] > s["batch"] and gain.get(r["id"], 0) > least), key=lambda r: r["frames_s"], default=None)
+    big = max((r for r in by.values() if r["id"].startswith("batch_") and r["batch"] > (by.get("now") or s)["batch"] and gain.get(r["id"], 0) > least), key=lambda r: r["frames_s"], default=None)
     if big:
-        add(f"Batch {big['batch']} was {pc(gain[big['id']])} faster ({big['gpu_mb']} MB of GPU memory). It cuts off the ends of more recordings, which are evaluated again: rehearse with it first.", NIGHT_BATCH=str(big["batch"]))
+        add(f"Batch {big['batch']} was {pc(gain[big['id']])} faster ({big['gpu_mb']} MB of GPU memory). It cuts off the ends of more recordings, which are evaluated again: rehearse with it first. Batch on Automatic takes the best that Tune found.", NIGHT_BATCH="auto")
     disk = t.get("disk_gain")
     now = by.get("now") or {}
     if d["kind"] == "tune" and (now.get("startup_s") or 0) >= 30 and base and (s.get("chunk") or 0) < 100:
@@ -280,16 +280,24 @@ def trials_of(rows: Sequence[dict[str, Any]], verdict: dict[str, Any] | None) ->
     return {"rows": [one(r) for r in rows], "base": v.get("base"), "limit": v.get("limit"), "noise": v.get("noise"), "disk_gain": v.get("disk")}
 
 
+def speed_of(parts: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """{frames_s, gpu_pct, startup_s, frames} of the finished parts of a night together; {} = no part tells."""
+    known = [p for p in parts if p["predict_s"] and p["frames"] and p["status"] == "done"]
+    if not known:
+        return {}
+    total, starts = PT.total_of(known), [p["startup_s"] for p in known if p["startup_s"] is not None]
+    frames = sum(p["frames"] for p in known)
+    return {"frames_s": round(frames / total["predict_s"], 1), "gpu_pct": total["gpu_pct"], "startup_s": sum(starts) / len(starts) if starts else None, "frames": frames}
+
+
 def document(kind: str, version: str, settings: dict[str, Any], *, inside: dict[str, Any] | None = None, parts: list[dict[str, Any]] | None = None, trials: dict[str, Any] | None = None,
              said: str = "", left_out: str = "") -> dict[str, Any]:
     """``kind``: night | rehearsal | tune. ``left_out``: why there is no look inside: "time" | "off" | a sentence."""
     d: dict[str, Any] = {"schema": SCHEMA, "made": time.strftime("%Y-%m-%d %H:%M"), "version": version, "kind": kind, "settings": settings, **(inside or {})}
     if parts:
         d["parts"] = parts
-        known = [p for p in parts if p["predict_s"] and p["frames"] and p["status"] == "done"]
-        if "speed" not in d and known:
-            total = PT.total_of(known)
-            d["speed"] = {"frames_s": round(sum(p["frames"] for p in known) / total["predict_s"], 1), "gpu_pct": total["gpu_pct"]}
+        if "speed" not in d and (speed := speed_of(parts)):
+            d["speed"] = {k: speed[k] for k in ("frames_s", "gpu_pct")}
     if trials:
         d["trials"] = trials
         if "speed" not in d and trials["base"]:

@@ -6,7 +6,7 @@ The mechanism that checks and starts them (gates, process runner, form memory) s
 
 Contract read by the launcher: ``CATALOG``, ``BY_ID``, ``FIXED_SOURCE``, ``SOURCE_NAMES``, ``VALIDATION_CAPTURES``,
 ``CAPTURE_PREFERENCE``, ``DATA_SOURCE_SCRIPT``, ``DATA_SOURCE_TAG``, ``PARAM_SETTINGS``, ``VALUE_CHECKS`` (kind ->
-check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE``, ``written_store``, ``results_folder`` (optional).
+check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE``, ``written_store``, ``results_folder``, ``speeds`` (optional).
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import re
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from gtdebug_backend.launcher import PARALLEL_CHOICES, Command, Param
 from gtdebug_backend.radar_scans import point_filter as PF
@@ -485,8 +486,8 @@ CATALOG: tuple[Command, ...] = (
             "continues; finished chunks are not repeated. Guide: docs/runbooks/OVERNIGHT_A6000.md.",
             (Param("NIGHT_MODE", "What to do", "choice", "rehearse", role="mode", choices=("rehearse", "night", "tune", "check"),
                    labels=("Rehearse (a few recordings, own folders)", "Night (all recordings)", "Tune: find the fastest settings for this machine", "Only the checks and the estimate"),
-                   help="Tune tries speed settings on a few recordings, each result decides what is tried next. It says what holds the evaluation up (disk, processor, GPU) and saves the best number of loader processes: "
-                        "the next night uses it. At the end it looks inside the evaluator: the page Performance shows which code takes the time. It never changes the model or its thresholds. 40 to 90 minutes, nothing to fill in but data, config and checkpoint"),
+                   help="Tune tries speed settings on a few recordings, each result decides what is tried next. It says what holds the evaluation up (disk, processor, GPU) and saves the best batch and number of loader processes: "
+                        "every new night uses them while these are on Automatic. At the end it looks inside the evaluator: the page Performance shows which code takes the time. It never changes the model or its thresholds. 40 to 90 minutes, nothing to fill in but data, config and checkpoint"),
              Param("NIGHT_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (read only)"),
              Param("NIGHT_STORE", "Results folder", "path", "", required=True, when="NIGHT_MODE!=tune", browse="dirs", role="store",
@@ -504,10 +505,12 @@ CATALOG: tuple[Command, ...] = (
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
              Param("NIGHT_TRAINING_RUN", "Training run id", "training_run", "", role="training_run",
                    help="the training the checkpoint is from (Azure ML job name). It is noted with the results. Empty = a file of your own, below"),
-             Param("NIGHT_BATCH", "Batch (recordings at once)", "int", "8"),
-             Param("NIGHT_CHUNK", "Recordings per evaluator run", "int", "25", when="NIGHT_MODE!=tune",
-                   help="each run starts the evaluator again (1 to 2 minutes). For a new night with many recordings 100 saves most of these starts; a crash then costs up to 100 recordings. "
-                        "A night that goes on must keep its number. Rounded to a multiple of the batch"),
+             Param("NIGHT_BATCH", "Batch (recordings at once)", "parallel", "auto", choices=PARALLEL_CHOICES,
+                   help="auto = the best that Tune found for this machine, config and dataset; without a tuning 8. A night that goes on keeps the batch it began with; another number starts a new one"),
+             Param("NIGHT_CHUNK", "Recordings per evaluator run", "choice", "auto", choices=("auto", "10", "25", "50", "100", "200"), when="NIGHT_MODE!=tune",
+                   labels=("Automatic: 100, a night that goes on keeps its number", "10", "25", "50", "100", "200"),
+                   help="each run starts the evaluator again (1 to 2 minutes), so more recordings per run are faster; a crash costs up to that many. Another number than a stopped night has starts a new one. "
+                        "Rounded to a multiple of the batch"),
              Param("NIGHT_LABELS", "Labels", "choice", "auto", choices=LABELS, labels=LABEL_NAMES,
                    help="which labels count as the truth. Automatic takes what the dataset has (the log says which); with both, the ground truth labels"),
              Param("NIGHT_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth",
@@ -788,17 +791,28 @@ def results_folder(command: str, env: dict[str, str]) -> dict[str, str]:
     """Which folder a run with these options would write to, in words ({} = nothing to say): the forecast of tools/sensor_state/run_folder.py."""
     if command != "overnight":
         return {}
-    path = Path(__file__).resolve().parents[2] / "tools" / "sensor_state" / "run_folder.py"
-    name = "gtwb_run_folder"
-    mod = sys.modules.get(name)
-    if mod is None:
+    mod = _tool("run_folder")
+    return mod.forecast(env) if mod else {}
+
+
+def speeds() -> dict[str, Any]:
+    """The best speed known of every config on this machine, fastest first: ``board`` of tools/sensor_state/night_tuning.py."""
+    mod = _tool("night_tuning")
+    return mod.board() if mod else {"rows": [], "problem": ""}
+
+
+def _tool(stem: str) -> Any:
+    """A module of tools/sensor_state that needs only the standard library; None = it is not there."""
+    path = Path(__file__).resolve().parents[2] / "tools" / "sensor_state" / f"{stem}.py"
+    name = f"gtwb_{stem}"
+    if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(name, path)
         if spec is None or spec.loader is None or not path.is_file():
-            return {}
+            return None
         mod = importlib.util.module_from_spec(spec)
         sys.modules[name] = mod
         spec.loader.exec_module(mod)
-    return mod.forecast(env)
+    return sys.modules[name]
 
 
 def written_store(command: str, facts: dict[str, str]) -> str:

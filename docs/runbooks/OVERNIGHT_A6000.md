@@ -11,7 +11,7 @@ export NIGHT_DATA="/path/to/the/loomy/test/folder"        # read only
 export NIGHT_STORE="/path/to/a/NEW/result/folder"         # state and chunks: <NIGHT_STORE>.night
 export NIGHT_CHECKPOINT="/path/to/model.ckpt"             # or TRIFOCAL_CHECKPOINT_PATH as for 25_eval_capture.sh
 export NIGHT_DATASET_VERSION="14"                         # a number (your dataset version); NIGHT_DATASET_NAME defaults to dyo_ground_truth
-export NIGHT_BATCH="8"                                    # 6 / 8 / 10 / 12 as you like
+export NIGHT_BATCH="auto"                                 # as Tune found, else 8; or a number
 ```
 From the GUI: Run Control, "Overnight: facts, model, matches, tables". After a finished scene facts build the button **Add a model** fills that form; choose
 config and checkpoint, Start (Rehearse), then **Show results** or **Run the night** at the end of the log. In the morning **Show results** again, or **Continue**.

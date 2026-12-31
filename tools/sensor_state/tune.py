@@ -343,7 +343,7 @@ def judge(rows: Sequence[Row]) -> Verdict | None:
     noise = abs(rate["now"] - rate["now_again"]) / base
     limit = max(CLEARLY, noise)
     gains = {k: v / base - 1 for k, v in rate.items() if k not in ("now", "now_again", "memory")}
-    best = max((r for r in rows if r.trial.id.startswith("loaders_") and gains.get(r.trial.id, 0) > limit), key=lambda r: gains[r.trial.id], default=rows[0])
+    best = max((r for r in rows if r.trial.id.startswith(("loaders_", "batch_")) and gains.get(r.trial.id, 0) > limit), key=lambda r: gains[r.trial.id], default=rows[0])
     return Verdict(base, noise, limit, gains, rate["memory"] / rate["now"] - 1 if "memory" in rate else None, best.trial)
 
 
@@ -404,11 +404,11 @@ def advice(v: Verdict, rows: Sequence[Row]) -> list[str]:
                    "for one rehearsal and compare its results with one without.")
     if big := next((r for r in rows if r.rate and r.trial.batch > by["now"].trial.batch), None):
         word = "faster" if v.gains[big.trial.id] > v.limit else "not clearly faster"
-        out.append(f"Batch {big.trial.batch} fits: {big.gpu_mb} MB of GPU memory at most. It gives {big.rate:.1f} frames/s, batch {by['now'].trial.batch} gives {v.base:.1f}: {word}. Not saved. "
-                   "A larger batch loses the ends of more recordings, which are evaluated a second time." + (" To use it, set Batch in the form; rehearse first." if word == "faster" else ""))
+        out.append(f"Batch {big.trial.batch} fits: {big.gpu_mb} MB of GPU memory at most. It gives {big.rate:.1f} frames/s, batch {by['now'].trial.batch} gives {v.base:.1f}: {word}. {'Saved' if v.best.id == big.trial.id else 'Not saved'}. "
+                   "A larger batch loses the ends of more recordings, which are evaluated a second time." + (" Rehearse with it once before a long night." if v.best.id == big.trial.id else ""))
     if "batch_1" in v.gains:
         now = by["now"].trial.batch
-        out.append(f"Batch 1 gives {by['batch_1'].rate:.1f} frames/s, batch {now} gives {v.base:.1f}. Not saved. Batch {now} also pays for the recordings that lose their end and are evaluated a second "
+        out.append(f"Batch 1 gives {by['batch_1'].rate:.1f} frames/s, batch {now} gives {v.base:.1f}. {'Saved' if v.best.id == 'batch_1' else 'Not saved'}. Batch {now} also pays for the recordings that lose their end and are evaluated a second "
                    "time (the summary of a night lists them); batch 1 needs no second time. So batch 1 can be faster over a whole night even when it is a little slower here.")
     if v.gains.get("two", 0) > v.limit and (both := by["two"].rate):
         single = max(r.rate for r in rows if r.rate and r.trial.evaluators == 1 and not r.trial.cached)
@@ -573,11 +573,18 @@ def finish(n: Any, rows: list[Row], skipped: list[Trial], answered: list[tuple[T
     code = 130 if stopped else 0 if v else 1
     if v:
         better = v.best.id != "now"
-        file = NT.save(NT.Tuning(time.strftime("%Y-%m-%d"), v.best.workers, s.batch, v.disk is not None and v.disk > v.limit), NT.key_of(s.config, s.data))
-        out += [f"FASTEST: {v.best.label}, {v.gains[v.best.id]:.0%} faster than now." if better else "FASTEST: as now. No other number of loader processes was clearly faster.",
+        file = NT.save(NT.Tuning(time.strftime("%Y-%m-%d"), v.best.workers, v.best.batch, v.disk is not None and v.disk > v.limit), NT.key_of(s.config, s.data))
+        out += [f"FASTEST: {v.best.label}, {v.gains[v.best.id]:.0%} faster than now." if better else "FASTEST: as now. No other number of loader processes and no other batch was clearly faster.",
                 f"The two trials 'as now' differ by {v.noise:.0%}: only a gain above {v.limit:.0%} counts.",
-                f"SAVED: {v.best.workers} loader processes, for this machine, config and dataset ({file}). The next rehearsal or night uses it when Loader processes is on auto.",
+                f"SAVED as the default of the nights: batch {v.best.batch}, {v.best.workers} loader processes, for this machine, config and dataset ({file}). Every new night and rehearsal uses them while Batch and "
+                "Loader processes are on Automatic. A night that goes on keeps its batch.",
                 *advice(v, rows)]
+        row = next(r for r in rows if r.trial.id == v.best.id)
+        try:
+            OV.note_speed(n, NT.Speed("tune", time.strftime("%Y-%m-%d"), OV.version_text(), round((row.rate or v.base) if better else v.base, 1), v.best.batch, v.best.workers, row.of("gpu_pct"), row.startup_s,
+                                      Path(os.environ.get("RUN_DIR", "")).name))
+        except OSError as exc:  # the settings are saved, only the table misses a line
+            n.say(f"the speed was not noted: {exc}", warn=True)
     elif stopped:
         out += ["STOPPED: nothing was saved, the settings stay as they were."]
     else:

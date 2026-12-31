@@ -71,7 +71,7 @@ export async function register(base) {
     });
     it('a tuning: what holds it up and the fastest, no results to open', () => {
       const n = N.nightNext(run('tune'), '10:00:00 WHAT HOLDS IT UP: the disk.\n10:00:00 FASTEST: 6 loader processes, 30% faster than now.');
-      expect(`${n.status}|${n.said}|${steps(n)}|${n.open}`).toBe('tuned|WHAT HOLDS IT UP: the disk. FASTEST: 6 loader processes, 30% faster than now||null');
+      expect(`${n.status}|${n.said}|${steps(n)}|${n.open}`).toBe('tuned|WHAT HOLDS IT UP: the disk. FASTEST: 6 loader processes, 30% faster than now|Use in the night run|null');
       expect(N.nightOpen(run('tune'))).toBe(null);
       expect(N.nightNext(run('tune', { status: 'stopped', exit_code: 130 }), '').status).toBe('tuning stopped');
       const bad = N.nightNext(run('tune', { status: 'failed', exit_code: 2 }), '10:00:00 WARNING CHECK FAILED: the checkpoint is not there');

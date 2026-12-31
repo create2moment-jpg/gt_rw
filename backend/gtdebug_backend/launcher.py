@@ -831,6 +831,12 @@ class Launcher:
         ask = getattr(commands_data(), "results_folder", None)
         return ask(c.id, env) if ask is not None else {}
 
+    @staticmethod
+    def speeds() -> dict[str, Any]:
+        """The best speed known of every config (``speeds`` of the command table)."""
+        ask = getattr(commands_data(), "speeds", None)
+        return ask() if ask is not None else {"rows": [], "problem": ""}
+
     def _extra_env(self, c: Command, env: dict[str, str]) -> dict[str, str]:
         """The own variables that are no field of this form. The launch record keeps their names (``extra``), not values."""
         bools = {p.name for x in commands_data().CATALOG for p in x.params if p.kind == "bool"}

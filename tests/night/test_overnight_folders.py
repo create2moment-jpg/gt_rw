@@ -50,7 +50,8 @@ def test_new_folder_then_goes_on_then_another_model_and_the_facts_only_once(tmp_
     facts = listing(root / "scene_facts")
 
     stop_after_first_chunk(first)
-    r = drive(tmp_path, **own)
+    r = drive(tmp_path, **{**own, "NIGHT_BATCH": "auto", "NIGHT_CHUNK": "auto"})
+    assert "it keeps what it began with: batch 1, 1 recordings per evaluator run" in r.stdout, r.stdout + r.stderr
     assert r.returncode in (0, 1) and f"goes on in {first} (1 chunks done)" in r.stdout and runs(root) == [first], r.stdout + r.stderr
     assert r.stdout.count(": done in") == 1, "only the chunk that was missing is evaluated: " + r.stdout
 

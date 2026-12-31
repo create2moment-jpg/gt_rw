@@ -71,7 +71,7 @@ export SENSOR_FRAMES="20"           # frames per sequence to export (from the se
 # --- the night (63_overnight.sh): facts + model + matches + tables from a local Loomy test set; guide docs/runbooks/OVERNIGHT_A6000.md
 # export NIGHT_DATA="/data/loomy_test"           # the local Loomy folder (read only)
 # export NIGHT_STORE="/data/night/store"         # NEW folder; state and chunks go to <NIGHT_STORE>.night
-# export NIGHT_BATCH="8"                         # recordings at once; NIGHT_CHUNK="25" per evaluator run
+# export NIGHT_BATCH="auto"                      # recordings at once, auto = as Tune found; NIGHT_CHUNK="auto" per evaluator run
 # export NIGHT_DATASET_VERSION="14"              # a number; NIGHT_DATASET_NAME="dyo_ground_truth"; NIGHT_SPLIT="TEST"
 # export NIGHT_PARALLEL="0"                      # 1 = facts beside the GPU run
 # export NIGHT_TUNE_MINUTES="90"                 # 63_overnight.sh --tune: the longest time for all trials; NIGHT_TUNE_LOOK="0" = without the profiler at its end

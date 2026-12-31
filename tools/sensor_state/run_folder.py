@@ -186,7 +186,7 @@ def forecast(values: dict[str, str]) -> dict[str, str]:
     for folder, work, state in runs:
         sig = state["sig"]
         path = str(state.get("checkpoint_path") or "")
-        if any(k in sig and values.get(v, "").strip() not in ("", str(sig[k])) for k, v in keys.items()):  # not noted = no difference, as in ``differs``
+        if any(k in sig and values.get(v, "").strip() not in ("", "auto", str(sig[k])) for k, v in keys.items()):  # auto: it keeps its own; not noted = no difference, as in ``differs``
             continue
         if path and values.get("NIGHT_CHECKPOINT", "").strip() not in ("", path):
             continue
