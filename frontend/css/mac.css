@@ -444,6 +444,16 @@ select option:disabled { color: #6e6e73; }
 .rm-n { color: var(--text-faint); font-weight: 400; font-variant-numeric: tabular-nums; }
 .rm-chip.on .rm-n { color: var(--text-dim); }
 .rm-sort { flex: none; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); padding: 2px 4px; border-radius: 5px; cursor: pointer; }
+.rm-pick { flex: none; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--fs-sm); padding: 2px 4px; border-radius: 5px; cursor: pointer; }
+.rm-pick:hover { background: var(--fill); }
+.rm-tick { width: 14px; height: 14px; box-sizing: border-box; border: 1px solid var(--text-faint); border-radius: 4px; font-size: 10px; line-height: 12px; text-align: center; font-weight: 700; color: #fff; }
+.rm-tick.on { background: var(--accent); border-color: var(--accent); }
+.rm-off { opacity: .45; }
+.rm-off .rm-tick { visibility: hidden; }
+.rm-pickbar { display: flex; gap: 8px; } .rm-pickbar[hidden], .rm-pick[hidden], .rm-keys[hidden] { display: none; }
+.rm-foot:has(.rm-pickbar:not([hidden])) { align-items: center; padding-block: 8px; }
+.rm-foot:has(.rm-pickbar:not([hidden])) .rm-count { font-size: var(--fs-sm); color: var(--text); }
+.rm-dialog-list { margin: 8px 0; padding: 0 0 0 18px; max-height: 30vh; overflow-y: auto; font-size: var(--fs-sm); color: var(--text-dim); line-height: 1.5; overflow-wrap: anywhere; }
 .rm-sort::after { content: ' ⇅'; font-size: 10px; }
 .rm-sort:hover { color: var(--text); background: var(--fill); }
 

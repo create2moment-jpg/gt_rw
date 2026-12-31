@@ -80,6 +80,7 @@ The button behind **run** opens every run you can look at: nights, rehearsals, c
 - **A row** shows time, config, kind and size: sequences and frames of a capture, recordings with results of a night.
 - **Details** (`›`, or the → key): id and output folder with *Copy*, *Delete…* and, for a night, *Scorecard*.
 - **Play** on a night opens the Sensor Player on the original data, at the recording with most results, with *Sensor state* on and only the boxes of that night in *Models*.
+- **Select** ticks several captures (*Select all* takes what the search and the chosen kind leave) and moves them to the trash together. Nights are left out on purpose: they go one by one. A capture that is pinned, used by a saved session or looks live cannot be ticked; the reason is on hover, and the Storage page can force it.
 - **Delete…** moves to a trash, with *Undo*; later it can be restored on the Storage page. The space is free once the trash is emptied ([storage.md](storage.md)). Original data, a running night and the capture on screen cannot be deleted.
 
 Code: `frontend/js/tabs/ext/run_menu.js`, `run_menu_logic.js`, `night_menu.js`; `backend/gtdebug_backend/night_results.py`.

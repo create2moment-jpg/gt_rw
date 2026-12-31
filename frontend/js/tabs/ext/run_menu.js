@@ -2,7 +2,7 @@
 /**
  * The run menu of the top bar: a button in the place of run A that opens a list to search (a day, part of a name or config), filter by kind and
  * sort by date. One line per run; the id, the output folder, Copy and Delete are in the details of one row. A night has Play (Sensor Player with
- * the sensor state and its boxes) and Scorecard. Delete moves to the trash and can be undone.
+ * the sensor state and its boxes) and Scorecard. Delete moves to the trash and can be undone; "Select" ticks several captures to delete them together.
  *
  *     const menu = createRunMenu(ctx, { runs, pick, nights });   topbar.append(menu.button);   menu.update() once, and when the runs or the run on screen changed
  *
@@ -12,7 +12,7 @@
 import { h, clear, copyText } from '../../core/util.js';
 import { toast } from '../../components/ui.js';
 import { StorageApi } from './storage_api.js';
-import { buttonLabel, deletable, deleteWords, filterEntries, groupByDay, kindChips, moveActive, parseQuery, runEntries, sortEntries, timeLabel, whenLabel, KINDS } from './run_menu_logic.js';
+import { buttonLabel, pickable, pickedWords, deletable, deleteWords, filterEntries, groupByDay, kindChips, moveActive, parseQuery, runEntries, sortEntries, timeLabel, whenLabel, KINDS } from './run_menu_logic.js';
 
 /** @typedef {import('./run_menu_logic.js').Entry} Entry */
 /** @typedef {import('./run_menu_logic.js').Kind} Kind */
@@ -30,7 +30,8 @@ let serial = 0;
 export function createRunMenu(ctx, host) {
   const uid = `rm${++serial}`;
   const storageApi = host.storage || new StorageApi(ctx.client.base || '');
-  const st = { open: false, query: '', kind: /** @type {Kind | ''} */ (''), order: /** @type {'new' | 'old'} */ ('new'), active: '', details: '', shown: PAGE };
+  const st = { open: false, query: '', kind: /** @type {Kind | ''} */ (''), order: /** @type {'new' | 'old'} */ ('new'), active: '', details: '', shown: PAGE, /** ticking captures to delete */ picking: false };
+  /** @type {Set<string>} */ const picked = new Set();
   /** what Storage knows: the folder of the captures, and size and protection of the scanned ones */
   const storage = { on: false, root: '', runs: /** @type {Map<string, {protected: string[], bytes: number | null}> | null} */ (null) };
   /** @type {Entry[]} */ let entries = [];
@@ -50,13 +51,16 @@ export function createRunMenu(ctx, host) {
     oninput: () => { st.query = search.value; st.shown = PAGE; st.active = ''; st.details = ''; draw(); }, onkeydown: onKey }));
   const chips = h('div', { class: 'rm-chips', role: 'radiogroup', 'aria-label': 'Kind of run' });
   const sort = /** @type {HTMLButtonElement} */ (h('button', { class: 'rm-sort', type: 'button', onclick: () => { st.order = st.order === 'new' ? 'old' : 'new'; draw(); search.focus(); } }));
+  const pickBtn = /** @type {HTMLButtonElement} */ (h('button', { class: 'rm-pick', type: 'button', title: 'Tick several captures and delete them together', onclick: () => setPicking(!st.picking) }));
   const list = h('div', { class: 'rm-list', role: 'listbox', id: `${uid}-list`, 'aria-label': 'Runs' });
   const countEl = h('span', { class: 'rm-count', role: 'status' });
+  const keysEl = h('span', { class: 'rm-keys', 'aria-hidden': 'true' }, '↑↓ choose · Enter open · → details · Esc close');
+  const pickBar = h('span', { class: 'rm-pickbar' });
   const pop = h('div', { class: 'rm-pop', id: `${uid}-pop`, role: 'dialog', 'aria-label': 'Runs', hidden: true },
     h('div', { class: 'rm-head' }, search),
-    h('div', { class: 'rm-tools' }, chips, sort),
+    h('div', { class: 'rm-tools' }, chips, sort, pickBtn),
     list,
-    h('div', { class: 'rm-foot' }, countEl, h('span', { class: 'rm-keys', 'aria-hidden': 'true' }, '↑↓ choose · Enter open · → details · Esc close')));
+    h('div', { class: 'rm-foot' }, countEl, keysEl, pickBar));
   const dialog = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'st-dialog rm-dialog', 'aria-label': 'Delete' }));
 
   // ------------------------------------------------------------------ data
@@ -112,7 +116,8 @@ export function createRunMenu(ctx, host) {
 
   function open() {
     if (st.open) return;
-    Object.assign(st, { open: true, query: '', active: '', details: '', shown: PAGE });      // the newest on top: last night is the first thing to see
+    Object.assign(st, { open: true, query: '', active: '', details: '', shown: PAGE, picking: false });
+    picked.clear();      // the newest on top: last night is the first thing to see
     search.value = '';
     if (!pop.isConnected) document.body.append(pop, dialog);
     pop.hidden = false;
@@ -140,6 +145,39 @@ export function createRunMenu(ctx, host) {
     document.removeEventListener('focusin', onFocus, true);
     window.removeEventListener('resize', place);
     if (focus) button.focus();
+  }
+
+  // ------------------------------------------------------------------ several at once
+  /** @param {boolean} on */
+  function setPicking(on) {
+    Object.assign(st, { picking: on, details: '' });
+    picked.clear();
+    draw();
+    search.focus();
+  }
+  /** @param {Entry} e */
+  function tick(e) {
+    const may = pickable(e, guards());
+    if (!may.ok) { toast(may.why, 'warn'); return; }
+    if (!picked.delete(e.key)) picked.add(e.key);
+    st.active = e.key;
+    draw();
+  }
+  /** The foot of the list while ticking. @param {Entry[]} found everything the search and the chip leave, also what is not drawn */
+  function drawPickBar(found) {
+    const g = guards(), can = found.filter((e) => pickable(e, g).ok), chosen = entries.filter((e) => picked.has(e.key));
+    pickBtn.textContent = st.picking ? 'Done' : 'Select';
+    pickBtn.hidden = !st.picking && !entries.some((e) => pickable(e, g).ok);
+    keysEl.hidden = st.picking;
+    pickBar.hidden = !st.picking;
+    clear(pickBar);
+    if (!st.picking) return;
+    countEl.textContent = pickedWords(chosen, storage.runs);
+    const every = can.length > 0 && can.every((e) => picked.has(e.key));
+    pickBar.append(
+      h('button', { class: 'btn btn-sm', type: 'button', disabled: !can.length, title: 'All captures the search and the chosen kind leave in the list', onclick: () => { for (const e of can) { if (every) picked.delete(e.key); else picked.add(e.key); } draw(); } },
+        every ? 'Select none' : `Select all ${can.length.toLocaleString('en-US')} in the list`),
+      h('button', { class: 'btn btn-sm rs-danger', type: 'button', disabled: !chosen.length, onclick: () => askDeleteMany(chosen) }, 'Move to trash…'));
   }
 
   // ------------------------------------------------------------------ the list
@@ -179,6 +217,8 @@ export function createRunMenu(ctx, host) {
       list.append(h('button', { class: 'rm-all', type: 'button', onclick: () => { st.shown += PAGE * 4; draw(); search.focus(); } }, `Show more (${(found.length - listed.length).toLocaleString('en-US')} older or later ones are not listed)`));
     }
     countEl.textContent = found.length === all.length ? `${all.length.toLocaleString('en-US')} ${all.length === 1 ? 'run' : 'runs'}` : `${found.length.toLocaleString('en-US')} of ${all.length.toLocaleString('en-US')} runs`;
+    for (const k of picked) if (!all.some((e) => e.key === k)) picked.delete(k);
+    drawPickBar(found);
     if (st.active) search.setAttribute('aria-activedescendant', rowId(st.active)); else search.removeAttribute('aria-activedescendant');
   }
 
@@ -187,9 +227,22 @@ export function createRunMenu(ctx, host) {
     return h('div', { class: 'rm-empty' }, h('b', null, title), h('span', null, hint), h('button', { class: 'btn btn-sm', type: 'button', onclick: run }, action));
   }
 
+  /** A line while ticking: a box in place of the buttons. @param {Entry} e @param {boolean} active */
+  function pickRow(e, active) {
+    const may = pickable(e, guards()), on = picked.has(e.key);
+    return h('div', { class: `rm-item ${active ? 'active' : ''} ${may.ok ? '' : 'rm-off'}`, 'data-key': e.key },
+      h('div', { class: 'rm-row', role: 'option', id: rowId(e.key), 'aria-selected': on ? 'true' : 'false', 'aria-disabled': may.ok ? null : 'true', title: may.ok ? 'Tick or untick' : may.why, onclick: () => tick(e) },
+        h('span', { class: `rm-tick ${on ? 'on' : ''}`, 'aria-hidden': 'true' }, on ? '✓' : ''),
+        h('span', { class: 'rm-time' }, e.time === null ? '' : timeLabel(e.time)),
+        h('span', { class: 'rm-title' }, e.title),
+        st.kind || e.kind === 'original' ? null : h('span', { class: 'rm-kind' }, KIND_WORD[e.kind]),
+        h('span', { class: `rm-facts ${e.error ? 'rm-bad' : ''}` }, e.error ? 'cannot be read' : e.facts)));
+  }
+
   /** One line of the list, with its details when they are open. @param {Entry} e @param {string | null} run the run on screen */
   function rowOf(e, run) {
     const here = e.key === run, active = e.key === st.active, openDetails = e.key === st.details;
+    if (st.picking) return pickRow(e, active);
     const option = h('div', { class: 'rm-row', role: 'option', id: rowId(e.key), 'aria-selected': here ? 'true' : 'false', 'aria-disabled': e.error ? 'true' : null,
       title: e.error ? `Cannot be opened: ${e.error}` : e.night ? 'Click: play it in the Sensor Player when that is open, else its Scorecard' : here ? 'On screen now' : 'Show this run',
       onclick: () => act(e) },
@@ -263,14 +316,15 @@ export function createRunMenu(ctx, host) {
     else if (ev.key === 'End' && ev.ctrlKey) move(Infinity);
     else if (ev.key === 'Home' && ev.ctrlKey) move(-Infinity);
     else if (ev.key === 'Enter') { ev.preventDefault(); const e = listed.find((x) => x.key === st.active); if (e) act(e); }
-    else if (ev.key === 'ArrowRight' && atEnd && st.active && st.details !== st.active) { ev.preventDefault(); st.details = st.active; draw(); scrollToActive(); }
+    else if (ev.key === 'ArrowRight' && !st.picking && atEnd && st.active && st.details !== st.active) { ev.preventDefault(); st.details = st.active; draw(); scrollToActive(); }
     else if (ev.key === 'ArrowLeft' && st.details) { ev.preventDefault(); st.details = ''; draw(); }
   }
-  pop.addEventListener('keydown', (/** @type {KeyboardEvent} */ ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); } });
+  pop.addEventListener('keydown', (/** @type {KeyboardEvent} */ ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (st.picking) setPicking(false); else close(); } });
 
   // ------------------------------------------------------------------ what a row does
   /** A click or Enter. @param {Entry} e */
   function act(e) {
+    if (st.picking) { tick(e); return; }
     if (e.error) { st.active = e.key; st.details = e.key; draw(); scrollToActive(); return; }
     if (e.night) { if (ctx.store.getState().tab === 'player') play(e); else scorecard(e); return; }
     close();
@@ -321,6 +375,41 @@ export function createRunMenu(ctx, host) {
     dialog.onclose = () => { if (st.open) search.focus(); };
     if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
     cancel.focus();                                       // Enter must not delete
+  }
+
+  /** The ticked captures, after one confirmation. @param {Entry[]} chosen */
+  function askDeleteMany(chosen) {
+    const words = pickedWords(chosen, storage.runs);
+    const ok = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn rs-danger', type: 'button' }, `Move ${chosen.length} to trash`));
+    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel');
+    ok.onclick = async () => { ok.disabled = true; ok.textContent = 'Moving …'; try { await removeMany(chosen); } finally { dialog.close(); } };
+    clear(dialog).append(h('h3', null, `Delete ${chosen.length === 1 ? 'this capture' : `these ${chosen.length} captures`}?`), h('p', { class: 'rm-dialog-name' }, words),
+      h('ul', { class: 'rm-dialog-list' }, chosen.map((e) => h('li', null, `${e.time === null ? '' : `${whenLabel(e.time)} · `}${e.title}${e.facts ? ` · ${e.facts}` : ''}`))),
+      h('p', null, 'Their folders go to the trash. Nights and original data are not touched.'), h('p', null, 'You can restore them on the Storage page. The space is free once you empty the trash there.'),
+      h('div', { class: 'st-row rm-dialog-btns' }, cancel, ok));
+    dialog.onclose = () => { if (st.open) search.focus(); };
+    if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
+    cancel.focus();
+  }
+
+  /** @param {Entry[]} chosen */
+  async function removeMany(chosen) {
+    /** @type {string[]} */ const gone = [], failed = [];
+    for (const e of chosen) {                              // one after the other: each is a rename, and a refusal stops only its own
+      try { gone.push(String((await storageApi.trash(e.id)).trash_id || '')); picked.delete(e.key); } catch (err) { failed.push(`${e.id}: ${say(err)}`); }
+    }
+    if (failed.length) toast(`Not deleted: ${failed.join('; ')}`, 'error');
+    const back = gone.filter(Boolean);
+    if (gone.length) {
+      ctx.bus.emit('toast', { message: `${gone.length} moved to the trash. Restore them on the Storage page.`, kind: 'info', ...(back.length ? { action: { label: 'Undo', run: async () => {
+        /** @type {string[]} */ const bad = [];
+        for (const id of back) { try { await storageApi.restore(id); } catch (err) { bad.push(say(err)); } }
+        if (bad.length) toast(`${bad.length} could not be restored: ${bad.join('; ')}. Look on the Storage page.`, 'error'); else toast(`${back.length} restored`);
+        await reread();
+      } } } : {}) });
+    }
+    if (!failed.length) st.picking = false;
+    await reread();
   }
 
   /** @param {Entry} e @param {string} name */

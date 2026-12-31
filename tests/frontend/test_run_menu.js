@@ -428,6 +428,40 @@ export async function register(base) {
       expect(m.did.includes('night_restore n_new T1')).toBe(true);
       m.end();
     });
+    it('Select: ticks captures only, never a night, original data or the run on screen; one confirmation moves them all, Undo brings all back', async () => {
+      const m = mount();
+      m.menu.open();
+      await m.tick();
+      const button = (/** @type {string} */ t) => /** @type {HTMLButtonElement} */ ([...m.menu.el.querySelectorAll('button')].find((x) => (x.textContent || '').startsWith(t)));
+      button('Select').click();
+      for (const key of ['night:n_new', 'original.train', 'eval_a']) /** @type {HTMLElement} */ (menu_row(m, key)).click();
+      expect(menu_selected(m)).toBe('');
+      expect(button('Move to trash').disabled).toBe(true);
+      expect(!!m.menu.el.querySelector('.rm-play, .rm-more')).toBe(false);
+      button('Select all 2').click();
+      expect(`${menu_selected(m)}|${m.menu.el.querySelector('.rm-count').textContent}`).toBe('eval_b,broken_e|2 captures, 3.0 MB or more');
+      button('Move to trash').click();
+      expect(document.activeElement && document.activeElement.textContent).toBe('Cancel');
+      expect(m.did.some((/** @type {string} */ d) => d.startsWith('trash'))).toBe(false);
+      /** @type {HTMLElement} */ (document.querySelector('dialog.rm-dialog[open] .rs-danger')).click();
+      for (let i = 0; i < 6; i++) await m.tick();
+      expect(m.did.filter((/** @type {string} */ d) => d.startsWith('trash')).join()).toBe('trash eval_b,trash broken_e');
+      expect(m.shown()).toBe('eval_a,night:n_new,original.train');
+      await m.toasts[m.toasts.length - 1].action.run();
+      expect(m.did.filter((/** @type {string} */ d) => d.startsWith('restore')).join()).toBe('restore eval_b__x,restore broken_e__x');
+      m.end();
+    });
+    it('Esc leaves the selection first, then the menu', async () => {
+      const m = mount();
+      m.menu.open();
+      await m.tick();
+      /** @type {HTMLElement} */ (m.menu.el.querySelector('.rm-pick')).click();
+      m.key('Escape');
+      expect(`${m.menu.isOpen()}|${!!m.menu.el.querySelector('.rm-tick')}`).toBe('true|false');
+      m.key('Escape');
+      expect(m.menu.isOpen()).toBe(false);
+      m.end();
+    });
     it('hundreds of captures: a page of rows is drawn, the rest on request, and a search goes through all', async () => {
       const rows = Array.from({ length: 700 }, (_, i) => cap(`run_${String(i).padStart(3, '0')}`, NOW - i * 3600e3, { config_name: i === 650 ? 'needle' : 'cfg' }));
       const m = mount({ rows, nights: [] });

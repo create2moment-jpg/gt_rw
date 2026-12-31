@@ -287,6 +287,24 @@ export function deleteWords(e, m = {}, now = Date.now()) {
   };
 }
 
+/**
+ * May this entry be ticked to delete several at once? Captures only: the results of a night are hours of GPU work and go one by one.
+ * @param {Entry} e @param {Parameters<typeof deletable>[1]} s @returns {{ok: boolean, why: string}}
+ */
+export function pickable(e, s) {
+  if (e.night) return { ok: false, why: 'The results of a night are deleted one by one, in its details (›)' };
+  const d = deletable(e, s);
+  return d.ok ? d : { ok: false, why: d.why || (e.kind === 'original' ? 'Original data is never deleted' : 'It cannot be deleted here') };
+}
+
+/** Number and size of the ticked captures, "3 captures, 4.1 GB". @param {Entry[]} list @param {Map<string, {bytes: number | null}> | null} sizes the scanned ones */
+export function pickedWords(list, sizes) {
+  const known = list.map((e) => { const x = sizes && sizes.get(e.id); return x ? x.bytes : null; });
+  const sum = known.reduce((/** @type {number} */ a, b) => a + (b || 0), 0), all = known.every((b) => b !== null);
+  const n = `${list.length.toLocaleString('en-US')} ${list.length === 1 ? 'capture' : 'captures'}`;
+  return !list.length ? 'Tick what should go' : sum ? `${n}, ${sizeWords(sum)}${all ? '' : ' or more'}` : `${n}, size not measured`;
+}
+
 // ------------------------------------------------------------------ play
 /**
  * The recording the player starts with for the results of one model run: the one with most evaluated frames (the first by key among equals).
