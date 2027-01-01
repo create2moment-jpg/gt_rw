@@ -228,6 +228,13 @@ def parser() -> argparse.ArgumentParser:
     wy.add_argument("--slices-file", dest="slices_file", metavar="FILE.json", help="a list of {\"name\": ..., \"condition\": ...}: one answer each (on top of the selection), from the same calculation (one run)")
     wy.add_argument("--list", dest="list_id", metavar="CAUSE", help="also list the objects or boxes of one cause (id, or score / class / position / nothing, or misses / false)")
 
+    tu = sub.add_parser("turning", help="do the boxes lag while our car turns: the direction error of parked vehicles against our turn rate, as a time in ms")
+    _common(tu)
+    tu.add_argument("--store", required=True)
+    _base_arg(tu)
+    tu.add_argument("--run", metavar="NAME_OR_ID", help="run name, id or start of an id (default: the newest matched run)")
+    tu.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
+
     ac = sub.add_parser("ap-check", help="AP per class and distance as the model's own project counts it and as this tool counts it, to check them against each other")
     _common(ac)
     ac.add_argument("--store", required=True)
@@ -436,6 +443,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
                        distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
                        slices_file=a.slices_file, sensor_set=a.sensor_set, **base)
+    if a.command == "turning":
+        return app.turning(store=a.store, run=a.run, label_kind=a.label_kind, **base)
     if a.command == "ap-check":
         return app.ap_check(store=a.store, run=a.run, areas=a.areas, usual_score=a.usual_score, workers=a.workers, **base)
     if a.command == "budget":
@@ -516,6 +525,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from sensor_state.metrics.why_text import render_why
 
         print(render_why(res.result))
+    elif res.command == "turning" and res.result.get("kind") == "turning":
+        from sensor_state.metrics.turning import render
+
+        print(render(res.result))
     elif res.command == "budget" and res.result.get("kind") == "budget":
         from sensor_state.metrics.budget_text import render_budget
 

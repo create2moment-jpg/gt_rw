@@ -38,6 +38,7 @@ python -m sensor_state export   --store <store> [--out DIR] [--run NAME] [--dist
 python -m sensor_state weakspots --store <store> [--run A [--run B]] [--kind misses|false|both] [--top 10] [--min-labels 30] [--min-recordings 10] [--bands FILE.toml]
 python -m sensor_state why     --store <store> [NAME ...] [--where TEXT] [--run A [--run B]] [--kind misses|false|both] [--list CAUSE] [--limits FILE.toml] [--json]
 python -m sensor_state budget  --store <store> [NAME ...] [--where TEXT] [--run A] [--distance M] [--any-class] [--label-kind K] [--json]   # which one or two errors cost the most
+python -m sensor_state turning  --store <store> [--run NAME] [--label-kind K] [--json]   # do the boxes lag while our car turns: parked vehicles against our turn rate, in ms
 python -m sensor_state ap-check --store <store> [--run NAME] --areas off|boxes|labels|boxes_and_labels --json   # AP as the model's own project counts it, beside ours
 python -m sensor_state report  --store <store> [--run NAME] [--baseline NAME|auto|none] [--out FILE|--no-file] [--weakspots-file F.json] [--why-file F.json] [--top 5] [--timeout 800]   # one HTML page for a colleague
 python -m sensor_state trial    --reader NAME --data <folder> --work <folder> [-n 20] [--predictions <saver folder>]

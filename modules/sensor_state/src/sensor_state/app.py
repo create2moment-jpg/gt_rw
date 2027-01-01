@@ -73,7 +73,7 @@ from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
 COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
-            "trial", "validate", "versions", "views", "weakspots", "why")
+            "trial", "turning", "validate", "versions", "views", "weakspots", "why")
 
 
 def _guard(command: str) -> Callable[[Callable[..., Result]], Callable[..., Result]]:
@@ -1099,6 +1099,15 @@ def ap_check(*, store: str, run: str | None = None, areas: str = "off", usual_sc
     made, problems = match_run.match_to_compare(store, own, None, workers=workers, base=base, areas=areas)
     result = checking.compute(_at(store, base), own=own, as_project=made["match_set_id"], areas=areas, usual_score=usual_score)
     return Result("ap-check", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+@_guard("turning")
+def turning(*, store: str, run: str | None = None, label_kind: str | None = None, base: str | None = None) -> Result:
+    """Do the boxes of a run lag while our car turns: the direction error of parked vehicles against our turn rate, as a time in ms
+    (:func:`sensor_state.metrics.turning.compute`, schema ``turning``)."""
+    from sensor_state.metrics import turning as check
+
+    return Result("turning", 0, check.compute(_at(store, base), run=run, label_kind=label_kind), [])
 
 
 @_guard("budget")

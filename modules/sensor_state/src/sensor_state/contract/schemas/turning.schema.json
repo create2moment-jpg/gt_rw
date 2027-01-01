@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "run_id", "run_name", "match_set_id", "label_kind", "verdict", "time", "heading", "by_recording", "bins", "settings"],
+  "$defs": {
+    "fit": {"type": "object", "required": ["ms", "interval", "vehicles", "recordings", "turning_recordings"], "properties": {
+      "ms": {"type": ["number", "null"], "description": "positive: the boxes lie where parked vehicles were before the moment of the labels; null: too few recordings with turning"},
+      "interval": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "95 %, from drawing recordings"},
+      "vehicles": {"type": "integer", "minimum": 0}, "recordings": {"type": "integer", "minimum": 0}, "turning_recordings": {"type": "integer", "minimum": 0}}}
+  },
+  "properties": {
+    "schema_version": {"const": "1"}, "kind": {"const": "turning"}, "run_id": {"type": "string"}, "run_name": {"type": ["string", "null"]}, "match_set_id": {"type": "string"},
+    "label_kind": {"type": ["string", "null"], "description": "the labels that were used; null: not known or mixed"},
+    "verdict": {"enum": ["too_few", "unclear", "none", "time_error", "position_only", "some_recordings"]},
+    "time": {"$ref": "#/$defs/fit", "description": "from the direction in which parked vehicles are seen"},
+    "heading": {"$ref": "#/$defs/fit", "description": "the same time from the heading of the boxes, independent of their position"},
+    "by_recording": {"type": "object", "required": ["measured", "off", "late", "worst"], "description": "every recording with enough turning on its own", "properties": {
+      "measured": {"type": "integer", "minimum": 0}, "off": {"type": "integer", "minimum": 0}, "late": {"type": "integer", "minimum": 0, "description": "of those that are off"},
+      "worst": {"type": "array", "items": {"type": "object", "required": ["recording_key", "ms", "se_ms"], "properties": {
+        "recording_key": {"type": "string"}, "ms": {"type": "number"}, "se_ms": {"type": "number", "minimum": 0}}}}}},
+    "bins": {"type": "array", "items": {"type": "object", "required": ["from", "to", "frames", "recordings", "turn_deg_s", "error_deg", "error_m", "spread_m", "labels", "found"], "properties": {
+      "from": {"type": "number", "description": "our turn rate, deg/s, either side"}, "to": {"type": ["number", "null"]},
+      "frames": {"type": "integer", "minimum": 0}, "recordings": {"type": "integer", "minimum": 0}, "turn_deg_s": {"type": ["number", "null"]},
+      "error_deg": {"type": ["number", "null"], "description": "median direction error beyond that of driving straight; positive: to the side we turn to"},
+      "error_m": {"type": ["number", "null"], "description": "the same in metres at the distance settings.at_m"},
+      "spread_m": {"type": ["number", "null"], "description": "median size of the error without its side: grows with the turn rate when the error changes from frame to frame"},
+      "labels": {"type": "integer", "minimum": 0, "description": "labelled parked vehicles"}, "found": {"type": ["number", "null"], "minimum": 0, "maximum": 1}}}},
+    "settings": {"type": "object"}
+  }
+}
