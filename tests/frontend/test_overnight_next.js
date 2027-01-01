@@ -82,9 +82,15 @@ export async function register(base) {
     });
     it('ended with problems: says so, names the first one, continues, and does not offer the night', () => {
       const n = N.nightNext(run('rehearse', { status: 'failed', exit_code: 1 }), log({ warn: 'night_c001: failed (exit 1, see log)', failed: 2, end: ' WITH PROBLEMS: see summary.txt' }));
-      expect(`${n.status}|${steps(n)}`).toBe('rehearsed, finished with problems|Show results,Continue');
+      expect(`${n.status}|${steps(n)}`).toBe('rehearsed, finished, 2 without a result|Show results,Continue');
       expect(n.problem).toBe('WARNING night_c001: failed (exit 1, see log)');
-      expect(n.said).toContain('2 failed');
+      expect(n.said).toContain('3 of 5 sequences have results');
+    });
+    it('one of 340 without a result is no failed night: its results are shown, and nothing has to run again', () => {
+      const text = log({ failed: 1, end: ' WITH PROBLEMS: see summary.txt' }).replace(/plan: \d+ recordings/, 'plan: 340 recordings');
+      const n = N.nightNext(run('night', { status: 'failed', exit_code: 1 }), text);
+      expect([n.status, n.kind, steps(n), n.hint]).toEqual(['finished, 1 without a result', 'warn', 'Show results', 'The results can be used: nothing has to run again']);
+      expect(n.said).toContain('339 of 340 sequences have results');
     });
     it('nothing evaluated: the reason before any other warning, no results, the log of the evaluator one click away', () => {
       const text = ['10:00:00 10:00:00 WARNING disk is nearly full', '10:00:01 10:00:01 WARNING night_c000: failed: it did not accept its options: x (exit 2). 24 of 24 recordings missing. Full log: /w/log.txt',

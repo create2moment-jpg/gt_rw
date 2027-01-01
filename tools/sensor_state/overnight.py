@@ -1460,6 +1460,8 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     if usable and chk["missing"] and not chk["mixed"]:
         chk["note"] = "; ".join(x for x in (chk["note"], LEFT_OUT_REASON) if x)
     failure = FL.explain(cdir / "log.txt", rc, why, s.chunk_timeout_s)
+    if not failure.known and s.lean and timing.start is not None and not (cdir / NP.LIVE).is_file() and LR.NOT_COUNTED not in tail:
+        failure = replace(failure, text=f"it began to read the data, but not one frame reached the model (exit {rc}); its log names no reason")
     if (rc != 0 or why) and not chk["ok"]:
         chk["note"] = "; ".join(x for x in (failure.text, chk["note"]) if x)
     elif not chk["ok"] and not chk["note"]:
@@ -1535,7 +1537,7 @@ def explain_left_out(n: Night) -> set[str]:
         for line in LO.lines_of(known):
             n.say("  " + line)
     if rest := len(found) - len(known):
-        n.say(f"{rest} recordings have no result and the dataset does not explain it", warn=True)
+        n.say(f"{rest} recordings have no result yet and the dataset does not explain it")
     return set(known)
 
 
@@ -2077,6 +2079,12 @@ def nothing_evaluated(n: Night) -> str:
     return str(failed[-1].get("note") or f"exit {failed[-1].get('exit')}")
 
 
+def sequences_with_results(n: Night) -> tuple[int, int]:
+    """(with a result, all), each once per model."""
+    kept = sum(len(k) for k in n.state.get("kept", {}).values())
+    return kept + NP.with_results(n.state.get("chunks", {}))[0], n.state.get("n_recordings", 0) * len(n.s.checkpoints)
+
+
 def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
     """``ended`` False: a stopped run, what has no result yet did not fail."""
     st = n.state
@@ -2085,7 +2093,9 @@ def write_summary(n: Night, extra: dict[str, Any], ended: bool = True) -> None:
     bad = {k: v for k, v in chunks.items() if v["status"] != "done"}
     failed = [c for c in bad.values() if c["status"] != "stopped"]
     said = nothing_evaluated(n)
+    have, total = sequences_with_results(n)
     lines = [f"overnight summary ({'rehearsal' if n.s.rehearse else 'night'})  elapsed {fmt_s(time.time() - n.t0)}",
+             *([f"{have} of {total} sequences have results"] if ended and have < total and not said else []),
              *([f"NOTHING WAS EVALUATED: {said}"] if said else [f"{len(failed)} of {len(chunks)} parts are not complete: {failed[0].get('note') or 'see below'}"] if failed else []),
              f"chunks: {len(done)} done, {len(bad)} not done of {len(chunks)}",
              f"frames evaluated: {sum(c.get('frames', 0) for c in chunks.values())}, boxes: {sum(c.get('boxes', 0) for c in chunks.values())}",
@@ -2426,6 +2436,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                 if n.state["chunks"][rid]["status"] == "done":
                     c.update(missing_recovered=True, status="done", note="")
                     n.solve(f"{job[3]}: ")
+                else:  # the same sequences: named once, with the newer reason
+                    n.warnings[:] = [w for w in n.warnings if not w.startswith(f"{job[3]}: ")]
             else:
                 do_job(job, job[4], retry=True)
                 n.state["chunks"][job[3]]["attempts"] = 2
@@ -2725,7 +2737,9 @@ def own_folder(s: Settings, args: argparse.Namespace, track: Callable[[Night], N
 def say_closing(n: Night, rc: int) -> None:
     """The last lines of the log, and the headline for the Runs table."""
     chunks = n.state.get("chunks", {})
-    end = CL.closing(rc, finished=n.finished, complete=all(c["status"] == "done" for c in chunks.values()) and not weights_by_model(chunks), open_=n.warnings, solved=n.solved)
+    unfit = weights_by_model(chunks)
+    end = CL.closing(rc, finished=n.finished, complete=all(c["status"] == "done" for c in chunks.values()) and not unfit, open_=n.warnings, solved=n.solved,
+                     results=(0, 0) if unfit else sequences_with_results(n))
     for line in end.lines:
         show(line)
     if folder := _env("RUN_DIR"):

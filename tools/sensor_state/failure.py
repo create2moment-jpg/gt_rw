@@ -22,6 +22,7 @@ READ_BYTES = 200_000
 _PY_ERROR = re.compile(r"^(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception|Interrupt)\b.*$", re.M)
 _REFUSED = re.compile(r"^[^\s:]+: error: (.+)$", re.M)  # argparse: "evaluate.py: error: unrecognized arguments: --x"
 _NO_SCRIPT = re.compile(r"can't open file '?([^'\n]+)'?: \[Errno \d+\] (.+)$", re.M)
+_LOGGED = re.compile(r"\[\d+\]\[[^\]\n]*\] (?:ERROR|CRITICAL|FATAL) +(\S.*)$", re.M)  # the project's own log lines: "... loomy.dataset[123][MainThread] ERROR text"
 _COLOUR = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 SIGNALS = {
     2: "it was interrupted",
@@ -48,8 +49,8 @@ class Failure:
 
 
 def last_error(text: str) -> str:
-    """The last Python error line ("KeyError: 'x'"), shortened; "" = none."""
-    hits = _PY_ERROR.findall(text)
+    """The last Python error line ("KeyError: 'x'"), else the last line the program itself logged as an error, shortened; "" = none."""
+    hits = _PY_ERROR.findall(text) or _LOGGED.findall(text)
     return hits[-1].strip()[:LINE_MAX].rstrip(".") if hits else ""
 
 

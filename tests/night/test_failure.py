@@ -82,3 +82,10 @@ def test_the_debug_command_finds_the_logs_of_a_run_that_evaluated_nothing(tmp_pa
     env = {"PATH": "/usr/bin:/bin", "DEBUG_RUNS": str(tmp_path / "runs"), "DEBUG_FOLDER": "", "DEBUG_LINES": "5"}
     r = subprocess.run(["sh", "commands/debug/01_why_did_it_fail.sh", "--inner"], cwd=ws, env=env, capture_output=True, text=True, check=False)
     assert r.returncode == 0 and "1 of 1 logs: it did not accept its options" in r.stdout, r.stdout + r.stderr
+
+
+def test_an_error_the_program_logged_itself_is_the_reason(tmp_path):
+    log = tmp_path / "log.txt"
+    log.write_text("2027-01-01 11:24:20 loomy.dataset[12][MainThread] ERROR no frame has every stream\n2027-01-01 11:24:24 loomy.dataset[12][MainThread] INFO All workers joined\n")
+    f = F.explain(log, 1)
+    assert f.text == "no frame has every stream (exit 1)" and f.known

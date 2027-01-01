@@ -24,3 +24,12 @@ def test_every_ending_has_its_own_words():
     assert "Correct it in the form" in "\n".join(CL.closing(2, finished=False, complete=True).lines)
     many = CL.closing(1, finished=True, complete=True, open_=[str(i) for i in range(CL.SHOWN + 3)]).lines
     assert "  and 3 more: see summary.txt" in many
+
+
+def test_one_sequence_without_a_result_is_no_failed_night():
+    end = CL.closing(1, finished=True, complete=False, open_=["c001_retry: failed: x"], results=(339, 340))
+    assert (end.kind, end.headline) == ("warning", "339 of 340 sequences have results, 1 has none")
+    assert "Nothing has to run again" in end.lines[-2] and "not a crash" in end.lines[-1]
+    many = CL.closing(1, finished=True, complete=False, results=(200, 340))
+    assert many.kind == "problems" and "140 have none" in many.headline and "Nothing has to run again" not in "\n".join(many.lines)
+    assert CL.closing(1, finished=False, complete=False, results=(3, 340)).headline == "ended before it was finished"

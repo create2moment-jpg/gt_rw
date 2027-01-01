@@ -26,6 +26,7 @@ from typing import Any
 
 ENV = "GTWB_LEAN"
 ENV_LIVE = "GTWB_LIVE"
+NOT_COUNTED = "the finished sequences are not counted"
 LIVE_S = 2.0  # seconds between two writes of the count
 BOXES, METRICS = "boxes", "metrics"
 FILE_WRITERS = ("NumpyBevBox3DSaver",)  # two .npz files per frame, for the project's metrics (tasks/sparse_detection/task.py)
@@ -182,7 +183,7 @@ def count_sequences(trainer: Any, path: str) -> None:
                     count.batch(saver._extract_batch_metadata(batch)["video_names"])
                 except Exception as e:
                     broken = True
-                    say(f"the finished sequences are not counted ({type(e).__name__}); the results are not touched")
+                    say(f"{NOT_COUNTED} ({type(e).__name__}); the results are not touched")
             return out
 
         saver.on_predict_batch_end = on_predict_batch_end
@@ -204,7 +205,7 @@ def install(wanted: str, live: str = "") -> None:
 
             count_sequences(pl.Trainer, live)
         except Exception as e:
-            say(f"the finished sequences are not counted ({type(e).__name__}); the results are not touched")
+            say(f"{NOT_COUNTED} ({type(e).__name__}); the results are not touched")
 
     def boxes() -> None:
         from xtorch_extensions.callbacks.savers.bbox3d_prediction_saver import (  # pyrefly: ignore[missing-import]

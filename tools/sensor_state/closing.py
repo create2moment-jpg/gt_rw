@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 SHOWN = 12  # points of one kind; the rest is in summary.txt
+FEW = 0.05  # up to this share of the sequences without a result the numbers can be used
 WENT_WRONG = "WHAT WENT WRONG"  # overnight_logic.js (firstProblem) looks for it
 
 
@@ -31,9 +32,9 @@ def _points(title: str, texts: Sequence[str], mark: str = "") -> list[str]:
     return [*out, f"  and {len(texts) - SHOWN} more: see summary.txt"] if len(texts) > SHOWN else out
 
 
-def closing(rc: int, *, finished: bool, complete: bool, open_: Sequence[str] = (), solved: Sequence[str] = ()) -> Closing:
+def closing(rc: int, *, finished: bool, complete: bool, open_: Sequence[str] = (), solved: Sequence[str] = (), results: tuple[int, int] = (0, 0)) -> Closing:
     """``finished``: the run came to its end; ``complete``: every part has its result; ``open_``: warnings that still hold; ``solved``: those the run
-    dealt with itself. Texts that come twice count once."""
+    dealt with itself. Texts that come twice count once. ``results``: sequences with a result, and all; give it only when nothing but missing sequences is wrong."""
     wrong, past = list(dict.fromkeys(open_)), [x for x in dict.fromkeys(solved) if x not in set(open_)]
     count = f"{len(wrong)} warning{'' if len(wrong) == 1 else 's'}"
     if rc == 0:
@@ -47,6 +48,13 @@ def closing(rc: int, *, finished: bool, complete: bool, open_: Sequence[str] = (
     elif finished and complete:
         kind, head, means = "warning", f"finished, {count}", "finished, but not without a warning. It is not a crash"
         todo = "Every part was evaluated. Read the points above: each names what it affects and how to correct it. The evaluation need not run again unless one says so."
+    elif finished and 0 < results[0] < results[1]:
+        have, of = results
+        none, few = of - have, of - have <= FEW * of
+        kind, head = "warning" if few else "problems", f"{have} of {of} sequences have results, {none} {'has' if none == 1 else 'have'} none"
+        means = "finished, but not every sequence has a result. It is not a crash"
+        todo = (f"Nothing has to run again: the results can be used, their numbers are of the {have} sequences. What has no result was tried twice. Only if a point above asks for a new start, do it." if few else
+                f"The numbers are only of the {have} sequences. Correct the cause above, then start the same command again: it goes on and repeats nothing that is finished.")
     else:
         kind, head, means = "problems", "finished with problems: some parts have no result" if finished else "ended before it was finished", "not complete"
         todo = "Correct the cause above, then start the same command again: it goes on and repeats nothing that is finished."

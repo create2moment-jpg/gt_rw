@@ -216,6 +216,8 @@ def test_a_recording_the_project_leaves_out_costs_one_retry_not_the_whole_chunk_
     flags = {"NIGHT_BATCH": "2", "NIGHT_CHUNK": "2", "FAKE_LEAVE": "b", "FAKE_CONFIG": str(config)}
     r = drive(tmp_path, **flags)
     assert r.returncode == 1 and "the dataset does not explain it" in r.stdout, "the sample has all sensors: nothing may be explained away" + r.stdout
+    end = r.stdout[r.stdout.index("==== RESULT: "):]
+    assert end.startswith("==== RESULT: 1 of 2 sequences have results, 1 has none") and end.count("recordings missing") == 1 and "does not explain" not in end, "one sequence, named once: " + end
     st = state(tmp_path)
     first = next(c for k, c in st["chunks"].items() if not k.endswith("_retry"))
     assert first["status"] == "incomplete" and first["attempts"] == 2 and [h[0] for h in first["missing"]] == ["b"]

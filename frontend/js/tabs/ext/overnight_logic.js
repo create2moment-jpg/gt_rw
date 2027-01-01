@@ -122,12 +122,18 @@ export function nightOutcome(text) {
     linked: counted ? linked : null, failed, fewer, kept, parts, runs, ids, matched };
 }
 
+/** `339 of 340 sequences have results` when some have none; '' = all have one, or it cannot be said (several models). @param {ReturnType<typeof nightOutcome>} o */
+function lacking(o) {
+  return o.failed && o.runs.length <= 1 && o.failed < o.sequences ? `${o.sequences - o.failed} of ${o.sequences} sequences have results` : '';
+}
+
 /** What came out, in words; of a run that did not reach its end only how far it came (the plan is no result). @param {ReturnType<typeof nightOutcome>} o */
 export function outcomeText(o) {
   const n = (/** @type {number} */ x, /** @type {string} */ word) => `${x} ${word}${x === 1 ? '' : 's'}`;
   if (!o.finished) return `Stopped before the end${o.parts ? `, ${o.parts[0]} of ${o.parts[1]} parts done` : ''}`;
-  return [o.sequences ? n(o.sequences, 'sequence') : '', o.frames ? n(o.frames, 'frame') : '', o.linked === null ? '' : `${o.linked} linked to the facts`,
-    o.kept ? `${o.kept} kept from an earlier run` : '', o.failed ? `${o.failed} failed` : o.unfinishedParts ? '' : 'none failed', o.fewer ? `${o.fewer} with fewer frames` : ''].filter(Boolean).join(' · ');
+  const some = lacking(o);
+  return [some || (o.sequences ? n(o.sequences, 'sequence') : ''), o.frames ? n(o.frames, 'frame') : '', o.linked === null ? '' : `${o.linked} linked to the facts`,
+    o.kept ? `${o.kept} kept from an earlier run` : '', some ? '' : o.failed ? `${o.failed} failed` : o.unfinishedParts ? '' : 'none failed', o.fewer ? `${o.fewer} with fewer frames` : ''].filter(Boolean).join(' · ');
 }
 
 // ------------------------------------------------------------------ the next step
@@ -191,21 +197,23 @@ export function nightNext(run, logText = '', rows = []) {
     offer('continue', 'Continue', again);
     return next;
   }
-  const words = out.unfinishedParts ? 'finished with problems' : ok ? '' : 'finished with a warning';
+  const words = out.unfinishedParts ? (lacking(out) ? `finished, ${out.failed} without a result` : 'finished with problems') : ok ? '' : 'finished with a warning';
   next.said = outcomeText(out);
   next.status = mode === 'rehearse' ? (words ? `rehearsed, ${words}` : 'rehearsed') : words || 'finished';
   next.kind = words ? 'warn' : 'tp';
   if (out.matched) next.open = nightStore(run.facts, out.runs, out.ids);
   if (next.open) next.steps.push({ step: 'results', label: 'Show results' });
   else if (out.matched) next.hint = 'To see them: open Weak spots & queries, data source Sensor state, and choose the results store of this run.';
-  if (out.unfinishedParts) offer('continue', 'Continue', again);
+  // tried twice and only a few: a new start would not evaluate them again, and the results can be used (FEW in closing.py)
+  if (lacking(out) && out.failed <= 0.05 * out.sequences) next.hint = next.hint || 'The results can be used: nothing has to run again';
+  else if (out.unfinishedParts) offer('continue', 'Continue', again);
   else if (mode === 'rehearse' && out.matched) offer('night', 'Run the night', 'To run all: set "What to do" to Night in the form, then Start.');
   return next;
 }
 
 /** The status pill of a finished check in the runs table; null = the usual one. @param {any} run */
 export function nightPill(run) {
-  if (run && run.command === NIGHT_COMMAND && run.status === 'failed' && run.outcome && run.outcome.kind === 'warning') return { label: String(run.outcome.headline), kind: 'warn', title: 'It came to its end and every part was evaluated. The end of its log says what the warning is' };
+  if (run && run.command === NIGHT_COMMAND && run.status === 'failed' && run.outcome && run.outcome.kind === 'warning') return { label: String(run.outcome.headline), kind: 'warn', title: 'It came to its end and its results can be used. The end of its log says what the warning is' };
   return run && run.command === NIGHT_COMMAND && run.status === 'ok' && run.facts && run.facts.mode === 'check'
     ? { label: 'checked', kind: 'neutral', title: 'Only checked: nothing was evaluated' } : null;
 }
