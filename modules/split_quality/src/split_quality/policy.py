@@ -106,7 +106,7 @@ def parse_policy(text: str) -> Policy:
 def load_policy(path: Path | None = None) -> Policy:
     """The policy of a file; without one the shipped ``report_only``, which leaves nothing out."""
     try:
-        text = (path or files(__package__) / "policies" / "report_only.toml").read_text(encoding="utf-8")
+        text = (path or files(__package__) / "policies" / "report_only.toml").read_text(encoding="utf-8-sig")
         return parse_policy(text)
     except (OSError, UnicodeDecodeError) as e:
         raise InputError(f"cannot read the policy: {type(e).__name__}") from e

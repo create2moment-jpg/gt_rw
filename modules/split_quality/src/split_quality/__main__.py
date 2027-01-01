@@ -17,10 +17,22 @@ from .store import check_target, compare, read_decision, write_comparison, write
 DONE, WRONG_INPUT, NO_LIST, DIFFERENT = 0, 2, 3, 4
 
 
+def _record_files(named: list[Path], population: Path) -> list[Path]:
+    """A folder stands for its ``*.jsonl`` files, without the list of expected splits when that is there too."""
+    out: list[Path] = []
+    for path in named:
+        found = [p for p in sorted(path.glob("*.jsonl")) if p.resolve() != population.resolve()] if path.is_dir() else [path]
+        if not found:
+            raise InputError(f"the folder {path} has no files with records (*.jsonl)")
+        out += found
+    return out
+
+
 def _decide(a: argparse.Namespace) -> int:
+    a.out = a.out.resolve()
     check_target(a.out)
     policy = load_policy(a.policy)
-    evidence = join(read_records(a.records), read_population(a.population))
+    evidence = join(read_records(_record_files(a.records, a.population)), read_population(a.population))
     decision = judge(evidence, policy)
     doc = report.build(evidence, policy, decision)
     write_decision(decision, a.out, {"report.json": json.dumps(doc, indent=1) + "\n", "report.txt": report.text(doc)})
@@ -32,6 +44,7 @@ def _decide(a: argparse.Namespace) -> int:
 
 
 def _verify(a: argparse.Namespace) -> int:
+    a.decision = a.decision.resolve()
     decision = read_decision(a.decision)
     try:
         actual = [line.strip() for line in a.actual.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
@@ -57,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=version)
     commands = parser.add_subparsers(required=True)
     p = commands.add_parser("decide", help="records and a policy -> verdicts, report and, if asked for, a list")
-    p.add_argument("--records", type=Path, nargs="+", required=True, help="one or more files with measurements, in any order")
+    p.add_argument("--records", type=Path, nargs="+", required=True, help="files with measurements in any order, or a folder with such files (*.jsonl)")
     p.add_argument("--population", type=Path, required=True, help="the file with all splits of the dataset version")
     p.add_argument("--policy", type=Path, help="a policy file; without it nothing is left out")
     p.add_argument("--out", type=Path, required=True, help="a new folder for this decision")

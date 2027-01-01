@@ -150,3 +150,29 @@ def test_the_version_names_schemas_and_place(capsys: pytest.CaptureFixture[str])
         main(["--version"])
     log = capsys.readouterr().out
     assert stop.value.code == 0 and "split_quality.decision/1" in log and "location: " in log
+
+
+def test_a_folder_stands_for_its_record_files(world: NS) -> None:
+    """Also when the list of expected splits lies in the same folder."""
+    world.decide()
+    one_file = read_decision(world.out).digest
+    shutil.rmtree(world.out)
+    (world.dir / "r.jsonl").unlink()
+    write(world.dir / "b.jsonl", world.records[:100])
+    write(world.dir / "a.jsonl", world.records[100:])
+    assert world.decide(records=["."])[0] == 0 and read_decision(world.out).digest == one_file
+    (world.dir / "empty").mkdir()
+    code, log = world.decide("--out", world.dir / "second", records=["empty"])
+    assert code == 2 and "no files with records" in log
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_the_folder_you_are_in_is_no_result_folder(world: NS, monkeypatch: pytest.MonkeyPatch, empty: bool) -> None:
+    here = world.dir / "here"
+    here.mkdir()
+    if not empty:
+        (here / "file").touch()
+    monkeypatch.chdir(here)
+    code, log = world.decide("--out", ".")
+    assert code == 2 and "the folder you are in" in log and len(list(here.iterdir())) == (not empty)
+    assert world.decide("--out", "new")[0] == 0 and (here / "new" / "report.txt").is_file()

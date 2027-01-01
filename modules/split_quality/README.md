@@ -25,7 +25,7 @@ python -m split_quality verify --decision decision_2 --actual ids_in_use.txt
 python -m split_quality --version
 ```
 
-Without `--policy` nothing is left out: the report shows whether the faults pile up in a few splits, and what each limit would cost by group. `--records` takes several files in any order. Every decision gets a new folder.
+Without `--policy` nothing is left out: the report shows whether the faults pile up in a few splits, and what each limit would cost by group. `--records` takes several files in any order, or a folder: then all `*.jsonl` in it except the population. Every decision gets a new folder. A killed run can leave a hidden folder `.<name>.<number>.part` beside it; it is never read and can be deleted.
 
 | File in the folder | Content |
 |---|---|
@@ -68,7 +68,7 @@ count = "jump"
 max_share = 0.05           # fires above this share of faults
 min_checked = 200          # with fewer cases the rule says nothing
 action = "leave_out"       # or "review": only marked in verdicts.jsonl
-label_kind = "auto"        # optional: only splits with this kind of labels
+label_kind = "auto"        # optional: only splits with this kind of labels; unknown kind = cannot_judge
 
 [[protect]]                # no list when this is broken
 group = "time_of_day"      # a group of the population, or label_kind
@@ -80,7 +80,7 @@ min_known = 0.90           # the group must be known for this share of the split
 | Verdict | When |
 |---|---|
 | `leave_out` | a rule with this action fired |
-| `cannot_judge` | the record is missing, failed or has no counts, or every rule had too few cases |
+| `cannot_judge` | the record is missing, failed or has no counts, every rule had too few cases, or a rule is limited to a label kind and the kind of this split is unknown |
 | `not_applicable` | the check does not concern the split, e.g. it has no labels of this task; always used |
 | `keep` | everything else |
 
@@ -101,7 +101,13 @@ line = to_line(record)
 
 ## How the spread is calculated
 
-Rare faults pile up in some splits even when all are equally good. So the share of all faults in the worst 5, 10 and 20 % of the splits stands beside the share expected by chance: `fired ~ binomial(checked, common rate)`, ranked like the real data, for each rule and kind of labels. It is calculated from the probabilities, not drawn, so the same data gives the same number. Faults in one track come together, so the real chance is a little higher: read a small gap as "spread evenly".
+Rare faults pile up in some splits even when all are equally good. So the share of all faults in the worst 5, 10 and 20 % of the splits stands beside the share expected by chance: `fired ~ binomial(checked, common rate)`, ranked like the real data, for each rule and kind of labels. The same data always gives the same numbers. Draws with a fixed seed show how far chance alone moves the share.
+
+| Reading | When (worst 20 %) | What it can mean |
+|---|---|---|
+| piles up | above chance by at least 10 points and 3 standard deviations | bad splits, or one bad track per split that fires many times: then ignoring the track is enough. Look at cases first |
+| spread evenly | a smaller gap | no clear difference; a small one may go unseen |
+| too few to tell | fewer than 100 splits, 3 standard deviations above 10 points, or chance alone above 90 % | measure more splits |
 
 ## Tests
 
@@ -109,4 +115,4 @@ Rare faults pile up in some splits even when all are equally good. So the share 
 python -m pytest -q -p no:cacheprovider
 ```
 
-One test builds and installs the wheel. It needs Python 3.12 with hatchling and hatch-requirements-txt (`SPLIT_QUALITY_PYTHON312` names it) and is skipped as "NOT PROVEN" without one.
+**NOT PROVEN: that a wheel builds and installs.** `pyproject.toml` names a build hook `../hatch_build.py`, as in xflow, and this repository has none. It also has no Python 3.12 with hatchling and hatch-requirements-txt. The test for it is skipped until both are there (`SPLIT_QUALITY_PYTHON312` names the Python). Proven is the use by path: a copy of the folder passes its tests and runs in an empty place.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import random
+from collections import Counter
 from typing import Any
 
 import pytest
@@ -43,10 +45,44 @@ def test_the_same_data_gives_the_same_chance_in_any_order() -> None:
     assert spread(counts) == spread(counts[::-1])
 
 
-@pytest.mark.parametrize("rate", [0.0005, 0.004, 0.03])
-def test_equally_good_splits_are_not_called_bad(rate: float) -> None:
-    assert spread(drawn(rate, 300, random.Random(2))).verdict == "spread evenly"
-    assert spread(drawn(rate, 300, random.Random(3), worse=12)).verdict == "piles up"
+@pytest.mark.parametrize(("rate", "splits"), [(0.0005, 1500), (0.004, 300), (0.03, 300)])
+def test_equally_good_splits_are_not_called_bad(rate: float, splits: int) -> None:
+    assert spread(drawn(rate, splits, random.Random(2))).verdict == "spread evenly"
+    assert spread(drawn(rate, splits, random.Random(3), worse=12)).verdict == "piles up"
+
+
+def unequal(splits: int, rate: float, draw: random.Random, worse: float = 1) -> list[Count]:
+    """Lengths from 1 to 100,000, most of them short; every tenth split has ``worse`` times the fault rate."""
+    lengths = [max(1, min(100_000, round(math.exp(draw.gauss(5.75, 1.9))))) for _ in range(splits)]
+    return [Count(n, draw.binomialvariate(n, rate * (worse if i % 10 == 0 else 1))) for i, n in enumerate(lengths)]
+
+
+@pytest.mark.parametrize(("splits", "runs"), [(100, 60), (300, 40), (3000, 8)])
+def test_very_unequal_splits_do_not_pile_up_by_chance(splits: int, runs: int) -> None:
+    """A fixed gap of 10 points called 15 to 20 % of such datasets with 100 splits bad, although all splits are equally good."""
+    draw = random.Random(4)
+    found = [spread(unequal(splits, 0.001, draw)) for _ in range(runs)]
+    readings = Counter(s.verdict for s in found)
+    assert readings["piles up"] <= runs * 0.05, readings
+    gaps = [s.real[-1] - s.chance[-1] for s in found]
+    spread_seen = math.sqrt(sum(g * g for g in gaps) / runs)
+    assert sum(s.chance_sd for s in found) / runs == pytest.approx(spread_seen, rel=0.6)
+    if splits == 100:
+        assert readings["too few to tell"] > runs / 2
+
+
+def test_bad_splits_are_still_found_among_unequal_ones() -> None:
+    draw = random.Random(5)
+    assert [spread(unequal(3000, 0.001, draw, worse=10)).verdict for _ in range(3)] == ["piles up"] * 3
+
+
+def test_piling_up_is_not_called_a_reason_for_a_limit() -> None:
+    """Equal splits, but one cause fires five cases: the numbers alone cannot tell this from bad splits."""
+    draw = random.Random(6)
+    splits = [split(i) for i in range(3000)]
+    doc = report(splits, [record(s, 5 * draw.binomialvariate(200, 0.001)) for s in splits])
+    assert doc["usages"]["train"]["spread"][1]["verdict"] == "piles up"
+    assert "One bad track per split can cause this too" in next_step(doc) and "one bad track per split" in text(doc)
 
 
 def test_when_nothing_can_be_told() -> None:
@@ -88,7 +124,7 @@ def test_a_policy_that_only_reports_says_what_it_would_do() -> None:
     assert doc["usages"]["train"]["policy_by_group"][0] == {"group": "all", "value": "", "splits": 20, "left_out": 3}
 
 
-@pytest.mark.parametrize(("rates", "words"), [((0.002, 0.05), "look at 30 cases each of jump"), ((0.01, 0.01), "no limit"), ((0.0, 0.0), "no faults")])
+@pytest.mark.parametrize(("rates", "words"), [((0.002, 0.05), "look at 30 cases each of jump"), ((0.01, 0.01), "nothing here speaks for a limit"), ((0.0, 0.0), "no faults")])
 def test_the_next_step_follows_from_the_numbers(rates: tuple[float, float], words: str) -> None:
     assert words in next_step(report(*drive(300, {"jump": rates})))
 
@@ -97,6 +133,11 @@ def test_nothing_measured_is_never_a_success() -> None:
     splits = [split(0), split(1)]
     doc = report(splits, [record(s, status="not_measurable", why="no frames") for s in splits])
     assert "NOTHING MEASURED" in headline(doc) and "no split could be measured" in next_step(doc)
+
+
+def test_an_unknown_label_kind_is_named() -> None:
+    splits = [split(0), split(1, kind=None)]
+    assert "1 cannot judge (1 because the label kind is unknown)" in text(report(splits, map(record, splits), policy(RULE + 'label_kind = "auto"\n', HEAD)))
 
 
 def test_train_and_validation_stand_apart() -> None:

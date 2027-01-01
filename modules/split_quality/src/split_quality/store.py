@@ -25,11 +25,13 @@ def write_text(path: Path, text: str) -> None:
 
 def check_target(folder: Path) -> None:
     """An old list must never stand beside a new decision, so every decision gets its own folder."""
+    require(folder.resolve() != Path.cwd(), "the result folder is the folder you are in; choose a new folder for this decision")
     require(not folder.exists() or (folder.is_dir() and not any(folder.iterdir())), f"{folder} is not empty; choose a new folder for this decision")
 
 
 def write_decision(decision: Decision, folder: Path, more: Mapping[str, str]) -> None:
     """Writes all files or none. ``more``: further files by name, e.g. the report. ``selection.txt`` exists only when there is a list."""
+    folder = folder.resolve()
     check_target(folder)
     files = {**more, "verdicts.jsonl": "".join(v.line() + "\n" for v in decision.verdicts),
              "decision.json": json.dumps({"schema": schema("decision"), "digest": decision.digest, **decision.header()}, indent=1) + "\n"}

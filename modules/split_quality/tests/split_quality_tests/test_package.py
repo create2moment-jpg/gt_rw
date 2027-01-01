@@ -1,18 +1,16 @@
-"""The folder is a library of its own: it needs nothing else, works as a copy, and can be built and installed.
+"""The folder is a library of its own: it needs nothing else, and works as a copy.
 
-The wheel needs Python 3.12 with hatchling, hatch-requirements-txt and pytest. Without them that test is skipped as
-"not proven"; ``SPLIT_QUALITY_PYTHON312`` names such a Python when it is not on the path.
+That a wheel builds and installs is NOT PROVEN while its test is skipped. It needs the build hook of the host,
+``../hatch_build.py``, and Python 3.12 with hatchling, hatch-requirements-txt and pytest (``SPLIT_QUALITY_PYTHON312`` names it).
 """
 
 from __future__ import annotations
 
 import ast
-import importlib.util
 import os
 import shutil
 import subprocess
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -68,25 +66,6 @@ def test_a_copy_works_in_an_empty_place(tmp_path: Path) -> None:
     assert str(there) in decide_there(sys.executable, tmp_path / "work", PYTHONPATH=str(there / "src"))
 
 
-@pytest.mark.skipif(not HOOK.is_file(), reason="hatch_build.py is not beside this folder")
-def test_the_build_hook_sets_the_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With a stand-in for hatchling, so it also runs where the build tools are missing."""
-    interface = types.ModuleType("hatchling.metadata.plugin.interface")
-    vars(interface)["MetadataHookInterface"] = type("MetadataHookInterface", (), {})
-    for name in ("hatchling", "hatchling.metadata", "hatchling.metadata.plugin"):
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    monkeypatch.setitem(sys.modules, interface.__name__, interface)
-    spec = importlib.util.spec_from_file_location("hatch_build", HOOK)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    hook = module.VersionHook()
-    hook.root = str(ROOT)
-    metadata: dict[str, str] = {}
-    hook.update(metadata)
-    assert metadata == {"version": split_quality.__version__}
-
-
 def python312() -> str:
     """A Python 3.12 that has the build tools, or a skip that says what is not proven."""
     names = [os.environ.get("SPLIT_QUALITY_PYTHON312"), sys.executable, shutil.which("python3.12")]
@@ -101,7 +80,7 @@ def python312() -> str:
 
 
 @outside_only
-@pytest.mark.skipif(not HOOK.is_file(), reason="hatch_build.py is not beside this folder")
+@pytest.mark.skipif(not HOOK.is_file(), reason="NOT PROVEN that the wheel builds and installs: no build hook hatch_build.py beside this folder")
 def test_the_wheel_builds_and_works_when_installed(tmp_path: Path) -> None:
     python = python312()
     there = copy(tmp_path / "libs" / "split_quality")

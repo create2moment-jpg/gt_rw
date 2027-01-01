@@ -88,7 +88,7 @@ class Source:
 @dataclass(frozen=True, slots=True)
 class Expected:
     """One split of the dataset version, measured or not. ``groups``: group -> the values seen in the split, e.g.
-    ``{"time_of_day": ("day", "dusk")}``; empty or missing = not known."""
+    ``{"time_of_day": ("day", "dusk")}``; empty or missing = not known. Kept sorted and without repeats."""
 
     split_id: str
     usage: Usage
@@ -100,6 +100,7 @@ class Expected:
         _check_split(self.split_id, self.usage, self.label_kind)
         require("label_kind" not in self.groups, "label_kind is a field of its own, not one of the groups")
         require(all(_is_text(k) and isinstance(v, tuple) and all(map(_is_text, v)) for k, v in self.groups.items()), "groups must map a name to a list of texts")
+        object.__setattr__(self, "groups", {k: tuple(sorted(set(v))) for k, v in self.groups.items()})
 
     def values(self, group: str) -> tuple[str, ...]:
         """The values of a group without repeats, or ``("unknown",)``."""

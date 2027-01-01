@@ -24,6 +24,6 @@ Later a module can become its own repository or part of another one by copying i
 5. `requirements.txt` holds other packages, `requirements_internal.txt` our own libraries. Empty files stay.
 6. Everything public is exported by `__init__.py`; hosts use nothing else.
 7. Every stored file names its schema and version; readers refuse a newer one.
-8. Keep `test_package.py`: it proves the copy, the imports and the wheel.
+8. Keep `test_package.py`: it proves the copy and the imports. The wheel is NOT PROVEN: there is no build hook and no Python 3.12 with the build tools here, so that test is skipped.
 9. Add the package to `ALLOWED_LIBRARY_IMPORTS`, and its `src` to `search-path` in `pyrefly.toml`.
 10. Add a row to the table above, a README and a CHANGELOG.

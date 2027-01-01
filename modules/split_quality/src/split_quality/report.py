@@ -18,8 +18,9 @@ TRY_MIN_CHECKED = 50  # for the limit tables, when no rule of the policy names a
 NAMES = {"train": "TRAIN", "val": "VALIDATION (only reported, never filtered)"}
 NOTE = """How to read this
 - "worst 20%": share of all faults that lies in the worst 20% of the splits, then the share expected if all splits were equally good.
-- "piles up": at least 10 points more than chance. Only then can leaving out splits help. "spread evenly": correct or ignore single labels instead.
-- Faults in one track come together, so chance is a little too low here. Read a small gap as "spread evenly".
+- "piles up": clearly more than chance, by at least 10 points and 3 standard deviations. It can mean bad splits, or one bad track per split that fires many times. Then ignoring the track is enough. Only the cases show which.
+- "spread evenly": no clear difference between the splits. A smaller difference may go unseen.
+- "too few to tell": with these splits and faults, chance alone could hide or make a difference of 10 points.
 - A fault in most splits has a cause of its own: repair how the labels are made.
 - Group tables do not count splits that are not applicable. A split with two values, e.g. day and dusk, counts in both rows.
 - A rule that fires is a suspicion. Look at cases before a limit goes into a policy."""
@@ -42,7 +43,7 @@ def _section(evidence: Evidence, policy: Policy, pairs: Sequence[tuple[Expected,
     splits = [s for s, _ in pairs]
     groups = ["label_kind", *sorted({g for s in splits for g in s.groups})]
     out: dict[str, Any] = {"splits": len(splits), "verdicts": dict(Counter(v.verdict for _, v in pairs)), "review": sum(any(r.action == "review" for r in v.reasons) for _, v in pairs),
-                           "left_out": sum(not v.use for _, v in pairs), "checks": {}, "spread": [], "limits": [], "policy_by_group": []}
+                           "left_out": sum(not v.use for _, v in pairs), "label_kind_unknown": sum(v.has("label_kind_unknown") for _, v in pairs), "checks": {}, "spread": [], "limits": [], "policy_by_group": []}
     for check, info in evidence.checks.items():
         out["checks"][check] = {"version": info.version, **_status(evidence, check, splits)}
         concerned = [s for s in splits if (r := evidence.records.get((s.split_id, check))) is None or r.status != "not_applicable"]
@@ -137,9 +138,9 @@ def next_step(doc: dict[str, Any]) -> str:
     rows = [r for u in doc["usages"].values() for r in u["spread"]]
     piles = sorted({r["count"] for r in rows if r["verdict"] == "piles up"})
     if piles:
-        return f"next: look at 30 cases each of {', '.join(piles)}. If they are real faults, write a policy with a limit; report.txt shows what it would cost."
+        return f"next: look at 30 cases each of {', '.join(piles)}. One bad track per split can cause this too; then ignore the track. Think about a limit only if whole splits are bad; report.txt shows what it would cost."
     if any(r["verdict"] == "spread evenly" for r in rows):
-        return "next: no limit. The faults do not pile up, so leaving out splits does not help; correct or ignore single labels."
+        return "next: nothing here speaks for a limit, the splits do not differ clearly. A smaller difference may go unseen. Look at single labels: correct or ignore them."
     if any(r["verdict"] == "too few to tell" for r in rows):
         return "next: measure more splits; these are too few, or have too few faults, to see where the faults lie."
     return "next: nothing to do, these checks found no faults."
@@ -181,7 +182,8 @@ def text(doc: dict[str, Any]) -> str:
         if u["policy_by_group"]:
             v = u["verdicts"]
             rows = [(f"{r['group']} {r['value']}".strip(), str(r["splits"]), str(r["left_out"]), _percent(r["left_out"], r["splits"])) for r in u["policy_by_group"]]
-            out += ["", f"{NAMES[usage]}: verdicts of the policy", f"  {v.get('keep', 0)} keep, {v.get('leave_out', 0)} leave out, {v.get('cannot_judge', 0)} cannot judge, "
+            unknown = f" ({u['label_kind_unknown']} because the label kind is unknown)" if u["label_kind_unknown"] else ""
+            out += ["", f"{NAMES[usage]}: verdicts of the policy", f"  {v.get('keep', 0)} keep, {v.get('leave_out', 0)} leave out, {v.get('cannot_judge', 0)} cannot judge{unknown}, "
                     f"{v.get('not_applicable', 0)} not applicable; {u['review']} to review", *_table(("group", "splits", "left out", "share"), rows, 1)]
         for t in u["limits"]:
             if not any(t["rows"][0]["left_out"]):

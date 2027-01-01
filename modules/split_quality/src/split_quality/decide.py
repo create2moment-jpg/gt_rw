@@ -25,8 +25,8 @@ class CheckInfo(NamedTuple):
 
 
 class Reason(NamedTuple):
-    """``kind``: fired, too_few, not_measurable, failed or missing. The numbers belong to a rule (fired, too_few);
-    ``why`` to a record without counts. ``action`` is ``report`` for a validation split, which is never left out."""
+    """``kind``: fired, too_few, label_kind_unknown, not_measurable, failed or missing. The numbers belong to a rule (fired,
+    too_few); ``why`` to the other kinds. ``action`` is ``report`` for a validation split, which is never left out."""
 
     kind: str
     check: str
@@ -51,7 +51,7 @@ class SplitVerdict:
 
     @property
     def measured(self) -> bool:
-        return not any(r.count is None for r in self.reasons)
+        return not any(r.kind in ("not_measurable", "failed", "missing") for r in self.reasons)
 
     def line(self) -> str:
         reasons = [{k: v for k, v in r._asdict().items() if v is not None} for r in self.reasons]
@@ -156,12 +156,13 @@ def join(records: Iterable[Measurement], population: Sequence[Expected]) -> Evid
 
 def _judge(split: Expected, evidence: Evidence, policy: Policy) -> SplitVerdict:
     rules = [r for r in policy.rules if r.label_kind in (None, split.label_kind)]
-    checks = sorted({r.check for r in rules}) or list(evidence.checks)
+    unclear = [r for r in policy.rules if r.label_kind and not split.label_kind]  # may concern the split or not
+    checks = sorted({r.check for r in (*rules, *unclear)}) or list(evidence.checks)
     found = {c: evidence.records.get((split.split_id, c)) for c in checks}
     if all(r is not None and r.status == "not_applicable" for r in found.values()):
         return SplitVerdict(split.split_id, split.usage, "not_applicable", True)
     train = split.usage == "train"
-    reasons: list[Reason] = []
+    reasons = [Reason("label_kind_unknown", check, why="label kind unknown") for check in sorted({r.check for r in unclear})]
     for check, record in found.items():
         if record is None:
             reasons.append(Reason("missing", check))
@@ -185,7 +186,7 @@ def _judge(split: Expected, evidence: Evidence, policy: Policy) -> SplitVerdict:
     elif any(r.count is None for r in reasons) or (rules and not judged):
         verdict = "cannot_judge"
     drop = verdict == "leave_out" or (verdict == "cannot_judge" and policy.cannot_judge == "leave_out")
-    return SplitVerdict(split.split_id, split.usage, verdict, not (drop and train and rules), tuple(reasons))
+    return SplitVerdict(split.split_id, split.usage, verdict, not (drop and train and (rules or unclear)), tuple(reasons))
 
 
 def _blocked(evidence: Evidence, policy: Policy, verdicts: Sequence[SplitVerdict]) -> tuple[str, ...]:

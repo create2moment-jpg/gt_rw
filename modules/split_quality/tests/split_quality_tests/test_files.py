@@ -11,6 +11,7 @@ from split_quality import (
     Expected,
     InputError,
     Source,
+    decide,
     load_policy,
     parse_policy,
     read_population,
@@ -76,3 +77,15 @@ def test_an_unclear_policy_is_refused(text: str, words: str) -> None:
 def test_a_valid_policy() -> None:
     p = policy()
     assert (p.mode, p.cannot_judge, p.min_measured, p.rules[0].max_share) == ("select", "keep", 0.9, 0.05)
+
+
+def test_order_and_repeats_of_group_values_change_nothing() -> None:
+    a, b = split(0, time_of_day=("night", "dusk", "night")), split(0, time_of_day=("dusk", "night"))
+    assert a == b and to_line(a) == to_line(b)
+    assert decide([record(a)], [a], load_policy()).digest == decide([record(b)], [b], load_policy()).digest
+
+
+def test_a_policy_with_a_byte_order_mark_is_read(tmp_path: Path) -> None:
+    file = tmp_path / "p.toml"
+    file.write_text(SELECT + RULE, encoding="utf-8-sig")
+    assert load_policy(file) == policy()

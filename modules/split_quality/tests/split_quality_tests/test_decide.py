@@ -48,7 +48,19 @@ def test_a_rule_can_be_limited_to_one_kind_of_labels() -> None:
     auto = RULE + 'label_kind = "auto"\n'
     assert one(500, rules=auto, kind="auto") == ("leave_out", False)
     assert one(500, rules=auto, kind="manual") == ("keep", True)
-    assert one(500, rules=auto, kind=None) == ("keep", True)
+
+
+def test_an_unknown_label_kind_does_not_pass_a_limited_rule_by() -> None:
+    auto = RULE + 'label_kind = "auto"\n'
+    s, others = split(0, kind=None), [split(i) for i in range(1, 200)]
+    records = [record(s, 500), *map(record, others)]
+    for choice, use in (("keep", True), ("leave_out", False)):
+        d = decide(records, [s, *others], policy(auto, SELECT.replace('"keep"', f'"{choice}"').replace("0.9", "1.0")))
+        v = d.verdicts[0]
+        assert (v.verdict, v.use, [r.why for r in v.reasons]) == ("cannot_judge", use, ["label kind unknown"]) and v.measured and d.has_list
+    assert one(500, rules=RULE, kind=None) == ("leave_out", False)
+    assert one(500, rules=RULE + auto, kind=None) == ("leave_out", False)
+    assert one(0, rules=RULE + auto, kind=None) == ("cannot_judge", True)
 
 
 @pytest.mark.parametrize("what", ["failed", "not_measurable", "missing"])
