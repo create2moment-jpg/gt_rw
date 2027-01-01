@@ -108,6 +108,15 @@ export function onlyOf(picked, frame) {
 /** The event of an object to go to: the one of this frame, else the next, else its first. @param {Picked} picked @param {Track} o @param {number} frame */
 export const eventOf = (picked, o, frame) => o.events.find((n) => picked.events[n].frame >= frame) ?? o.events[0];
 
+/**
+ * The models for the analysis over all sequences, which compares two at most: with "A has it, B does not" these two, A first; else the first two shown.
+ * @param {number} n shown models @param {Wish[]} wishes of them @returns {number[]} one or two places in the order of the shown models
+ */
+export function pairOf(n, wishes) {
+  const at = (/** @type {Wish} */ w) => Array.from({ length: n }, (_, i) => i).filter((i) => wishes[i] === w);
+  return [...at('has'), ...at('not'), ...at(undefined)].slice(0, 2);
+}
+
 /** The filter in words. @param {Want} want @param {Group} group @param {string[]} names of the shown models in order @returns {string} '' without a filter */
 export function wantWords(want, group, names) {
   const of = (/** @type {'has' | 'not'} */ w) => [want.gt === w ? 'GT' : '', ...names.filter((_, n) => want.layers[n] === w)].filter(Boolean), has = of('has'), not = of('not');

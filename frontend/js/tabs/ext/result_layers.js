@@ -15,11 +15,12 @@ import { palette, withAlpha } from '../../core/colors.js';
 import { settings } from '../../core/settings.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { SensorStateApi } from './sensor_state_api.js';
+import { TAB_IDS } from '../registry.js';
 import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
 import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, notJudgedWords, onlyWhy, pairFacts, popcount, rangeOutline, rangeWords, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks, gtInk } from './result_layers_draw.js';
-import { createFound, eventOf, objectsOf, onlyOf, pickObjects, shortNames, totalOf, wantWords } from './result_layers_filter.js';
+import { createFound, eventOf, objectsOf, onlyOf, pickObjects, shortNames, pairOf, totalOf, wantWords } from './result_layers_filter.js';
 import { createSubclassFix, isSubclass } from './subclass_fix.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
@@ -124,6 +125,11 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     gtLook: (name) => settings.put({ 'appearance.gt_color': name }).then(changed, (/** @type {any} */ err) => ctx.bus.emit('toast', { kind: 'error', message: errorText(err) })),
     scope: (v) => { st.scope = v; panel.renderTable(); },
     recording: () => key,
+    pair: () => (TAB_IDS.includes('cohorts') && !settings.get('ui.single_tab', '') && set && !set.labelFree ? pairOf(bitsOf(mask()).length, wishes().layers).map((n) => bitsOf(mask())[n]) : []),
+    analyse: async () => {
+      const [a, b] = panel.o.pair().map((i) => /** @type {any} */ (set).layers[i].id);
+      if (a) (await import('../scorecard_go.js')).openCohorts(ctx, { a, b: b || null, mode: 'weak', weakTab: b ? 'changed' : '', distance: st.distance });
+    },
     compare: (k, ids) => { wanted = ids; stale = true; if (k === key) load(true); else ss.openRecording(k); },
     reload: () => { stale = true; load(true); },
     jump: (l) => { if (set) goToLabel(l); },

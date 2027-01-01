@@ -240,7 +240,8 @@ export class LayersPanel {
 
   renderTable() {
     const { st } = this.o, e = this.o.env(), theme = document.documentElement.dataset.theme;
-    const now = [e.set, e.ev, e.mask, st.scope, theme, this.why, e.infos.map((i) => [i.title, i.slot, i.draw, i.role]).join()];
+    const pair = this.o.pair().map((i) => ({ no: e.infos.findIndex((x) => x.id === e.set.layers[i].id) + 1, name: e.set.layers[i].name }));
+    const now = [e.set, e.ev, e.mask, st.scope, theme, this.why, pair.map((p) => p.no).join(), e.infos.map((i) => [i.title, i.slot, i.draw, i.role]).join()];
     if (now.every((v, i) => v === this.tableNow[i])) return;                 // counting goes through every box of the recording
     this.tableNow = now;
     this.scores = new Map();
@@ -273,7 +274,9 @@ export class LayersPanel {
       several ? h('div', { class: 'rl-base' }, h('span', null, base), h('span', { class: 'spacer' }), segmented([{ value: 'common', label: 'Common', title: 'Only the frames, the range and the classes every shown model covers. One model with a short range leaves fewer labels for all' }, { value: 'own', label: 'Own', title: 'Every model on what it covers itself' }], scope, (v) => this.o.scope(/** @type {any} */ (v)), 'Which frames and labels count')) : null,
       unlike ? h('p', { class: 'rl-ground' }, unlike) : null,
       lines.length ? h('button', { class: 'rl-link', type: 'button', 'aria-expanded': String(this.why), onclick: () => { this.why = !this.why; this.renderTable(); } }, this.why ? 'Hide what was left out' : 'What was left out?') : null,
-      ...(this.why ? lines : []).map((l) => h('p', { class: 'rl-ground' }, l))].filter((x) => !!x), `${several}|${!!unlike}|${this.why}|${lines.length}`);
+      ...(this.why ? lines : []).map((l) => h('p', { class: 'rl-ground' }, l)),
+      pair.length ? h('button', { class: 'btn btn-sm rl-analyse', type: 'button', title: `${pair.map((p) => `${p.no}  ${p.name}`).join('\n')}\nOpens Weak spots & queries over all sequences, with the score limits the models were matched with.${popcount(e.mask) > 2 ? ' It compares two models at a time: tick one and press "not" on the other above the views to choose them.' : ''}`,
+        onclick: () => this.o.analyse() }, pair.length > 1 ? `Analyse ${pair[0].no} and ${pair[1].no} in all sequences` : 'Weak spots in all sequences') : null].filter((x) => !!x), `${several}|${!!unlike}|${this.why}|${lines.length}|${pair.length}`);
   }
 
   // ------------------------------------------------------------------ the selected object

@@ -38,6 +38,7 @@ export function injectResultLayersStyles() {
 .rl-empty[hidden] { display: none; }
 .rl-empty:hover { text-decoration: underline; }
 .rl-words { color: var(--text-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rl-analyse { width: 100%; margin-top: 8px; }
 .rl-words b { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .rl-who, .rl-tick::after { transition: none; } }
 @media (forced-colors: active) { .rl-who.has .rl-tick { background: Highlight; forced-color-adjust: none; } .rl-who.not .rl-who-not { border: 2px solid Highlight; } }

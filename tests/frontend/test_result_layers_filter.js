@@ -38,6 +38,9 @@ export async function register(base) {
       expect(C.groupCounts(all)).toEqual({ all: 1, some: 1, none: 2 });
       expect([n(undefined, undefined, undefined, 'all'), n(undefined, undefined, undefined, 'some'), n(undefined, undefined, undefined, 'none')]).toEqual([1, 1, 2]);
     });
+    it('the two models for the analysis: who has it against who has not, else the first two', () => {
+      expect([C.pairOf(1, []), C.pairOf(2, []), C.pairOf(3, ['not', undefined, 'has']), C.pairOf(4, [undefined, undefined, 'not', undefined])]).toEqual([[0], [0, 1], [2, 0], [2, 0]]);
+    });
     it('the total it chooses from: labelled objects, false boxes or both, each object once', () => {
       const t = (/** @type {any} */ gt, group = '') => C.totalOf(all, { gt, layers: ['has', undefined] }, group);
       const keys = (/** @type {(e: any) => boolean} */ ok) => new Set(all.events.filter(ok).map((/** @type {any} */ e) => e.obj)).size;
@@ -81,8 +84,8 @@ export async function register(base) {
     it('one line per model with its numbers; they change while a slider is held, and the slider stays', () => {
       const infos = [...INFOS.map((i, k) => ({ ...i, slot: k, line: 'solid', score_floor: 0.1, limits: {} })), { id: 'C', name: 'C', family: 'fc', slot: 2, line: 'solid', score_floor: 0.1, limits: {}, release_score: 0.5 }];
       const st = { on: false, shown: { fa: true, fb: true, fc: true }, limits: /** @type {Record<string, number>} */ ({}), solo: '', distance: 2, scope: 'own' };
-      let now = ev;
-      const p = new P.LayersPanel(/** @type {any} */ ({ st, color: () => '#f00', line: () => 'solid', base: '', gtShown: () => true, recording: () => 'r', together: () => [],
+      let now = ev, asked = 0;
+      const p = new P.LayersPanel(/** @type {any} */ ({ st, color: () => '#f00', line: () => 'solid', base: '', gtShown: () => true, recording: () => 'r', pair: () => [0, 1], analyse: () => { asked++; }, together: () => [],
         env: () => ({ infos, all: infos, absent: 0, set, ev: now, mask: 3, frame: 0, solo: -1, state: 'ready', message: '', sel: null, rec: null, labelBox: () => null }),
         limit: (/** @type {string} */ k, /** @type {number} */ v) => { st.limits[k] = v; now = L.evaluate(set, [v, 0.5]); p.renderTable(); } }));
       try {
@@ -99,6 +102,9 @@ export async function register(base) {
         expect([p.rowOf('A').querySelector('input[type=range]') === slider, p.rowOf('A').querySelector('.rl-tag').textContent]).toEqual([true, '≥ 0.85']);
         p.renderList();
         expect(line('A').slice(1)).toEqual(['2', '0']);
+        const go = p.table.querySelector('.rl-analyse');
+        go.click();
+        expect([go.textContent, asked]).toEqual(['Analyse 1 and 2 in all sequences', 1]);
       } finally { p.destroy(); }
     });
   });
