@@ -36,6 +36,20 @@ export async function register(base) {
     });
   });
 
+  describe('update.isBack', () => {
+    const server = (/** @type {Record<string, any>} */ o) => async (/** @type {any} */ url, /** @type {any} */ init) => {
+      if (o.hangs === url) return new Promise((_, no) => init.signal.addEventListener('abort', () => no(new Error('timeout'))));
+      return { ok: o.missing !== url, json: async () => ({ code: { started: o.started ?? 2 } }), text: async () => '' };
+    };
+    it('only when the new server answers and sends the page; a silent one is not waited for without end', async () => {
+      expect(await U.isBack(1, server({}), 50)).toBe(true);
+      expect(await U.isBack(2, server({}), 50)).toBe(false);                                  // still the old one
+      expect(await U.isBack(1, server({ hangs: '/api/health' }), 50)).toBe(false);
+      expect(await U.isBack(1, server({ hangs: '/static/css/base.css' }), 50)).toBe(false);
+      expect(await U.isBack(1, server({ missing: '/static/js/main.js' }), 50)).toBe(false);
+    });
+  });
+
   describe('update.page', () => {
     it('one click updates, restarts and reloads; a version that does not start leaves the workbench as it is', async () => {
       const P = await import(base + 'js/tabs/settings_update.js'), calls = /** @type {string[]} */ ([]), pane = document.createElement('div'), keep = localStorage.getItem('gtwb.update.restart');

@@ -7,6 +7,53 @@
   <!-- Served by the backend: page at "/", assets under "/static/". A static <base> (not a script)
        so the browser's preload scanner resolves asset URLs correctly on the first request. -->
   <base href="/static/">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <!-- Start screen: the page is never empty. It needs no other file, and the style sheets come after it: a browser draws nothing that
+       stands below a style sheet it still waits for. js/main.js calls gtwbStarted() to remove it. -->
+  <div id="start" role="status" style="position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:#1c1c1e;color:#f2f2f7;font:15px/1.5 system-ui,sans-serif">
+    <div style="max-width:30em;padding:24px;text-align:center">
+      <div id="start-title" style="font-size:19px;font-weight:600">Starting the workbench…</div>
+      <div id="start-text" style="margin-top:8px;color:#aeaeb2"></div>
+      <button id="start-again" type="button" hidden style="margin-top:16px;padding:7px 16px;border:0;border-radius:8px;background:#0a84ff;color:#fff;font:inherit;cursor:pointer" onclick="location.reload()">Try again</button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var SLOW_MS = 5000, LIMIT_MS = 4000, KEY = 'gtwb.start.again';
+      var t0 = Date.now(), failed = '', unstyled = false, silent = false;
+      function el(id) { return document.getElementById(id); }
+      function say(title, text) { if (!el('start')) return; el('start-title').textContent = title; el('start-text').textContent = text; el('start-again').hidden = false; }
+      function tries() { try { return Number(sessionStorage.getItem(KEY) || 0); } catch (e) { return 9; } }
+      function again() { try { sessionStorage.setItem(KEY, String(tries() + 1)); } catch (e) { return; } location.reload(); }
+      addEventListener('error', function (e) {        // a file that did not come, or a script that does not run
+        if (failed || !el('start')) return;
+        var x = e.target;
+        unstyled = !!x && x.tagName === 'LINK';
+        failed = x && x !== window ? String(x.src || x.href || 'a file').replace(location.origin, '') : String(e.message || 'an error in a script');
+      }, true);
+      window.gtwbStarted = function () { if (!unstyled && el('start')) el('start').remove(); };   // without its styles the page is of no use
+      function look() {
+        if (!el('start')) { try { sessionStorage.removeItem(KEY); } catch (e) { /* only a counter */ } return; }
+        if (!failed && Date.now() - t0 < SLOW_MS) { setTimeout(look, 500); return; }
+        var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, LIMIT_MS);
+        fetch('/api/health', { cache: 'no-store', signal: stop.signal }).then(function (r) { return r.ok; }, function () { return false; }).then(function (ok) {
+          clearTimeout(timer);
+          if (!el('start')) return look();
+          if (!ok) {
+            silent = true;
+            say('The workbench does not answer', 'Nothing answers at ' + location.host + '. After an update this can take a minute; the page opens by itself as soon as it answers. Longer than that: look at the terminal the workbench runs in. Its last lines say why, or name another address.');
+          } else if (silent) return location.reload();      // it is back
+          else if (failed && tries() < 2) return again();
+          else if (failed) say('The page did not load completely', 'The workbench answers, but this did not load: ' + failed);
+          else say('Still loading…', 'The workbench answers, but slowly. It may be reading the recordings after a restart.');
+          setTimeout(look, 2000);
+        });
+      }
+      look();
+    })();
+  </script>
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/layout.css">
@@ -14,9 +61,6 @@
   <link rel="stylesheet" href="css/tabs.css">
   <link rel="stylesheet" href="css/mac.css">
   <link rel="stylesheet" href="css/layouts.css">
-  <script type="module" src="js/main.js"></script>
-</head>
-<body>
   <button class="skip-link" type="button" onclick="document.getElementById('workspace').focus()">Skip to workspace</button>
   <div class="app">
     <header id="topbar" class="topbar" role="banner"></header>

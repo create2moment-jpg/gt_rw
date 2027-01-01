@@ -135,6 +135,7 @@ async function boot() {
 
   const workspace = $('workspace');
   workspace.append(loading('Connecting to the backend…'));
+  /** @type {any} */ (window).gtwbStarted?.();   // the start screen of index.html goes
   await client.init({
     forceMock,
     createMock: async () => new (await import('./api/mock.js')).MockBackend({ profile: mockProfile }),

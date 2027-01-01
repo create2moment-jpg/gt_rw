@@ -77,6 +77,20 @@ export function restartedText(st, box = sessionStorage) {
   } catch { return ''; }
 }
 
+/**
+ * Is the restarted server there, with everything the page needs first? Every question has a time limit: a server that takes the connection and
+ * says nothing must count as "not yet". @param {number | null} started start time of the old server @param {typeof fetch} [get] @param {number} [limitMs]
+ */
+export async function isBack(started, get = (...a) => fetch(...a), limitMs = 5000) {
+  const ask = (/** @type {string} */ url) => get(url, { cache: 'no-store', signal: AbortSignal.timeout(limitMs) });
+  try {
+    const r = await ask('/api/health'), hl = r.ok ? await r.json() : null;
+    if (!hl || !hl.code || hl.code.started === started) return false;
+    for (const url of ['/', '/static/js/main.js', '/static/css/base.css']) { const f = await ask(url); if (!f.ok) return false; await f.text(); }
+    return true;
+  } catch { return false; }
+}
+
 /** "3 min ago" style text. @param {number | string | null | undefined} t seconds (epoch) or ISO date @param {number} [now] ms */
 export function ago(t, now = Date.now()) {
   if (t === null || t === undefined || t === '') return 'never';

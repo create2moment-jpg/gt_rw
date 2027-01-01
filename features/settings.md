@@ -28,6 +28,8 @@ edits aside" pulls with `--autostash`), **Update now** (`commands/05_update.sh` 
 and **Restart workbench**. With **Restart and reload the workbench after an update** ticked (the default, remembered in
 the browser) the button is **Update and restart** and does all of it: update, restart, reload. Before a restart the
 version on disk is started once as a check; when it does not start, the running workbench stays and the page says why.
+The page reloads only when the new server answers and sends its files; until then it says what it waits for, and so does the start screen of
+every page (`frontend/index.html`), which opens the workbench by itself when it is back. A server that shows no sign of life for 60 s writes what it was doing to its terminal.
 The restart stops the helper processes of the server and keeps its port; runs in Run Control keep going. An **Update · N** badge (or **Restart**) in the top bar of every tab leads here. Backend: `ext/update.py`
 (`/api/x/update/status|run|restart`); starting needs Linux and a loopback-bound workbench, like Run Control.
 

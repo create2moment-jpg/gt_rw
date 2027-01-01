@@ -103,6 +103,16 @@ def default_sampler() -> dict:
     return out
 
 
+FROZEN_S = 60.0
+
+
+def expect_life(seconds: float = FROZEN_S) -> None:
+    """Unless this is called again within ``seconds``, what every thread is doing is written to the terminal. The timer runs outside the interpreter, so it
+    also works when one thread keeps all others (this watchdog and every request) from running: then nothing else could say why nobody gets an answer."""
+    with contextlib.suppress(Exception):     # no real stderr (tests, a service without one)
+        faulthandler.dump_traceback_later(seconds, file=sys.stderr)
+
+
 class Guard:
     def __init__(self, cfg: dict | None = None, *, sampler: Callable[[], dict] | None = None,
                  clock: Callable[[], float] = time.monotonic, registry: Any = None, budget_bytes: Callable[[], int]
@@ -610,11 +620,16 @@ class Guard:
 
     def _loop(self) -> None:
         iv = float(self.cfg["interval_s"])
+        armed = 0.0
         while not self._stop.wait(iv):
+            if time.monotonic() - armed > FROZEN_S / 6:
+                armed = time.monotonic()
+                expect_life()
             try:
                 self.tick()
             except Exception:   # the watchdog never dies
                 self.counts["tick_errors"] += 1
+        faulthandler.cancel_dump_traceback_later()
 
 
 def _gb(b: float | None) -> str:

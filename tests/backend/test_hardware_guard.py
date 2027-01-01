@@ -6,11 +6,14 @@ from __future__ import annotations
 import gc
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 from gtdebug_backend import guard as G
@@ -754,3 +757,13 @@ def test_sequence_aggregate_memory_does_not_scale_with_frames():
         registry.set_budget(old / MB)
     assert peaks[450] < 32 * MB, peaks
     assert peaks[450] < 2.5 * peaks[60], peaks
+
+
+def test_a_server_that_freezes_completely_says_where():
+    """One thread that never lets another run: no watchdog and no request can report it, the timer outside the interpreter does."""
+    code = ("import sys, time; sys.path.insert(0, sys.argv[1])\n"
+            "from gtdebug_backend.guard import core\n"
+            "def reads_forever():\n    t = time.monotonic()\n    while time.monotonic() - t < 2: pass\n"
+            "core.expect_life(0.5); sys.setswitchinterval(100); reads_forever()\n")
+    r = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(Path(__file__).resolve().parents[2] / "backend")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "reads_forever" in r.stderr

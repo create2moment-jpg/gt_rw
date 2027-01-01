@@ -182,12 +182,11 @@ async function restart(ctx, rerender) {
   const started = S.st && S.st.running ? S.st.running.started : null;
   const t0 = Date.now();
   const wait = async () => {
-    try {
-      const r = await fetch('/api/health', { cache: 'no-store' });
-      const hl = r.ok ? await r.json() : null;
-      if (hl && hl.code && hl.code.started !== started) { U.noteRestart(from); reload(); return; }
-    } catch { /* still restarting */ }
-    if (Date.now() - t0 > 120000) { S.restarting = false; S.err = 'The workbench did not come back within 2 minutes: look at its terminal / tmux window.'; rerender(); return; }
+    if (await U.isBack(started)) { U.noteRestart(from); reload(); return; }
+    if (Date.now() - t0 > 120000 && !S.err) {
+      S.err = `The workbench has not answered at ${location.host} for 2 minutes. The last lines in its terminal / tmux window say why, or name another address. This page goes on trying and reloads by itself.`;
+      rerender();
+    }
     setTimeout(wait, 1000);
   };
   setTimeout(wait, 1500);
