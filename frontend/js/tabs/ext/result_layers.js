@@ -300,7 +300,13 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   /** @param {CanvasRenderingContext2D} c @param {any} bv */
   function drawBev(c, bv) { if (drawn) drawMarks(c, drawn.marks, bevOutline(bv), bv.width, bv.height, { bg: palette().bg, theme: theme() }); }
   /** @param {CanvasRenderingContext2D} c @param {any} view @param {(p: number[]) => [number, number] | null} project */
-  function drawView(c, view, project) { if (drawn) drawMarks(c, drawn.marks, boxOutline(project), view.width, view.height, { bg: palette().bg, theme: theme() }); }
+  function drawView(c, view, project) {
+    if (!drawn) return;
+    const k = Math.min(1, Math.max(0.6, view.width / 320));               // a small picture gets small marks: they would cover the objects
+    c.scale(k, k);
+    drawMarks(c, drawn.marks, boxOutline((p) => { const q = project(p); return q && [q[0] / k, q[1] / k]; }), view.width / k, view.height / k, { bg: palette().bg, theme: theme() });
+    c.scale(1 / k, 1 / k);
+  }
 
   /** A click in a view. @param {any} p @returns {boolean} whether it was one of these boxes */
   function pick(p) {

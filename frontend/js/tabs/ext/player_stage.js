@@ -7,6 +7,9 @@
 import { h } from '../../core/util.js';
 import { createPanes, paneSizes } from './player_panes.js';
 import { FC1_VIEWS, isFc1View } from '../../components/cameraDock_logic.js';
+import { hasSurround, ringShape, surroundLayout, tvRole } from '../surround_logic.js';
+
+const AROUND_KEY = 'gtwb.player.around';
 
 /**
  * @typedef {Object} StageEnv set once the views exist (`wire`)
@@ -23,7 +26,28 @@ import { FC1_VIEWS, isFc1View } from '../../components/cameraDock_logic.js';
 export function createStage({ ctx, ts, inspector, below }) {
   /** @type {StageEnv} */
   let env = /** @type {any} */ (null);
-  const cam = h('div', { class: 'stage-cam', hidden: true });
+  const ring = h('div', { class: 'stage-ring', hidden: true });
+  const cam = h('div', { class: 'stage-cam', hidden: true }, ring);
+  /** All around: the surround cameras at their sides, the front camera (or the chosen crop of it) in the middle. */
+  let around = false;
+  try { around = localStorage.getItem(AROUND_KEY) === 'on'; } catch { /* private window */ }
+  let middle = 'fc1';
+  const frameCams = () => { const b = env.bundle(); return (b && b.frame.cameras) || []; };
+  /** The ring of this frame, null while one camera is shown. */
+  function ringNow() {
+    const list = frameCams();
+    if (!around || !hasSurround(list)) return null;
+    const mid = list.some((/** @type {any} */ c) => c.id === middle) ? middle : 'fc1';
+    return surroundLayout(list.filter((/** @type {any} */ c) => tvRole(c.id) !== null || c.id === mid), 'ring');
+  }
+  /** One camera (an id or auto), or all around. @param {string} id */
+  function pick(id) {
+    const on = id === 'around' || (around && isFc1View(id)) || (around && id === 'full');
+    if (on && id !== 'around') middle = id === 'full' ? 'fc1' : id;
+    if (!on) env.ss.setCamera(id === 'full' ? 'fc1' : id);
+    if (on !== around) { around = on; try { localStorage.setItem(AROUND_KEY, on ? 'on' : 'off'); } catch { /* kept while the tab is open */ } }
+    env.refreshViews();
+  }
   const box = /** @type {HTMLDetailsElement} */ (h('details', { class: 'ss-sidebox plain', open: true, ontoggle: () => { if (stage.on) { ts.sideOpen = box.open; if (box.open) env.loadSide(); } } },
     h('summary', null, 'Sensor statistics and hints'), inspector));
   const side = h('div', { class: 'player-side' }, box);
@@ -47,7 +71,7 @@ export function createStage({ ctx, ts, inspector, below }) {
     const c = ((b && b.frame.cameras) || []).find((/** @type {any} */ x) => x.id === stage.camId);
     const own = views === main;                                              // else the facts have the divider of the layout
     const stacked = !main.classList.contains('one-view');                    // one view alone stands beside the camera
-    const px = paneSizes({ width: own ? main.clientWidth : views.clientWidth - 4, height: H, aspect: c ? shape || c.image_size[0] / c.image_size[1] : null, stacked, sideWidth: own ? 340 : null }, panes.shares);
+    const px = paneSizes({ width: own ? main.clientWidth : views.clientWidth - 4, height: H, aspect: c ? shape || c.image_size[0] / c.image_size[1] : null, stacked, sideWidth: own ? 340 : null, tall: !!ringNow() }, panes.shares);
     const put = (/** @type {string} */ name, /** @type {number | null} */ v) => (v === null ? views.style.removeProperty(name) : views.style.setProperty(name, `${v}px`));
     put('--stage-cam', px.cam);
     put('--stage-side', px.side);
@@ -111,7 +135,10 @@ export function createStage({ ctx, ts, inspector, below }) {
     belowOff: () => stage.on && (!more.open || playing()),
     sideOff: () => stage.on && (!box.open || playing()),
     /** Whether a camera is drawn at all: one on the stage, the others only while the section below is open. @param {string} id */
-    camShown: (id) => !stage.on || more.open || id === stage.camId,
+    camShown: (id) => !stage.on || more.open || id === stage.camId || !!ringNow()?.cells.some((c) => c.id === id),
+
+    /** The focus button of a camera: out of the ring to this camera alone, and back. @param {string} id */
+    focus(id) { pick(ringNow() || !hasSurround(frameCams()) ? id : 'around'); },
 
     /** Range of the bird's-eye view: tall and narrow, the road ahead and what is right behind. */
     extent() {
@@ -130,31 +157,41 @@ export function createStage({ ctx, ts, inspector, below }) {
 
     /** The chosen camera above the 3D view with a switch for the others; the rest is an even grid in `grid`. @param {any[]} cams @param {HTMLElement} grid */
     placeCams(cams, grid) {
-      const b = env.bundle(), list = (b && b.frame.cameras) || [];
+      const list = frameCams(), now = ringNow();
+      ring.hidden = !now;
       grid.classList.remove('hero-layout', 'free-layout', 'focused');
       grid.style.gridTemplateColumns = '';
+      const aspect = (/** @type {string | null} */ id) => {
+        const cv = cams[list.findIndex((/** @type {any} */ c) => c.id === id)], s = cv && cv.cam && cv.cam.image_size;
+        return s ? s[0] / s[1] : null;
+      };
+      const form = now && ringShape(now, aspect), wide = form ? form.aspect : aspect(stage.camId);
+      if (form) ring.style.gridTemplateColumns = form.columns.map((x) => `minmax(0, ${x.toFixed(3)}fr)`).join(' ');
+      if (wide && shape !== wide) { shape = wide; size(); }
       cams.forEach((cv, k) => {
-        const to = list[k] && list[k].id === stage.camId ? cam : grid;
-        const at = to === cam && cv.cam ? cv.cam.image_size : null;
-        if (at && shape !== at[0] / at[1]) { shape = at[0] / at[1]; size(); }
+        const id = list[k] && list[k].id, cell = now && now.cells.find((c) => c.id === id);
+        const to = cell ? ring : !now && id === stage.camId ? cam : grid;
         if (cv.root.parentNode !== to) to.append(cv.root);
         cv.root.hidden = false;
         cv.root.classList.remove('cam-hero');
-        Object.assign(cv.root.style, { width: '', order: '', gridColumn: '', gridRow: '' });
+        Object.assign(cv.root.style, { width: '', order: '', gridColumn: cell ? String(cell.col) : '', gridRow: cell ? String(cell.row) : '' });
+        cv.root.style.setProperty('--ring-share', cell && form ? `${((form.share.get(id) ?? 1) * 100).toFixed(1)}%` : '100%');
+        if (cell) cv.root.dataset.side = cell.role === 'center' ? String(id).replace(/_/g, ' ') : cell.role; else delete cv.root.dataset.side;
       });
-      const judged = env.ss.judged(), auto = env.ss.camera() === 'auto';
+      const judged = env.ss.judged(), auto = !now && env.ss.camera() === 'auto';
+      const shown = now ? now.cells.find((c) => c.role === 'center')?.id ?? '' : String(stage.camId);
       const views = list.some((/** @type {any} */ c) => c.id === 'fc1') && list.some((/** @type {any} */ c) => isFc1View(c.id));
-      const sig = `${list.map((/** @type {any} */ c) => c.id)}|${stage.camId}|${auto}`;
+      const sig = `${list.map((/** @type {any} */ c) => c.id)}|${shown}|${auto}|${!!now}`;
       if (cam.dataset.sig === sig) return;
       cam.dataset.sig = sig;
       cam.querySelector('.stage-cams')?.remove();
-      const pick = (/** @type {string} */ id) => { env.ss.setCamera(id); env.refreshViews(); };
       cam.append(h('div', { class: 'stage-cams', role: 'group', 'aria-label': 'Camera' },
         h('button', { type: 'button', class: auto ? 'on' : '', 'aria-pressed': String(auto), title: 'The camera that sees the selected object best', onclick: () => pick('auto') }, 'auto'),
-        list.filter((/** @type {any} */ c) => !(views && isFc1View(c.id))).map((/** @type {any} */ c) => h('button', { type: 'button', class: `${c.id === stage.camId || (views && c.id === 'fc1' && isFc1View(String(stage.camId))) ? 'on' : ''}${auto && c.id === stage.camId ? ' auto' : ''}`, 'aria-pressed': String(c.id === stage.camId),
+        hasSurround(list) ? h('button', { type: 'button', class: now ? 'on' : '', 'aria-pressed': String(!!now), title: 'All around: front above, left and right at the sides, rear below, fc1 in the middle. The button ⤢ on a picture shows that camera alone', onclick: () => pick('around') }, 'all around') : null,
+        list.filter((/** @type {any} */ c) => !now && !(views && isFc1View(c.id))).map((/** @type {any} */ c) => h('button', { type: 'button', class: `${!now && (c.id === shown || (views && c.id === 'fc1' && isFc1View(shown))) ? 'on' : ''}${auto && c.id === stage.camId ? ' auto' : ''}`, 'aria-pressed': String(!now && c.id === shown),
           title: judged.length && !judged.includes(c.id) ? `${c.id}: the stored visibility was judged for ${judged.join(', ')}, not for this camera` : c.id, onclick: () => pick(c.id) }, String(c.id).replace(/_/g, ' '))),
-        views && (stage.camId === 'fc1' || isFc1View(String(stage.camId))) ? h('span', { class: 'stage-fc1', role: 'group', 'aria-label': 'View of the front camera' }, FC1_VIEWS.filter(([id]) => list.some((/** @type {any} */ c) => c.id === id)).map(([id, t, title]) =>
-          h('button', { type: 'button', class: id === stage.camId ? 'on' : '', 'aria-pressed': String(id === stage.camId), title, onclick: () => pick(id) }, t))) : null));
+        views && (shown === 'fc1' || isFc1View(shown)) ? h('span', { class: 'stage-fc1', role: 'group', 'aria-label': 'View of the front camera' }, FC1_VIEWS.filter(([id]) => list.some((/** @type {any} */ c) => c.id === id)).map(([id, t, title]) =>
+          h('button', { type: 'button', class: id === shown ? 'on' : '', 'aria-pressed': String(id === shown), title, onclick: () => pick(id === 'fc1' ? 'full' : id) }, t))) : null));
       size();
     },
 

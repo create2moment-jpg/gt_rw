@@ -14,16 +14,17 @@ export const LIMITS = { cam: [0.15, 0.85], row: [0.15, 0.85], side: [0.12, 0.6] 
 /** @typedef {Partial<Record<PaneName, number>>} Shares cam: of the width of the views, row: of their height, side: of the whole width */
 
 /**
- * @param {{width: number, height: number, aspect: number | null, stacked: boolean, sideWidth: number | null}} o width: views and facts together,
- *   or the views alone when the facts have their own divider (`sideWidth` null); `stacked`: the 3D view is under the camera; `sideWidth`: the width of the facts nobody has chosen
+ * @param {{width: number, height: number, aspect: number | null, stacked: boolean, sideWidth: number | null, tall?: boolean}} o width: views and facts together,
+ *   or the views alone when the facts have their own divider (`sideWidth` null); `stacked`: the 3D view is under the camera; `sideWidth`: the width of the facts nobody has chosen;
+ *   `tall`: the picture is several cameras and takes more of the height until somebody moves the divider
  * @param {Shares} s
  * @returns {{side: number | null, cam: number, row: number | null, image: number | null}} pixels; row null: no camera, image: greatest width of the picture
  */
-export function paneSizes({ width, height, aspect, stacked, sideWidth }, s) {
+export function paneSizes({ width, height, aspect, stacked, sideWidth, tall = false }, s) {
   const side = sideWidth === null ? null : Math.round(s.side ? Math.max(220, clamp(s.side, ...LIMITS.side) * width) : sideWidth);
   const views = Math.max(1, width - (side === null ? 0 : side + GAP));
   const both = views - GAP;
-  const own = aspect ? aspect * height * 0.5 : both * 0.6;                                   // the camera takes the width its picture needs
+  const own = aspect ? aspect * height * (tall ? 0.66 : 0.5) : both * 0.6;                                   // the camera takes the width its picture needs
   const cam = Math.round(s.cam ? clamp(s.cam, ...LIMITS.cam) * both : Math.max(320, Math.min(both * 0.68, own)));
   if (!aspect) return { side, cam, row: null, image: null };
   const most = stacked ? clamp(s.row || 0.75, ...LIMITS.row) * height : height;                 // the 3D view keeps a part of the height

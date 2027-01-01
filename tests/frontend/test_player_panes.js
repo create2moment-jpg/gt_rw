@@ -21,6 +21,10 @@ export async function register(base) {
       expect(s.row).toBe(350);
       expect(s.image).toBe(560);
     });
+    it('several cameras take more of the height, until somebody moves the divider', () => {
+      expect(paneSizes({ ...o, tall: true }, {}).row).toBeGreaterThan(paneSizes(o, {}).row);
+      expect(paneSizes({ ...o, tall: true }, { cam: 0.5 }).cam).toBe(paneSizes(o, { cam: 0.5 }).cam);
+    });
     it('one view: no 3D view under the camera, so no limit but the height', () => {
       expect(paneSizes({ ...o, aspect: 0.5, stacked: false }, { row: 0.2 }).row).toBe(640);
     });

@@ -61,6 +61,14 @@ export async function register(base) {
         expect([cell(shuffled, id).row, cell(shuffled, id).col]).toEqual([cell(l, id).row, cell(l, id).col]);
       }
     });
+    it('gives every picture the same height, so the wide one in the middle gets its width', () => {
+      const s = L.ringShape(l, (/** @type {string} */ id) => (id === 'fc1' ? 2 : 1));
+      expect(s.columns.join()).toBe('1,2,1');
+      expect(s.aspect).toBe(4 / 3);
+      expect(s.share.get('tv_front')).toBe(0.5);
+      expect(s.share.get('fc1')).toBe(1);
+      expect(L.ringShape(l, () => null)).toBe(null);
+    });
     it('styles the grid and the cells', () => {
       expect(L.gridStyle(l)).toBe('grid-template-columns: repeat(3, minmax(0, 1fr));');
       expect(L.cellStyle(cell(l, 'tv_rear'))).toBe('grid-row: 3; grid-column: 2 / span 1;');

@@ -405,6 +405,7 @@ export class SensorCamera {
     if (!this.cam) return;
     const [W, H] = this.cam.image_size;
     const full = isMaximized(this.root);
+    if (!full) this.viewport.style.width = '';   // measured below: the width of the window must not stay after maximising
     let w = full ? Math.max(100, window.innerWidth - 16) : Math.max(50, this.viewport.clientWidth || this.root.clientWidth || 300);
     let hh = Math.round((w * H) / W);
     if (full) {                                  // fit the screen: limit by height too

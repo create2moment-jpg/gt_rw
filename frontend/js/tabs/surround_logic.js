@@ -121,6 +121,25 @@ export function cellStyle(c) {
   return `grid-row: ${c.row}; grid-column: ${c.col} / span ${c.colSpan};`;
 }
 
+/**
+ * A ring in which every picture has the same height: the square surround views stay small, the wide one in the middle gets its width.
+ * @param {SurroundLayout} l @param {(id: string) => number | null} aspect width : height of a camera's picture
+ * @returns {{aspect: number, columns: number[], share: Map<string, number>} | null} width : height of the whole, widths of the columns
+ *   (relative), and the part of its column a picture fills; null without a picture
+ */
+export function ringShape(l, aspect) {
+  const columns = new Array(l.cols).fill(0), rows = new Set();
+  for (const c of l.cells) {
+    const a = aspect(c.id);
+    if (!a) continue;
+    columns[c.col - 1] = Math.max(columns[c.col - 1], a);
+    rows.add(c.row);
+  }
+  if (!rows.size) return null;
+  return { aspect: columns.reduce((x, y) => x + y, 0) / rows.size, columns,
+    share: new Map(l.cells.map((c) => [c.id, (aspect(c.id) || columns[c.col - 1] || 1) / (columns[c.col - 1] || 1)])) };
+}
+
 /** One line for the toolbar when surround cameras are missing. @param {SurroundLayout} l */
 export function missingText(l) {
   return l.missing.length ? `no ${l.missing.map((m) => `tv_${m}`).join(', ')} in this frame` : '';

@@ -20,7 +20,7 @@ stored; it computes no fact. What it counts itself (points in the drawn box) is 
 | Legend | counts of this frame; click an entry to show only these objects, click again for all. Grey dotted = unknown: the store could not know the value |
 | Our path | the path we really drove and a band one lane wide. Both are **estimates** (no map, no lane detector); the solid band ends where the recording ends. A newer store extends the path a little: dotted and fading; boxes placed on it are dashed and marked "on the extension" |
 | Quiet points | points in grey by height and none in the image, so that the boxes stand out |
-| Camera | auto = the camera that shows the selected object best. The stored visibility was judged for the cameras named in the tooltip only |
+| Camera | auto = the camera that shows the selected object best. **all around** (data with tv cameras): front above, left and right at the sides, rear below, fc1 or one of its crops in the middle; ⤢ on a picture shows that camera alone, again goes back. The stored visibility was judged for the cameras named in the tooltip only |
 | Click a box | facts card: verdict, the box in front, stored and counted points, the track over the recording (click = jump), every fact by group. Meaning on hover, the reason next to each unknown value |
 | Objects | table of this frame, this recording or **all recordings** (filtered, sorted and paged by the backend). A click selects the object and jumps to its frame, also in another recording |
 | Section below the views | all cameras, statistics, sensor health, boxes table, as before; computed only while it is open and the player is paused |

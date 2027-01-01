@@ -835,6 +835,7 @@ export function mount(root, ctx) {
       for (let k = 0; k < frameCams.length; k++) {
         cams.push(new SensorCamera(camHost, { onPick: (p) => onViewPick(p), boxesFirst: () => ss.active(), decorate: (c, v, project) => rl.drawView(c, v, project), onFocus: (cv) => {
           const id = cv.native && cv.native.id;
+          if (stage.on) { if (id) stage.focus(id); return; }
           ts.camFocus = ts.camFocus === id ? null : id;
           applyCamLayout();
           renderCamBar();

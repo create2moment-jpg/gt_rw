@@ -32,7 +32,7 @@ export function injectSensorStateStyles() {
 .player-stage.one-view .pane-grip-row { display: none; }
 .player-stage > .split-pane > .split-handle { position: relative; background: transparent; }
 .player-stage > .split-pane > .split-handle:hover::after, .player-stage > .split-pane > .split-handle:focus-visible::after, .player-stage > .split-pane.dragging > .split-handle::after { background: var(--accent); }
-.stage-cam .cam:not(.is-maximized) { max-width: var(--stage-image, none); margin-inline: auto; }
+.stage-cam > .cam:not(.is-maximized) { max-width: var(--stage-image, none); margin-inline: auto; }
 .player.stage .player-focus .field { display: none; }
 .player-stage .stage-cam { grid-area: cam; min-width: 0; position: relative; }
 .player-stage .stage-bev { grid-area: bev; }
@@ -47,6 +47,16 @@ export function injectSensorStateStyles() {
 .stage-cam .cam-title-text { display: none; }
 .stage-cam .cam-tools { background: color-mix(in srgb, var(--canvas-bg) 78%, transparent); border-radius: 7px; padding: 2px; }
 .stage-cam .cam-grip { display: none; }
+.stage-ring { display: grid; gap: 4px; align-items: center; max-width: var(--stage-image, none); margin-inline: auto; }
+.stage-ring[hidden] { display: none; }
+.stage-ring .cam { min-width: 0; }
+.stage-ring .cam:not(.is-maximized) { position: relative; width: var(--ring-share, 100%) !important; justify-self: center; }
+.stage-ring .cam:not(.is-maximized)::before { content: attr(data-side); position: absolute; z-index: 2; left: 6px; bottom: 6px; padding: 2px 6px; border-radius: 6px; font: 500 var(--fs-xs)/1.2 var(--font-ui); color: var(--text); background: color-mix(in srgb, var(--canvas-bg) 78%, transparent); pointer-events: none; }
+.stage-ring .cam-tools { opacity: 0; transition: opacity .15s; }
+.stage-ring .cam:hover .cam-tools, .stage-ring .cam:focus-within .cam-tools, .stage-ring .cam.is-maximized .cam-tools { opacity: 1; }
+@media (hover: none) { .stage-ring .cam-tools { opacity: 1; } }
+.stage-ring:not([hidden]) ~ .stage-cams { max-width: 30%; }
+.stage-ring:not([hidden]) ~ .stage-cams .stage-fc1 { flex-wrap: wrap; margin-left: 0; padding-left: 0; border-left: 0; }
 .stage-cams { position: absolute; z-index: 3; left: 8px; top: 8px; display: flex; gap: 2px; background: color-mix(in srgb, var(--canvas-bg) 78%, transparent); border-radius: 8px; padding: 2px; }
 .stage-cams button { border: 0; background: transparent; color: var(--text-dim); font: 500 var(--fs-xs)/1 var(--font-ui); padding: 5px 8px; border-radius: 6px; cursor: pointer; }
 .stage-cams button:hover { color: var(--text); }
