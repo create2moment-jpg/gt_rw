@@ -1,15 +1,30 @@
 # DQ-2: review queue for label suspicions
 
-Status: **plan written 2027-01-01, review running (Fable)**. Owner: "Please proceed with your most valuable suggestions" ([brainstorm](../../brainstorms/2027-01-01_data_loop_features.md), no. 1).
+Status: **plan reviewed 2027-01-01 (Fable): build with changes; being built**. Owner: "Please proceed with your most valuable suggestions" ([brainstorm](../../brainstorms/2027-01-01_data_loop_features.md), no. 1).
 
 ## Register
 | Step | Status |
 |---|---|
 | Plan | done |
-| Review of the plan | running |
-| Build steps 1 to 5 | open |
+| Review of the plan | done, see "Changes after the review" |
+| Steps 1 to 3: draw, store, routes | in progress |
+| Step 5: bar and player hooks | open |
 | Build step 6 | after `split_quality` is pushed (same page) |
-| Steps 7 and 8, push | open |
+| Docs, look in the browser, code review, push: **usable here** | open |
+| Then, each on its own: path view (4), training sample (7) | open |
+
+## Changes after the review: these win over the plan below
+1. **Draw by sequence:** order the sequences by `sha256("draw/1|rule|recording_key")`, take inside each the case with the smallest row hash. First 60. The result reads "label wrong in 42 to 86 % **of the sequences with this suspicion**", and is never multiplied with the number of cases.
+2. **New data in between:** the summary says "30 judged, 5 new cases before this point". *Continue* goes to gaps first. A skip is stored (`skipped`), so a gap is known from a new case.
+3. **`queue` keeps its case list in the plug-in** (few, bounded, keyed by the state of the store). `judge` reads only that; when it is gone: 409, and the page loads the queue again. An answer never waits for a calculation.
+4. **Next case ahead:** measure opening in step 5; loading the next recording ahead belongs to version 1 if the next case takes over 1 s here.
+5. **`openCase` resolves `drawn`, `no_box` or `no_recording`**, each with its own state in the bar. The layer of the models stays as the user has it.
+6. **Words:** buttons *Label wrong* (`w`), *Label fine* (`r`), *Unsure* (`u`). After each answer one line: "Case 7: label wrong. z to undo". The stored verdict is `label_fine`.
+7. **Unclear identity:** rows whose (recording, track number, time) is not unique stay out of the draw and are counted on the page. The tolerance for "label changed" depends on the unit: 0.05 m, 1 degree, 0 frames.
+8. **Cut from version 1:** reviewer setting and disagreement (the field stays, "A"), distance bands, `rates_for_limits` and `rule_evidence` (built with their first user), `GET all`.
+9. **`usage` is `train` only for an exact match without regard to case;** everything else counts as test. Rates are never summed over usages. The sentence beside the rate stays.
+10. **Range only at the end of a block of 30**, or at the end of the draw; before that "12 of 30 judged".
+11. **Path view and training sample follow** after the first usable version.
 
 ## Plan
 **[R]** = read in code, **[A]** = assumption. Nothing was run or changed. `SS/` = modules/sensor_state/src/sensor_state, `BE/` = backend/gtdebug_backend, `FE/` = frontend/js/tabs/ext.
