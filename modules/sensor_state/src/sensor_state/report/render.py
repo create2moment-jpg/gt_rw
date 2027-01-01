@@ -192,6 +192,9 @@ def _numbers(d: Mapping[str, Any]) -> str:
                               [f"<tr><td>{esc(r['title'])}</td>{_counts(kind + '|distance|' + r['name'], r)}"
                                + "".join(_cell(f"{kind}|distance|{r['name']}|{k}", ratio(r[k]["value"])) for k in RATIOS) + "</tr>" for r in b["distance"]]))
             out.append(_p("Distance bands have no interval: the module gives intervals per class only.", "note"))
+        if seen := b.get("detection"):
+            out.append(_p(f"Object found, whatever the class: {ratio(seen['found_share'])} ({seen['found']} of {seen['labels']}). Right class: {ratio(seen['right_class_share'])} of the "
+                          f"found ones ({seen['wrong_class']} found as another class). Recall counts only the ones with the right class."))
         per = b["false_boxes_per_100_frames"]
         ap = (f"Mean AP over {' / '.join(f'{x:g}' for x in b['ap_distances'])} m: {ratio(b['ap_map'])}{_left_out(b)}." if b["ap_map"] is not None
               else f"Mean AP is not available{': ' + b['ap_reason'] if b['ap_reason'] else ''}.")

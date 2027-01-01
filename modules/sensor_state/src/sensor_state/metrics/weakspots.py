@@ -38,7 +38,7 @@ from sensor_state.metrics.engine import range_messages, resolve_match_set
 from sensor_state.metrics.label_kind import kind_in_use
 from sensor_state.metrics.rows import Run, open_runs, pick_set
 from sensor_state.questions import stats
-from sensor_state.questions.eval_range import BOXES_OUTSIDE, NOT_COUNTED
+from sensor_state.questions.eval_range import NOT_COUNTED, boxes_outside
 from sensor_state.store.duckdb_compat import arrow_table
 from sensor_state.store.location import Location
 
@@ -207,6 +207,7 @@ def _pairs(run: Run, rule: str, score: float | None, cut: float, spec: tuple[flo
         f"{_limit_sql(run, score, cut, spec)} AS lim FROM match m LEFT JOIN label_v l ON l.object_key = m.object_key AND l.kind = 'object' "
         f"LEFT JOIN box_v b ON b.prediction_key = m.prediction_key WHERE m.rule_id = {_q(rule)} AND m.result NOT IN {NOT_COUNTED}")
     con = run.con
+    con.execute(f"CREATE OR REPLACE TEMP TABLE ws_outside AS SELECT o.prediction_key FROM {boxes_outside(rule)} o")
     c = repr(float(cut))
     con.execute(f"DELETE FROM ws_pairs WHERE object_key IS NULL AND score < {c}")
     con.execute(f"UPDATE ws_pairs SET prediction_key = NULL, score = NULL WHERE object_key IS NOT NULL AND prediction_key IS NOT NULL AND score < {c}")
@@ -237,7 +238,7 @@ def gather_labels(run: Run, dims: list[Dim], cut: float, only: str | None) -> Po
                 "bool_or(b.class <> l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= 2.0) AS near_class, "
                 "bool_or(b.class = l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= 4.0) AS near_pos "
                 "FROM ws_lab m JOIN label_v l ON l.object_key = m._obj JOIN box_v b ON b.frame_key = m._frame AND b.score >= " + cut_sql +
-                f" AND b.prediction_key NOT IN {BOXES_OUTSIDE} WHERE NOT m._hit AND NOT m._has_box GROUP BY m._obj")
+                " AND b.prediction_key NOT IN (SELECT prediction_key FROM ws_outside) WHERE NOT m._hit AND NOT m._has_box GROUP BY m._obj")
     t = arrow_table(con.sql(
         "SELECT w.*, CASE WHEN _hit THEN '' WHEN _has_box THEN 'score' WHEN y.near_class THEN 'class' WHEN y.near_pos THEN 'position' ELSE 'nothing' END AS _why "
         f"FROM (SELECT * FROM ws_lab {where}) w LEFT JOIN ws_why y ON y.k = w._obj ORDER BY w._obj"))
@@ -686,7 +687,7 @@ def _frames_per_rec(run: Run, recs: Sequence[str]) -> np.ndarray:
 
 def _run_info(r: Run) -> dict[str, Any]:
     return {"index": r.index, "run_name": r.run_name, "run_id": r.run_id, "match_set_id": r.match_set_id, "dataset_version": r.dataset_version,
-            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "evaluation_range": r.ranges.info(r.main_rule())}
+            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "evaluation_range": r.ranges.info(r.main_rule()), "ignore_areas": r.ranges.in_areas(r.main_rule())}
 
 
 def compute(store: str | Location, *, runs: Sequence[str] = (), kind: str = "both", top: int = 10, min_labels: int | None = None, min_recordings: int | None = None,

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "run_name", "run_id", "distances", "areas", "as_project", "own"],
+  "$defs": {
+    "table": {"type": "object", "required": ["match_set_id", "ignore_areas", "score_min", "recordings", "frames", "labels", "classes", "map"],
+      "properties": {
+        "match_set_id": {"type": "string"},
+        "ignore_areas": {"enum": ["out", "off", "boxes", "labels", "boxes_and_labels", null]},
+        "score_min": {"type": "number", "description": "boxes under it take no part"},
+        "recordings": {"type": "integer", "minimum": 0}, "frames": {"type": "integer", "minimum": 0}, "labels": {"type": "integer", "minimum": 0},
+        "classes": {"type": "object", "additionalProperties": {"type": "object", "required": ["labels", "ap"], "properties": {
+          "labels": {"type": "integer", "minimum": 0},
+          "ap": {"type": "object", "description": "match distance in m -> AP; null: no label", "additionalProperties": {"type": ["number", "null"], "minimum": 0, "maximum": 1}}}}},
+        "map": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "mean over the classes with a label and the distances"}}}
+  },
+  "properties": {
+    "schema_version": {"const": "1"}, "kind": {"const": "ap_check"}, "run_name": {"type": ["string", "null"]}, "run_id": {"type": "string"},
+    "distances": {"type": "array", "items": {"type": "number"}},
+    "areas": {"enum": ["off", "boxes", "labels", "boxes_and_labels"], "description": "what the project takes out in ignore areas before it makes the pairs"},
+    "as_project": {"$ref": "#/$defs/table", "description": "counted as the model's own project does it"},
+    "own": {"$ref": "#/$defs/table", "description": "counted as every other number of this tool"}
+  }
+}

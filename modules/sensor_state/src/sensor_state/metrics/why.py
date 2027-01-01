@@ -135,7 +135,7 @@ def _list(c: wc.Classified, list_id: str, limit: int) -> dict[str, Any]:
 # ------------------------------------------------------------------------------------------------------------------------- main
 def _run_info(r: Run) -> dict[str, Any]:
     return {"index": r.index, "run_name": r.run_name, "run_id": r.run_id, "match_set_id": r.match_set_id, "dataset_version": r.dataset_version,
-            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "evaluation_range": r.ranges.info(r.main_rule())}
+            "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "evaluation_range": r.ranges.info(r.main_rule()), "ignore_areas": r.ranges.in_areas(r.main_rule())}
 
 
 def compute(store: str | Location, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str] = (), filters_dirs: Sequence[str] = (),

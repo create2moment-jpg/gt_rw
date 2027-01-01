@@ -57,6 +57,10 @@ def _answer_lines(a: Mapping[str, Any], op: Mapping[str, Any], names: Sequence[s
         out.append(f"errors of {er['hits']} hits: position median {_n(p['median'], 2)} m, 90 % value {_n(p['p90'], 2)} m; heading median "
                    f"{_n(h['median'], 1)} deg, 90 % value {_n(h['p90'], 1)} deg; sideways {_n(er['sideways_share'], 2)}, flipped "
                    f"{_n(er['flipped_share'], 2)} ({er['n_flipped']} of {er['n_with_heading']}); velocity median {_n(v['median'], 2)} m/s")
+    d = a.get("detection")
+    if d:
+        out.append(f"found at all: {_n(d['found_share'], 2)} ({d['found']} of {d['labels']}, whatever the class)   right class: {_n(d['right_class_share'], 2)} of the found ones "
+                   f"({d['wrong_class']} found as another class)")
     w = a["why_missed"]
     if w["missed"]:
         out.append(f"why missed ({w['missed']}): score {w['score']}, class {_n(w['class'])}, position {w['position']}, nothing near {w['nothing']}")

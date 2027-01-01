@@ -30,6 +30,8 @@
           "evaluation_range": {"type": "object", "required": ["state", "text", "match_set", "noted", "source", "to_compare", "labels_outside", "boxes_outside"],
             "description": "known; unknown: labels far away count as missed; match_again: a range was set after this match set was made. match_set: what the numbers follow. source: set for the run after its import, or given with the import. to_compare: match_set_id stands in for the run's own match set, because the other run has a smaller range",
             "properties": {"state": {"enum": ["known", "unknown", "match_again"]}, "text": {"type": ["string", "null"]}, "labels_outside": {"type": "integer"}, "boxes_outside": {"type": "integer"}, "source": {"enum": ["set", "import", null]}, "to_compare": {"type": "boolean"}}},
+          "ignore_areas": {"type": "object", "required": ["left_out", "labels", "boxes"], "description": "left_out false: matched before ignore areas counted nowhere. labels, boxes: how many lie in one",
+            "properties": {"left_out": {"type": "boolean"}, "labels": {"type": "integer"}, "boxes": {"type": "integer"}}},
           "problems": {"type": "array", "items": {"type": "object"}}
         }
       }
@@ -92,6 +94,8 @@
           "edge": {"type": "object"},
           "unknown": {"type": "object"},
           "interval": {"type": "object"},
+          "detection": {"type": ["object", "null"], "required": ["labels", "found", "right_class", "wrong_class", "boxes_on_nothing", "found_share", "right_class_share", "on_object_share"],
+            "description": "found: a shown box is at the object, of its class (right_class) or of another one (wrong_class). found_share = found / labels, right_class_share = right_class / found, on_object_share = found / (found + boxes_on_nothing). null: any class was asked for"},
           "errors": {"type": "object"},
           "why_missed": {"type": "object"},
           "ap": {"type": "object", "required": ["available"], "properties": {"available": {"type": "boolean"}, "reason": {"type": "string"}, "hint": {"type": "string"}}},

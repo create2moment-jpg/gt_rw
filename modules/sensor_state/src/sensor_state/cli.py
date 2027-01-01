@@ -228,6 +228,15 @@ def parser() -> argparse.ArgumentParser:
     wy.add_argument("--slices-file", dest="slices_file", metavar="FILE.json", help="a list of {\"name\": ..., \"condition\": ...}: one answer each (on top of the selection), from the same calculation (one run)")
     wy.add_argument("--list", dest="list_id", metavar="CAUSE", help="also list the objects or boxes of one cause (id, or score / class / position / nothing, or misses / false)")
 
+    ac = sub.add_parser("ap-check", help="AP per class and distance as the model's own project counts it and as this tool counts it, to check them against each other")
+    _common(ac)
+    ac.add_argument("--store", required=True)
+    _base_arg(ac)
+    ac.add_argument("--run", help="run name, id or start of an id (default: the newest match set)")
+    ac.add_argument("--areas", choices=("off", "boxes", "labels", "boxes_and_labels"), default="off", help="what the project takes out in ignore areas before it makes the pairs (default off)")
+    ac.add_argument("--usual-score", dest="usual_score", type=float, default=0.05, help="boxes under this score are left out of the tool's own table (default 0.05)")
+    ac.add_argument("--workers", type=lambda v: 0 if v == "auto" else int(v), default=1, metavar="N", help="processes for the matching: a number, or `auto`")
+
     bu = sub.add_parser("budget", help="what ONE perfect repair would gain (right place, right class, no double boxes, ...): which one or two errors of a run cost the most, and where")
     _common(bu)
     bu.add_argument("--store", required=True)
@@ -427,6 +436,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
                        distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
                        slices_file=a.slices_file, sensor_set=a.sensor_set, **base)
+    if a.command == "ap-check":
+        return app.ap_check(store=a.store, run=a.run, areas=a.areas, usual_score=a.usual_score, workers=a.workers, **base)
     if a.command == "budget":
         return app.budget(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, score=a.score, distance=a.distance,
                           any_class=a.any_class, label_kind=a.label_kind, sensor_set=a.sensor_set, **base)

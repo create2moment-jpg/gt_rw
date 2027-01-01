@@ -174,6 +174,20 @@ def ratios(c: Counts) -> dict[str, dict[str, float | None]]:
     return out
 
 
+def detection(rows: Rows, other_label: np.ndarray, other_box: np.ndarray, *, box_defined: bool = True) -> dict[str, Any]:
+    """Two questions that recall and precision mix: was the object FOUND at all, and did it get the RIGHT CLASS. ``other_label`` / ``other_box``: the labels
+    without a hit that have a box of another class at their place, and these boxes (``Run.wrong_class``). Shares are None where nothing is counted.
+
+    ``found`` = ``right_class`` + ``wrong_class``; ``found_share`` = found / labels; ``right_class_share`` = right_class / found; ``on_object_share`` = found /
+    (found + boxes on no object): precision without asking for the class."""
+    lab = rows.is_label & (rows.label_in == IN)
+    right, wrong, n = int((hits(rows) & lab).sum()), int((other_label & lab).sum()), int(lab.sum())
+    nothing = int((~rows.is_label & rows.is_box & (rows.score >= rows.limit) & (rows.box_in == IN) & ~other_box).sum()) if box_defined else None
+    found = right + wrong
+    return {"labels": n, "found": found, "right_class": right, "wrong_class": wrong, "boxes_on_nothing": nothing, "found_share": _ratio(found, n),
+            "right_class_share": _ratio(right, found), "on_object_share": None if nothing is None else _ratio(found, found + nothing)}
+
+
 def false_boxes(c: Counts, frames: int | None) -> dict[str, Any]:
     """FP as a count, with "if unknown counted" as the high end, and per 100 frames (None: no frames)."""
     if not c.box_defined:

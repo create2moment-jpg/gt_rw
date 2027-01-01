@@ -14,8 +14,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from sensor_state.core.errors import RangesDiffer, UsageError
+from sensor_state.core.errors import AreasDiffer, RangesDiffer, UsageError
 from sensor_state.core.eval_range import FIX, GRID_OPTION, OPTION, UNKNOWN, EvalRange, Grid, common
+from sensor_state.core.ignore_areas import OUT
 from sensor_state.store.location import Location
 from sensor_state.store.manifest import (
     TO_COMPARE,
@@ -114,7 +115,7 @@ def _same(a: EvalRange | None, b: EvalRange | None) -> bool:
 def _same_but_range(like: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
     """Whether ``other`` was matched like ``like``, whatever the range: it has all its rules, and path facts for at least the same boxes."""
     rules = other.get("rules") or {}
-    return (all(other.get(k) == like.get(k) for k in ("run_id", "dataset_version", "matcher", "link_max_offset_ms", "limits"))
+    return (all(other.get(k) == like.get(k) for k in ("run_id", "dataset_version", "matcher", "link_max_offset_ms", "limits", "ignore_areas"))
             and all(rules.get(k) == v for k, v in (like.get("rules") or {}).items())
             and float((other.get("path") or {}).get("score_min", 0)) <= float((like.get("path") or {}).get("score_min", 0)))
 
@@ -124,9 +125,20 @@ def comparable(loc: Location, ids: Sequence[str]) -> list[str]:
     every class (a range that is not known narrows nothing): a match set of that kind takes the place of the one named. One is missing:
     :class:`RangesDiffer`, because finished pairs cannot be cut to a smaller range (a box outside may have taken the label of a box inside)."""
     sets = [read_unit(loc, "match", i)[1] for i in ids]  # type: ignore[index]
+    areas = [m.get("ignore_areas") for m in sets]
+    old = [i for i, a in enumerate(areas) if a != OUT]
+
+    def refuse_old() -> None:
+        raise AreasDiffer(f"run {' and '.join('AB'[i] for i in old)} {'were' if len(old) > 1 else 'was'} matched before ignore areas were left out, so there is no fair comparison yet: match it again (no GPU: `match --run RUN`)",
+                          {"match": [{"index": i, "match_set_id": ids[i]} for i in old]})
+
+    if len(ids) == 2 and areas[0] != areas[1]:
+        refuse_old()
     ranges = [_made(m) for m in sets]
     if len(ids) != 2 or _same(ranges[0], ranges[1]) or sets[0].get("dataset_version") != sets[1].get("dataset_version"):
         return list(ids)
+    if old:  # a match within another range is made with today's rule, so it could never stand in for one of these
+        refuse_old()
     wanted = common(ranges)
     assert wanted is not None  # they differ, so one is known
     out: list[str] = []

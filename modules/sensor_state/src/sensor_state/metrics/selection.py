@@ -194,7 +194,7 @@ def _walk(node: Any) -> bool:
 
 
 def _serialize(con: duckdb.DuckDBPyConnection, sql: str) -> dict[str, Any]:
-    doc = json.loads(con.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])  # type: ignore[index]
+    doc = json.loads(con.execute("SELECT json_serialize_sql(?)", [sql]).fetchall()[0][0])
     if doc.get("error"):
         raise UsageError("the text is not valid SQL here: " + str(doc.get("error_message", "")).splitlines()[0])
     return doc

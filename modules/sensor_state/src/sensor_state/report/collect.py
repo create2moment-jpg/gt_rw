@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sensor_state import __version__
-from sensor_state.core.errors import Problem, RangesDiffer, UsageError
+from sensor_state.core.errors import AreasDiffer, Problem, RangesDiffer, UsageError
 from sensor_state.core.redact import safe_error
 from sensor_state.metrics import engine, weakspots
 from sensor_state.metrics import why as why_mod
@@ -31,6 +31,8 @@ TIMEOUT_S = 800.0  # of the whole page
 OTHER_VERSION = "the two runs were matched to different dataset versions"
 RANGES_DIFFER = ("the two models were matched within different evaluation ranges, so there is no comparison yet. Both must be matched within {within}: compare them in Metrics "
                  "and press the button there, or use `{commands}` (no GPU), then make the page again")
+AREAS_DIFFER = ("one of the two models was matched before ignore areas were left out of every number, so there is no comparison yet: press \"Match again\" on the Scorecard, or use "
+                "`match --run RUN` (no GPU), then make the page again")
 NO_COMMON_FRAME = "the two models evaluated no common frame"
 
 
@@ -143,6 +145,8 @@ def _compare(store: str | Location, run: Run, baseline: str | None, sensor_set: 
         ids = comparable(open_existing(store), [other_id, run.match_set_id])
     except RangesDiffer as exc:  # the page of this model stays as it is; only the comparison waits
         ids, out["skipped"] = [other_id, run.match_set_id], RANGES_DIFFER.format(within=exc.details["range_text"], commands="; ".join(m["command"] for m in exc.details["match"]))
+    except AreasDiffer:
+        ids, out["skipped"] = [other_id, run.match_set_id], AREAS_DIFFER
     other = deadline.watch(open_run(store, ids[0], 0, sensor_set))
     other.ranges.to_compare = ids[0] != other_id
     out["other"] = _model_name(other, store)

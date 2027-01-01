@@ -72,7 +72,7 @@ from sensor_state.store.validate import validate_store
 from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
+COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
             "trial", "validate", "versions", "views", "weakspots", "why")
 
 
@@ -1071,6 +1071,34 @@ def why(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (), fil
                              label_kind=label_kind, limits_file=limits_file, list_id=list_id, by_class=by_class, slices_file=slices_file,
                              sensor_set=sensor_set)
     return Result("why", 0, result, [])
+
+
+@_guard("ap-check")
+def ap_check(*, store: str, run: str | None = None, areas: str = "off", usual_score: float = 0.05, workers: int = 1, base: str | None = None) -> Result:
+    """AP per class and match distance of one run as the model's own project counts it (``areas``: what it takes out in ignore areas before the pairs are made:
+    ``off``, ``boxes``, ``labels``, ``boxes_and_labels``) and as this tool counts it, to check one against the other (schema ``ap-check``). It matches the run once
+    more for that; this match set never answers for the run. ``usual_score``: boxes under it are left out of the tool's own table."""
+    from sensor_state import sets
+    from sensor_state.core import ignore_areas
+    from sensor_state.metrics import ap_check as checking
+    from sensor_state.runs import match_run
+    from sensor_state.store.manifest import own_matches
+
+    if areas not in ignore_areas.MODES or areas == ignore_areas.OUT:
+        raise UsageError(f"--areas must be one of {', '.join(m for m in ignore_areas.MODES if m != ignore_areas.OUT)}")
+    loc = open_existing(store, base=base)
+    entries = own_matches(loc)
+    if run is not None:
+        run_id = sets.find_run(loc, run)[0]
+        entries = [e for e in entries if e.get("run_id") == run_id]
+    if not entries:
+        raise UsageError("this run was not matched yet: use `match` first")
+    own = str(entries[-1]["id"])
+    if (read_unit(loc, "match", own) or ("", {}))[1].get(ignore_areas.FIELD) != ignore_areas.OUT:
+        raise UsageError("this run was matched before ignore areas were left out of every number: match it again first (no GPU: `match --run RUN`)")
+    made, problems = match_run.match_to_compare(store, own, None, workers=workers, base=base, areas=areas)
+    result = checking.compute(_at(store, base), own=own, as_project=made["match_set_id"], areas=areas, usual_score=usual_score)
+    return Result("ap-check", EXIT_PROBLEMS if problems else 0, result, problems)
 
 
 @_guard("budget")

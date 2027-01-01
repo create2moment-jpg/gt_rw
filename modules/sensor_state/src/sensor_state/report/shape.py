@@ -106,7 +106,7 @@ def metric_blocks(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
             "all": _row("all", "All classes", a["counts"], {k: a[k]["value"] for k in RATIOS}, a["interval"]),
             "classes": [_row(g["group"], class_title(g["group"]), g, g, g["interval"]) for g in a["by"]],
             "distance": [_row(g["group"], band_title(g["group"]), g, g, None) for g in sorted(a["by_distance"], key=_band_order)],
-            "false_boxes_per_100_frames": a["false_boxes"]["per_100_frames"], "ap_map": ap.get("map") if ap.get("available") else None,
+            "false_boxes_per_100_frames": a["false_boxes"]["per_100_frames"], "detection": a.get("detection"), "ap_map": ap.get("map") if ap.get("available") else None,
             "ap_distances": [float(d) for d in ap.get("distances", [])], "ap_reason": clean_message(ap.get("reason", "")),
             "ap_without": [class_title(c) for c in ap.get("hidden_classes", [])], "ap_min_labels": ap.get("min_labels"),
             "unknown": {"labels": a["unknown"]["labels"], "false_boxes": a["unknown"]["false_boxes"]}})

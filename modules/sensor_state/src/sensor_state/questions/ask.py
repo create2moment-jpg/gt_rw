@@ -112,7 +112,7 @@ def connect(location: str | Location, match_set_id: str | None, sensor_set: str 
 
 
 def _has(con: duckdb.DuckDBPyConnection, name: str) -> bool:
-    return bool(con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = ?", [name]).fetchone()[0])  # type: ignore[index]
+    return bool(con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = ?", [name]).fetchall()[0][0])
 
 
 def _rows(con: duckdb.DuckDBPyConnection, q: Question, rule: str) -> dict[str, np.ndarray]:

@@ -23,7 +23,7 @@ import numpy as np
 import pyarrow as pa
 
 from sensor_state import __version__
-from sensor_state.core import keys
+from sensor_state.core import ignore_areas, keys
 from sensor_state.core.errors import Problem, UsageError
 from sensor_state.core.eval_range import EvalRange, Grid
 from sensor_state.core.redact import safe_error
@@ -63,6 +63,7 @@ class Job:
     path_score_min: float
     base: str | None = None  # of a results folder: the caller's path of the base
     evaluation_range: EvalRange | None = None  # labels and boxes from here on take no part (DR-45); None: not known
+    ignore_areas: str = ignore_areas.OUT  # another mode only to check against the project (DR-48)
 
 
 @dataclass
@@ -79,6 +80,7 @@ class Setup:
     path_params: _path.PathParams | None
     base_doc: dict[str, Any]
     evaluation_range: EvalRange | None = None
+    ignore_areas: str = ignore_areas.OUT
 
 
 def _rule_from_doc(doc: Mapping[str, Any]) -> Rule:
@@ -100,11 +102,12 @@ def make_setup(job: Job) -> Setup:
     path_params = path_facts.params_from_manifest(path_entry["params"]) if path_entry else None
     base = {"tables": tables.MATCH_TABLES_VERSION, "matcher": [matcher.name, matcher.version], "rules": rules_fingerprint(rules),
             "link_ns": int(job.link_max_offset_ms * 1e6), "path_backend": path_facts.BACKEND, "path_score_min": job.path_score_min,
-            "path_params": None if path_params is None else dataclasses.asdict(path_params), "limits": run["limits"]}
+            "path_params": None if path_params is None else dataclasses.asdict(path_params), "limits": run["limits"],
+            ignore_areas.FIELD: job.ignore_areas}
     if job.evaluation_range is not None:  # only then, so a match set without one keeps its id
         base["evaluation_range"] = job.evaluation_range.doc()
     return Setup(loc, store, dataset, run, rules, matcher, float(score_min), int(job.link_max_offset_ms * 1e6), job.path_score_min,
-                 path_params, base, job.evaluation_range)
+                 path_params, base, job.evaluation_range, job.ignore_areas)
 
 
 def class_parents(run: Mapping[str, Any]) -> Mapping[str, str]:
@@ -296,6 +299,7 @@ def _match_rules(s: Setup, rec: str, obj_t: pa.Table, fkey: np.ndarray, lk: link
     lab_far = np.zeros(len(ox), dtype=bool) if judged is None else lab_ok & ~judged.inside(ox, oy, ocls, parents)
     pred_far = np.zeros(len(px), dtype=bool) if judged is None else pred_ok & ~judged.inside(px, py, pcls, parents, boxes=True)
     lab_in, pred_in = lab_ok & ~lab_far, pred_ok & ~pred_far
+    lab_area, pred_area = np.zeros(len(ox), dtype=bool), np.zeros(len(px), dtype=bool)  # centre in an ignore area; filled below
     class_names = sorted({c for c in [*ocls.tolist(), *pcls.tolist()] if c is not None})
     cid = {c: i for i, c in enumerate(class_names)}
     ocid = np.asarray([cid.get(c, -1) if c is not None else -1 for c in ocls.tolist()], dtype=np.int64)
@@ -305,6 +309,22 @@ def _match_rules(s: Setup, rec: str, obj_t: pa.Table, fkey: np.ndarray, lk: link
     for e in np.unique(lab_frame[in_eval]).tolist():
         lab_rows_by_frame[e] = np.flatnonzero(lab_frame == e)
     pred_starts = np.searchsorted(pframe_idx, np.arange(len(lk.status) + 1)) if len(pframe_idx) else np.zeros(len(lk.status) + 1, dtype=np.int64)
+    if s.ignore_areas != ignore_areas.OFF:
+        for e in ok_frames.tolist():
+            lrows = lab_rows_by_frame.get(e, np.zeros(0, dtype=np.int64))
+            areas, objects, prows = lrows[kind[lrows] == "ignore"], lrows[kind[lrows] == "object"], np.arange(pred_starts[e], pred_starts[e + 1])
+            if len(areas):
+                shape = (ox[areas], oy[areas], ol[areas], ow[areas], oyaw[areas])
+                lab_area[objects] = ignore_areas.inside(ox[objects], oy[objects], *shape)
+                pred_area[prows] = ignore_areas.inside(px[prows], py[prows], *shape)
+        if s.ignore_areas == ignore_areas.BOXES:
+            lab_area[:] = False
+        if s.ignore_areas == ignore_areas.LABELS:
+            pred_area[:] = False
+        lab_area &= lab_in  # what is not supported or too far away keeps that word
+        pred_area &= pred_in
+        if s.ignore_areas != ignore_areas.OUT:  # the project takes them out before the pairs are made
+            lab_in, pred_in = lab_in & ~lab_area, pred_in & ~pred_area
     # --- pairs, once per (matcher, distance, same class)
     groups: dict[tuple[str | None, float, bool], list[str]] = defaultdict(list)
     for rid, r in s.rules.items():
@@ -360,6 +380,8 @@ def _match_rules(s: Setup, rec: str, obj_t: pa.Table, fkey: np.ndarray, lk: link
             plimit = np.asarray([limit_of[c] for c in pcls.tolist()], dtype=np.float64)
             code, partner = classify.classify_labels(len(lp), lab_ok[lp], obj_pos[lrow], prow, pscore, plimit)
             pcode = classify.classify_predictions(n_pred, pred_ok, prow, gone, pscore, plimit)
+            code[lab_area[lp]] = classify.IGNORED
+            pcode[pred_area & (pcode != classify.PAIRED)] = classify.IGNORED
             code[lab_far[lp]] = classify.OUTSIDE_RANGE
             pcode[pred_far] = classify.OUTSIDE_RANGE
             has = partner >= 0
@@ -400,22 +422,25 @@ def _work(job: Job, rec: str) -> Outcome:
     return match_recording(_WORKER["setup"], rec)
 
 
-def match_to_compare(location: str, match_set: str, evaluation_range: EvalRange, *, plugins: Sequence[str] = (), workers: int = 1,
-                     base: str | None = None) -> tuple[dict[str, Any], list[Problem]]:
+def match_to_compare(location: str, match_set: str, evaluation_range: EvalRange | None, *, plugins: Sequence[str] = (), workers: int = 1,
+                     base: str | None = None, areas: str = ignore_areas.OUT) -> tuple[dict[str, Any], list[Problem]]:
     """``match_set`` once more, with everything as it was except the range, to compare its run with one that has a smaller range (DR-45)."""
     like = read_unit(open_existing(location, base=base), "match", match_set)[1]  # type: ignore[index]
     return run_match(location, run_id=like["run_id"], dataset_version=like["dataset_version"], rules={k: _rule_from_doc(r) for k, r in like["rules"].items()},
                      matcher=like["matcher"]["name"], plugins=plugins, link_max_offset_ms=like["link_max_offset_ms"], path_score_min=like["path"]["score_min"], workers=workers,
-                     base=base, evaluation_range=evaluation_range, to_compare=True)
+                     base=base, evaluation_range=evaluation_range, to_compare=True, areas=areas)
 
 
 def run_match(location: str, *, run_id: str | None, dataset_version: str | None, rules: Mapping[str, Rule], matcher: str,
               plugins: Sequence[str] = (), link_max_offset_ms: float | None = None, path_score_min: float | None = None,
               workers: int = 1, base: str | None = None, evaluation_range: EvalRange | None = None, evaluation_grid: Grid | None = None,
-              to_compare: bool = False) -> tuple[dict[str, Any], list[Problem]]:
+              to_compare: bool = False, areas: str = ignore_areas.OUT) -> tuple[dict[str, Any], list[Problem]]:
     """Match a run. ``evaluation_range``: noted for the run first (a catalog entry; DR-45), then used; None: the one that is noted, if any. ``evaluation_grid``: the
     same for the grid; one of the two alone leaves the other as it is known. ``to_compare``: only
-    for a comparison, so the range is not noted and the match set never answers for the run."""
+    for a comparison, so the range is not noted and the match set never answers for the run. ``areas``: how ignore areas are handled (``core.ignore_areas``); anything but
+    ``out`` needs ``to_compare``."""
+    if areas not in ignore_areas.MODES or (areas != ignore_areas.OUT and not to_compare):
+        raise UsageError("ignore areas count nowhere in the numbers of a run; another mode is only for the check against the project")
     loc = open_existing(location, base=base)
     run_unit = read_unit(loc, "run", run_id)
     dataset_unit = read_unit(loc, "dataset", dataset_version)
@@ -449,7 +474,7 @@ def run_match(location: str, *, run_id: str | None, dataset_version: str | None,
     if not to_compare:  # for a comparison the range is complete as it is given
         evaluation_range = known.with_given(evaluation_range, evaluation_grid)
     job = Job(location, did, rid, tuple({**r.fingerprint_doc(), "strategy": r.strategy} for r in resolved.values()), matcher_name,
-              tuple(plugins), link_ms, pmin, base, evaluation_range or known.range)
+              tuple(plugins), link_ms, pmin, base, evaluation_range or known.range, areas)
     s = make_setup(job)
     sid = match_set_id(rid, did, s.base_doc)
     if evaluation_range is not None and not to_compare:
@@ -501,7 +526,7 @@ def run_match(location: str, *, run_id: str | None, dataset_version: str | None,
         "run_family_id": run["run_family_id"], "dataset_version": did, "matcher": {"name": s.matcher.name, "version": s.matcher.version},
         "rules": {k: r.fingerprint_doc() for k, r in resolved.items()}, "rules_fingerprint": rules_fingerprint(resolved),
         "link_max_offset_ms": link_ms, "path": {"backend": path_facts.BACKEND, "score_min": pmin, "params": s.base_doc["path_params"]},
-        "limits": run["limits"], "evaluation_range": range_doc, "recordings": {"n": len(outcomes)}, "failed_recordings": failed, "files": files, "problems": [p.as_dict() for p in problems],
+        "limits": run["limits"], "evaluation_range": range_doc, ignore_areas.FIELD: areas, "recordings": {"n": len(outcomes)}, "failed_recordings": failed, "files": files, "problems": [p.as_dict() for p in problems],
         "created_utc": datetime.now(UTC).isoformat(timespec="seconds"), "store": s.store.describe(),
     }
     s.store.commit("match", sid, manifest, {"run_id": rid, "dataset_version": did, "recordings": len(outcomes),
@@ -517,7 +542,7 @@ def run_match(location: str, *, run_id: str | None, dataset_version: str | None,
         "dataset_recordings_without_predictions": len(wasted),
         "results": {k: dict(sorted(v.items())) for k, v in totals.items()}, "workers": workers, "wall_seconds": round(wall, 3),
         "path_backend": path_facts.BACKEND, "limits": run["limits"], "unknown_limits": run["unknown_limits"],
-        "evaluation_range": range_doc, "notes": notes, "store": s.store.describe(),
+        "evaluation_range": range_doc, ignore_areas.FIELD: areas, "notes": notes, "store": s.store.describe(),
     }
     return result, problems
 

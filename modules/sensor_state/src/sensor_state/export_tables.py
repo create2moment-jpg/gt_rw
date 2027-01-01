@@ -49,7 +49,7 @@ _MATCH_COLUMNS = {
     "sensor_set": "the sensor set the camera, radar and lidar values of this row follow ('as built': every sensor the build counted)",
     "match_rule": "rule used for the match columns (strict at --distance)",
     "match_result": "what the match decided: hit, miss, below_score, false, not_supported, ignored, outside_range (farther away than the model is judged); empty = the frame was not evaluated",
-    "match_hit": "true when match_result is hit",
+    "match_hit": "true when match_result is hit; empty for what counts nowhere (ignored, outside_range, not_supported), so avg(match_hit) over labels is the recall",
     "match_prediction_key": "the box paired with this label (empty for a miss)",
     "match_object_key": "the label paired with this box (empty for a false box)",
     "match_score": "score of the paired box",
@@ -218,7 +218,7 @@ def export(store: str | Location, *, out: str | None = None, run: str | None = N
                                  "choose one of them with --distance")
             match_set = info["match_set_id"]
             run_name = runobj.run_name
-            m = ("m.rule_id AS match_rule, m.result AS match_result, (m.result = 'hit') AS match_hit, m.score AS match_score, "
+            m = (f"m.rule_id AS match_rule, m.result AS match_result, CASE WHEN m.result NOT IN {eval_range.NOT_COUNTED} THEN m.result = 'hit' END AS match_hit, m.score AS match_score, "
                  "m.match_distance_m AS match_distance_m, m.x_error_m AS match_x_error_m, m.y_error_m AS match_y_error_m, "
                  "m.yaw_error_deg AS match_yaw_error_deg")
             ident = f"{_lit(runobj.run_id)} AS run_id, {_lit(run_name)} AS run_name"

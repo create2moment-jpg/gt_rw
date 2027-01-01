@@ -20,7 +20,7 @@ from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
 from sensor_state.metrics.views import create_fact_views, create_views
 from sensor_state.questions import ask
-from sensor_state.questions.eval_range import BOXES_OUTSIDE, NOT_COUNTED, RangeUse
+from sensor_state.questions.eval_range import NOT_COUNTED, RangeUse, boxes_outside
 from sensor_state.sets import Chosen, RunName, SensorFacts, align, describe
 from sensor_state.store import open_existing, read_unit
 from sensor_state.store.compact import complete_files, copy_note
@@ -167,8 +167,7 @@ class Run:
                 f"count(DISTINCT recording_key) FILTER (WHERE {cond} IS TRUE), "
                 f"count(DISTINCT recording_key) FILTER (WHERE {cond} IS NULL), count(*) FILTER (WHERE {cond} IS TRUE), "
                 f"count(*) FILTER (WHERE {cond} IS FALSE), count(*) FILTER (WHERE {cond} IS NULL) "
-                "FROM frame_v WHERE frame_key IN (SELECT frame_key FROM run_frame WHERE link_status = 'ok')").fetchone()
-            assert r is not None
+                "FROM frame_v WHERE frame_key IN (SELECT frame_key FROM run_frame WHERE link_status = 'ok')").fetchall()[0]
             out.append({"part": b.part.label, "recordings": int(r[0]), "recordings_true": int(r[1]), "recordings_unknown": int(r[2]),
                         "frames_true": int(r[3]), "frames_false": int(r[4]), "frames_unknown": int(r[5])})
         return out
@@ -184,8 +183,7 @@ class Run:
         ok = "frame_key IN (SELECT frame_key FROM run_frame WHERE link_status = 'ok')"
         out: list[str] = []
         def count(sql: str) -> int:
-            row = self.con.execute(sql).fetchone()
-            return int(row[0]) if row else 0
+            return int(self.con.execute(sql).fetchall()[0][0])
 
         total = count(f"SELECT count(*) FROM frame_v WHERE {ok}")
         if "scene_reason" in cols:
@@ -278,11 +276,35 @@ class Run:
             f"bool_or(b.class = l.class AND sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= {nb.WHY_POSITION_M}) "
             "FROM match m JOIN sel_l l ON l.object_key = m.object_key JOIN sel_b b ON b.frame_key = l.frame_key "
             "WHERE m.rule_id = ? AND l.who IS TRUE AND (m.prediction_key IS NULL OR m.score < ?) AND b.score >= ? "  # only labels without a box
-            f"AND b.prediction_key NOT IN {BOXES_OUTSIDE} GROUP BY l.object_key", [rule_id, cut, cut]).fetchall()
+            f"AND b.prediction_key NOT IN {boxes_outside(rule_id)} GROUP BY l.object_key", [rule_id, cut, cut]).fetchall()
         known = {k: (bool(a), bool(b)) for k, a, b in r}
         for i, k in zip(np.flatnonzero(need).tolist(), rows.object_key[need].tolist(), strict=True):
             flags["near_class"][i], flags["near_pos"][i] = known.get(k, (False, False))
         return flags
+
+
+    def wrong_class(self, rows: nb.Rows, distance: float) -> tuple[np.ndarray, np.ndarray]:
+        """(labels, boxes), one flag per row: the object was found, but as another class. A label without a hit and a box that counts as false belong
+        together when their classes differ and the box is at most ``distance`` away; nearest first, each once. As the Sensor Player counts it."""
+        missed = np.flatnonzero(rows.is_label & ~nb.hits(rows))
+        free = np.flatnonzero(~rows.is_label & rows.is_box & (rows.score >= rows.limit))
+        label, box = np.zeros(rows.n, dtype=bool), np.zeros(rows.n, dtype=bool)
+        if not len(missed) or not len(free):
+            return label, box
+        for name, idx, keys in (("wc_label", missed, rows.object_key), ("wc_box", free, rows.prediction_key)):
+            self.con.register(name, pa.table({"i": pa.array(idx, pa.int64()), "k": pa.array(keys[idx].tolist(), pa.string())}))
+        try:
+            found = self.con.execute(
+                "SELECT w.i, v.i FROM wc_label w JOIN sel_l l ON l.object_key = w.k JOIN sel_b b ON b.frame_key = l.frame_key AND b.class <> l.class "
+                "JOIN wc_box v ON v.k = b.prediction_key WHERE sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2) <= ? "
+                "ORDER BY sqrt((b.x_m - l.x_m)^2 + (b.y_m - l.y_m)^2), w.k, v.k", [distance]).fetchall()
+        finally:
+            for name in ("wc_label", "wc_box"):
+                self.con.unregister(name)
+        for a, b in found:
+            if not label[a] and not box[b]:
+                label[a] = box[b] = True
+        return label, box
 
 
 def _ident(name: str) -> str:
@@ -331,7 +353,7 @@ def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str | Locatio
         sel.lock(con, *([lock_folder] if isinstance(lock_folder, str) else lock_folder))
     low = run.get("limits", {}).get("score_min")
     if low is None:
-        low = float(con.execute("SELECT min(score) FROM prediction").fetchone()[0])  # type: ignore[index]
+        low = float(con.execute("SELECT min(score) FROM prediction").fetchall()[0][0])
     return Run(index, str(store), match_set_id, run_id, run_name, dataset_version, con, match, run, views, float(low), ranges or RangeUse.of(con, match, Noted(None)), [*notes, *views.notes], sensor=sensor,
                version_note=version_note)
 

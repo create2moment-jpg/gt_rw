@@ -195,15 +195,23 @@ def _answers(store: str | Location, run: Run, main: nb.Rows, ap: ApOf | None, re
         rows = _of_kind(main, kind)
         frames = sum(frames_by_kind.values()) if kind is None else frames_by_kind.get(kind, 0)
         block = _block(rows, None, run.box_defined, frames, len(recs), args)
+        wrong = None if args["any_class"] else run.wrong_class(rows, args["distance"])
+        block["detection"] = None if wrong is None else nb.detection(rows, *wrong, box_defined=run.box_defined)
         block.update({"run": run.index, "label_kind": kind, "rule": run.rule_for(args["distance"], args["any_class"]), "errors": nb.errors(rows),
                       "why_missed": {**nb.why_missed(rows), **({"class": None} if args["any_class"] else {})},
                       "ap": _ap_block(store, run, ap[kind]) if ap is not None else _no_ap(store, run, any_class=args["any_class"], with_ap=args["with_ap"])})
         if args["by"]:
             block["by"] = _groups(rows, run.box_defined, (lambda part: _intervals(part, None, run.box_defined, len(recs), args)) if args["group_intervals"] else None)
+            if wrong is not None:
+                for g in block["by"]:
+                    of = rows.group.astype(str) == g["group"]
+                    g["detection"] = nb.detection(rows.take(of), wrong[0][of], wrong[1][of], box_defined=run.box_defined)
             if args["by"] != "distance" and args["by"] not in run.views.columns["box_v"]:
                 _msg(messages, "note", f"--by {args['by']}: boxes have no {args['by']}, so precision, F1 and false boxes are not given per group")
                 for g in block["by"]:
                     g["fp"] = g["precision"] = g["f1"] = None
+                    if "detection" in g:
+                        g["detection"].update(boxes_on_nothing=None, on_object_share=None)
             block["ap"]["parts_add_up"] = False
         if args["detail"]:
             block["by_distance"] = _groups(rows.replace(group=band_names(rows.distance, args["bands"])), run.box_defined)
@@ -433,7 +441,7 @@ def _create_match_v(run: Run, rule: str, limit: float | None, cut: float) -> Non
 def _run_info(r: Run) -> dict[str, Any]:
     return {"index": r.index, "run_name": r.run_name, "run_id": r.run_id, "match_set_id": r.match_set_id, "dataset_version": r.dataset_version,
             "lowest_stored_score": r.lowest_stored, "recordings": len(r.recordings()), "distances": r.distances(), "rules": sorted(r.rules),
-            "evaluation_range": r.ranges.info(r.main_rule()), "problems": [*r.run.get("problems", []), *r.match.get("problems", [])]}
+            "evaluation_range": r.ranges.info(r.main_rule()), "ignore_areas": r.ranges.in_areas(r.main_rule()), "problems": [*r.run.get("problems", []), *r.match.get("problems", [])]}
 
 
 def range_messages(opened: Sequence[Run]) -> list[dict[str, str]]:
@@ -449,7 +457,7 @@ def _run_messages(r: Run, two: bool, messages: list[dict[str, str]]) -> None:
         _msg(messages, "warning", f"{who}{len(failed)} recordings failed and are not in the numbers: " + "; ".join(str(p.get("where", "")) for p in failed[:5]))
     for p in [p for p in problems if p not in failed][:5]:
         _msg(messages, "note", f"{who}{p.get('code', '')}: {p.get('text', '')}")
-    total = int(r.con.execute("SELECT count(*) FROM recording").fetchone()[0])  # type: ignore[index]
+    total = int(r.con.execute("SELECT count(*) FROM recording").fetchall()[0][0])
     n = len(r.recordings())
     if n < total:
         _msg(messages, "note", f"{who}{total - n} of {total} recordings of the dataset version are not in this run: their labels are not counted as misses")

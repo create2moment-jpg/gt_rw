@@ -280,6 +280,7 @@ def classify_false(run: Run, pairs: str, limits: Mapping[str, float], *, selecti
                 f"WHERE {d} <= {limits['duplicate_m']!r} GROUP BY 1")
     con.execute("CREATE OR REPLACE TEMP TABLE why_fnb AS SELECT f.prediction_key, bool_or(true) AS neighbour FROM why_f f JOIN label_v l ON l.frame_key = f.frame_key "
                 "AND l.kind = 'object' AND l.class <> f.cls AND l.object_key NOT IN (SELECT object_key FROM why_hitlab) "
+                f"AND l.object_key IN (SELECT object_key FROM {pairs} WHERE object_key IS NOT NULL) "  # a label that counts nowhere explains nothing
                 f"WHERE sqrt((l.x_m - f.x_m)^2 + (l.y_m - f.y_m)^2) <= {limits['neighbour_m']!r} GROUP BY 1")
     con.execute("CREATE OR REPLACE TEMP TABLE why_hb AS SELECT recording_key, track, t, cls, x_m, y_m FROM why_box WHERE owner IS NOT NULL AND track IS NOT NULL")
     # a model track number is not unique over a recording: the earlier right box must be of the same class (the distance is checked in numpy)

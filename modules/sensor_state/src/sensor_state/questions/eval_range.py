@@ -13,10 +13,17 @@ from typing import Any
 import duckdb
 
 from sensor_state.core.eval_range import COUNTED_NOWHERE, GRID_UNKNOWN, EvalRange
+from sensor_state.core.ignore_areas import FIELD as AREAS_FIELD
+from sensor_state.core.ignore_areas import OUT
 from sensor_state.store.eval_range import Noted
 
 NOT_COUNTED = "(" + ", ".join(f"'{r}'" for r in COUNTED_NOWHERE) + ")"  # for `result NOT IN ...`
-BOXES_OUTSIDE = "(SELECT prediction_key FROM match WHERE result = 'outside_range' AND prediction_key IS NOT NULL)"  # for `prediction_key NOT IN ...`
+
+
+def boxes_outside(rule: str) -> str:
+    """For ``prediction_key NOT IN ...``: the boxes that count nowhere under this rule. Under another rule the same box can count: its label in an ignore area takes it
+    along only where the two are a pair."""
+    return f"(SELECT prediction_key FROM match WHERE rule_id = '{rule.replace(chr(39), chr(39) * 2)}' AND result IN ('outside_range', 'ignored') AND prediction_key IS NOT NULL)"
 
 
 @dataclass
@@ -28,10 +35,11 @@ class RangeUse:
     made: EvalRange | None
     noted: Noted
     to_compare: bool = False
+    areas: str | None = OUT  # how ignore areas are handled in the match set; None: it was made before they were left out (DR-48)
 
     @classmethod
     def of(cls, con: duckdb.DuckDBPyConnection, match: Mapping[str, Any], noted: Noted) -> RangeUse:
-        return cls(con, EvalRange.from_doc(match.get("evaluation_range")), noted)
+        return cls(con, EvalRange.from_doc(match.get("evaluation_range")), noted, areas=match.get(AREAS_FIELD))
 
     @property
     def state(self) -> str:
@@ -51,6 +59,12 @@ class RangeUse:
         labels, boxes = self.con.execute(far, [rule]).fetchall()[0]  # all rows: a result that is still open blocks the next query
         return {"labels_outside": int(labels), "boxes_outside": int(boxes)}
 
+    def in_areas(self, rule: str) -> dict[str, Any]:
+        """The field ``ignore_areas`` of a run in an answer: whether they are left out, and how many labels and boxes lie in them."""
+        n = self.con.execute("SELECT count(*) FILTER (WHERE object_key IS NOT NULL), count(*) FILTER (WHERE object_key IS NULL) FROM match WHERE rule_id = ? AND result = 'ignored'",
+                             [rule]).fetchall()[0]
+        return {"left_out": self.areas == OUT, "labels": int(n[0]), "boxes": int(n[1])}
+
     def info(self, rule: str) -> dict[str, Any]:
         """The field ``evaluation_range`` of a run in an answer."""
         def doc(r: EvalRange | None) -> dict[str, Any] | None:
@@ -65,6 +79,13 @@ def said(uses: Sequence[RangeUse], rules: Sequence[str]) -> list[tuple[str, str]
     out: list[tuple[str, str]] = []
     for i, (u, rule) in enumerate(zip(uses, rules, strict=True)):
         who = f"run {'AB'[i]}: " if len(uses) == 2 else ""
+        if u.areas is None:
+            out.append(("warning", f"{who}these boxes were matched before ignore areas were left out, so a box in such an area still counts as false. Press \"Match again\" beside the "
+                                   "result, or use `match --run RUN` (no GPU needed)"))
+        elif u.areas != OUT:
+            out.append(("warning", f"{who}matched as the model's own project does it (ignore areas: {u.areas}), only for the check against it"))
+        elif any((a := u.in_areas(rule))[k] for k in ("labels", "boxes")):
+            out.append(("note", f"{who}{a['labels']} labels and {a['boxes']} boxes lie in ignore areas and count nowhere"))
         if u.state == "match_again" and u.noted.range is not None:
             out.append(("warning", f"{who}the evaluation range {u.noted.range.words()} was set after these boxes were matched "
                                    f"({'without a range' if u.made is None else 'with ' + u.made.words()}), so it is not in the numbers yet. Press \"Match again\" beside the result, "
@@ -80,4 +101,4 @@ def said(uses: Sequence[RangeUse], rules: Sequence[str]) -> list[tuple[str, str]
     return out
 
 
-__all__ = ["BOXES_OUTSIDE", "NOT_COUNTED", "RangeUse", "said"]
+__all__ = ["NOT_COUNTED", "RangeUse", "boxes_outside", "said"]
