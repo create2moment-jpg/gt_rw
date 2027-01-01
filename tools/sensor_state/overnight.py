@@ -133,6 +133,7 @@ class Settings:
     reference: str = ""
     evaluator: str = ""  # test hook: a script that stands in for evaluate.py
     rehearse: bool = False
+    given: bool = False  # the run name was given (NIGHT_RUN_NAME), not the default or the name of a folder
     queries: str = str(WS / "commands" / "queries")
 
 
@@ -230,6 +231,7 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.reference = _env("NIGHT_REFERENCE")
     s.evaluator = _env("NIGHT_EVALUATOR")
     s.rehearse = rehearse
+    s.given = s.run_name != Settings.run_name
     named = "" if s.run_name == Settings.run_name else "_" + _slug(s.run_name)  # every run name has its own work folder; the store is shared
     if s.base and not named and s.store:  # the results folder names the model: one field to fill, not two
         s.run_name = _slug(Path(s.store).name)
@@ -1203,6 +1205,12 @@ def run_check(n: Night) -> tuple[list[str], list[str]]:
 
 
 # ------------------------------------------------------------------------------------------------ the steps
+def shown_name(s: Settings, name: str) -> str:
+    """The name the results carry: a given name says what kind of run it was. Folders keep ``run_name``: a night finds the times of its rehearsal by it."""
+    own = f"{s.run_name}_{name}" if len(s.checkpoints) > 1 else s.run_name
+    return f"{'rehearse' if s.rehearse else 'nightly'}_{own}" if s.given else own
+
+
 def stored_results(s: Settings, sha: str) -> tuple[set[str], str]:
     """Recordings the store already holds for this model (checkpoint, config, box limit) and its newest run ("" = none).
     ``add-run`` refuses a second, different result of the same recording and model, so these are kept and not evaluated again."""
@@ -2185,7 +2193,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             have, run_id = stored_results(s, shas[name])
             n.state["kept"][name] = sorted(have & set(hashes))
             if have:
-                n.state["models"][name] = {"run_name": f"{s.run_name}_{name}" if len(s.checkpoints) > 1 else s.run_name, "name": name, "run_id": run_id}
+                n.state["models"][name] = {"run_name": shown_name(s, name), "name": name, "run_id": run_id}
         n.save()
     for name, kept in n.state["kept"].items():
         if kept:
@@ -2244,7 +2252,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         return stopped(n)
 
     for name, _path in s.checkpoints:
-        n.state["models"].setdefault(name, {"run_name": f"{s.run_name}_{name}" if len(s.checkpoints) > 1 else s.run_name, "name": name})
+        n.state["models"].setdefault(name, {"run_name": shown_name(s, name), "name": name})
     def facts_ready() -> bool:
         t = facts_proc.get("thread")
         return not (t and t.is_alive()) and bool(n.state.get("facts", {}).get("done"))

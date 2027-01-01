@@ -501,7 +501,7 @@ CATALOG: tuple[Command, ...] = (
                    help="the store of a finished 'Build scene facts'. It is only read. Empty = the facts belong to the results folder and are computed there when they are missing"),
              Param("NIGHT_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"),
              Param("NIGHT_RUN_NAME", "Run name", "name", "night", when="NIGHT_MODE!=tune", role="run_name",
-                   help="the name of the config, and your addition when you give one. The results carry it: in the player, in comparisons and in the tables"),
+                   help="the type of the run (rehearse or nightly), the name of the config, and your addition when you give one. The results carry it: in the player, in comparisons and in the tables"),
              Param("NIGHT_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
              Param("NIGHT_CHECKPOINT", "Checkpoint", "file", "", role="checkpoint",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),

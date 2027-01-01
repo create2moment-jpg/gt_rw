@@ -393,6 +393,9 @@ export async function register(base) {
       expect(L.withConfig(cmd, { C: 'gt', N: 'gt_a' }, 'gt_light')).toEqual({ C: 'gt_light', N: 'gt_light_a' });
       expect(`${L.runNameOf('gt', ' _../x ')}|${L.runNameOf('gt', '')}|${L.nameSuffix('other_a', 'gt')}`).toBe('gt_x|gt|');
       expect(L.shownChanges([store], { NIGHT_MODE: 'night' }, { NIGHT_MODE: 'rehearse' })).toBe(false);
+      // what kind of run it is stands before the name, so another mode draws the form again
+      expect(`${L.typedName('rehearse', 'gt')}|${L.typedName('night', 'gt_a')}`).toBe('rehearse_gt|nightly_gt_a');
+      expect(L.shownChanges([store, P({ name: 'NIGHT_MODE', role: 'mode' }), P({ name: 'N', role: 'run_name' })], { NIGHT_MODE: 'night' }, { NIGHT_MODE: 'rehearse' })).toBe(true);
       expect(L.fieldShown(P({ name: 'X', when: 'EVAL_DATA' }), {})).toBe(true);
       expect(L.fieldShown(P({ name: 'X', when: 'A=b=c' }), {})).toBe(true);
     });

@@ -141,15 +141,15 @@ def test_a_second_model_goes_into_the_same_store_and_finished_recordings_are_kep
     assert r.returncode in (0, 1) and "done in" in r.stdout, r.stdout + r.stderr
     store = tmp_path / "store with space"
     runs = [json.loads(p.read_text(encoding="utf-8")) for p in store.glob("runs/*/manifest.json")]
-    assert {m["run_name"] for m in runs} == {"night", "model_b"} and len({m["checkpoint_sha256"] for m in runs}) == 2
-    assert (store / "export" / "metrics.csv").is_file() and (store / "export" / "model_b" / "metrics.csv").is_file()
+    assert {m["run_name"] for m in runs} == {"night", "nightly_model_b"} and len({m["checkpoint_sha256"] for m in runs}) == 2
+    assert (store / "export" / "metrics.csv").is_file() and (store / "export" / "nightly_model_b" / "metrics.csv").is_file()
     # the same model again under a third name and with another batch: nothing is evaluated, the results stay
     r = drive(tmp_path, NIGHT_CHECKPOINT=str(b), NIGHT_RUN_NAME="again", NIGHT_BATCH="1", NIGHT_CHUNK="1")
     assert r.returncode in (0, 1) and "2 of 2 recordings have results" in r.stdout and "done in" not in r.stdout, r.stdout + r.stderr
     assert len(list(store.glob("runs/*/manifest.json"))) == len(runs)
     assert "matching was already done" in r.stdout and "WARNING" not in r.stdout, r.stdout
-    kept = next(m["run_id"] for m in runs if m["run_name"] == "model_b")
-    assert f'"run_id": "{kept}", "run_name": "again"' in r.stdout, "the summary names the stored run, so that its results can be opened"
+    kept = next(m["run_id"] for m in runs if m["run_name"] == "nightly_model_b")
+    assert f'"run_id": "{kept}", "run_name": "nightly_again"' in r.stdout, "the summary names the stored run, so that its results can be opened"
     assert "2 recordings were already in the store" in (tmp_path / "store with space.night_again" / "summary.txt").read_text(encoding="utf-8")
 
 

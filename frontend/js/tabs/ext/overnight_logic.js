@@ -3,7 +3,7 @@
  * "Overnight: facts, model, matches, tables" in Run Control (commands/63_overnight.sh): how a scene facts build leads to it, and what comes after
  * a run (check -> rehearse -> look at the results -> the night). Pure logic; overnight_open.js acts, tests/frontend/test_overnight_next.js.
  */
-import { isDebugLine, statusInfo } from './launcher_logic.js';
+import { isDebugLine, statusInfo, typedName } from './launcher_logic.js';
 import { FACTS_COMMAND, bareFolder, formSplit, sameFolder, splitFolder } from './scene_facts_logic.js';
 
 export const NIGHT_COMMAND = 'overnight';
@@ -61,18 +61,19 @@ export function modelValues(values, facts, use) {
 export function nightStore(facts, runs = [], ids = []) {
   if (!facts || !facts.store) return null;
   const name = String(facts.run || FIRST_RUN_NAME);
+  const named = (/** @type {string} */ first) => (name === FIRST_RUN_NAME ? [first] : [typedName(facts.mode, name), name]);   // the second: a run from before its name said its type
   if (facts.folder) {   // the run said itself where it writes (results_folder.json): a folder of its own below the chosen one
     const own = bareFolder(facts.folder), linked = bareFolder(facts.folder_base || '');
     return { store: own, ...(linked ? { base: linked } : {}), data: String(facts.data || ''), split: splitFolder(facts.split),
-      runs: runs.length ? runs : [linked && name === FIRST_RUN_NAME ? own.split(/[\\/]/).pop() || name : name], ...(ids.length ? { ids } : {}) };
+      runs: runs.length ? runs : named(linked ? own.split(/[\\/]/).pop() || name : name), ...(ids.length ? { ids } : {}) };
   }
   const base = bareFolder(facts.base || '');
   if (base) {   // a results folder names its model, also in its rehearsal
-    const folder = bareFolder(facts.store), named = name === FIRST_RUN_NAME ? folder.split(/[\\/]/).pop() || name : name;
-    return { store: `${folder}${facts.mode === 'rehearse' ? '_rehearsal' : ''}`, base, data: String(facts.data || ''), split: splitFolder(facts.split), runs: runs.length ? runs : [named], ...(ids.length ? { ids } : {}) };
+    const folder = bareFolder(facts.store);
+    return { store: `${folder}${facts.mode === 'rehearse' ? '_rehearsal' : ''}`, base, data: String(facts.data || ''), split: splitFolder(facts.split), runs: runs.length ? runs : named(folder.split(/[\\/]/).pop() || name), ...(ids.length ? { ids } : {}) };
   }
   const own = name === FIRST_RUN_NAME ? '' : `_${name.replace(/^[._]+|[._]+$/g, '')}`;
-  return { store: `${bareFolder(facts.store)}${facts.mode === 'rehearse' ? `${own}_rehearsal` : ''}`, data: String(facts.data || ''), split: splitFolder(facts.split), runs: runs.length ? runs : [name],
+  return { store: `${bareFolder(facts.store)}${facts.mode === 'rehearse' ? `${own}_rehearsal` : ''}`, data: String(facts.data || ''), split: splitFolder(facts.split), runs: runs.length ? runs : named(name),
     ...(ids.length ? { ids } : {}) };
 }
 
@@ -218,5 +219,5 @@ export function nightOpen(run) {
 /** The newest match set of one of these model runs (the list comes newest first), by id before name: results kept from an earlier run have its name. @param {any[]} sets @param {string[]} runs @param {string[]} [ids] */
 export function matchSetOf(sets, runs, ids = []) {
   const all = sets || [];
-  return all.find((m) => ids.includes(String(m.run_id))) || all.find((m) => runs.includes(String(m.run_name))) || null;
+  return all.find((m) => ids.includes(String(m.run_id))) || runs.map((r) => all.find((m) => String(m.run_name) === r)).find(Boolean) || null;
 }

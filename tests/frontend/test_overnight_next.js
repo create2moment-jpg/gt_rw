@@ -52,6 +52,9 @@ export async function register(base) {
       expect(n.open).toEqual({ store: '/s_rehearsal', data: '/d', split: 'test', runs: ['night'] });
       expect(N.nightStore({ ...NIGHT, mode: 'rehearse', run: 'model_b' }).store).toBe('/s_model_b_rehearsal');
       expect(N.nightStore({ ...NIGHT, run: 'model_b' }).store).toBe('/s');
+      expect(N.nightStore({ ...NIGHT, run: 'model_b' }).runs).toEqual(['nightly_model_b', 'model_b']);
+      expect(N.nightStore({ ...NIGHT, mode: 'rehearse', run: 'model_b' }).runs[0]).toBe('rehearse_model_b');
+      expect(N.matchSetOf([{ run_name: 'model_b' }, { run_name: 'nightly_model_b' }], ['nightly_model_b', 'model_b']).run_name).toBe('nightly_model_b');
       expect(N.nightStore({ ...NIGHT, mode: 'rehearse', store: '/s/' }).store).toBe('/s_rehearsal');
     });
     it('a results folder: its name is the run, the scene facts stay where they are', () => {

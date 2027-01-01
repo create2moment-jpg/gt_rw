@@ -29,7 +29,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, nameSuffix, onlyChoice, needsText, runNameOf, withConfig,
+  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, nameSuffix, onlyChoice, modeOf, needsText, runNameOf, typedName, withConfig,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -430,7 +430,7 @@ export function mount(root, ctx) {
       input = h('input', { id, type: 'checkbox', role: 'switch', class: 'sx-switch', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
     } else if (p.role === 'run_name' && v[configOf(c)]) {
       const config = () => (ts.values[c.id] || v)[configOf(c)];
-      input = h('span', { class: 'lc-name-row' }, h('span', { class: 'lc-name-config' }, `${config()}_`),
+      input = h('span', { class: 'lc-name-row' }, h('span', { class: 'lc-name-config' }, `${typedName(modeOf(c, v), config())}_`),
         h('input', { id, class: 'input', type: 'text', value: nameSuffix(v[p.name] || '', config()), spellcheck: 'false', maxlength: 40, placeholder: 'your addition (optional)', 'aria-label': 'Your addition to the run name',
           oninput: (/** @type {Event} */ e) => set(runNameOf(config(), /** @type {HTMLInputElement} */ (e.target).value)) }));
     } else if (onlyChoice(p)) {

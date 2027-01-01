@@ -74,6 +74,7 @@ what the exit code means. 0 = no open problem. 1 = finished with a warning, or s
 evaluated. 130 = stopped. The Runs table shows the same words.
 
 **Run name:** in Run Control it is the name of the config plus your addition (the line under *Config*). In a terminal it is `NIGHT_RUN_NAME`, default `night`.
+A name that was given gets the type of the run in front in every list, table and export folder: `rehearse_<name>` or `nightly_<name>`. Work folders keep the bare name.
 
 **When the evaluator fails**, the log says the reason in words, with the exit code, the last lines of its log and the path of the full one. Its options and config are
 tried before the scene facts are built (half a minute, no GPU): a wrong one ends the start with `CHECK FAILED`. When three parts in a row fail for the same reason and
@@ -104,7 +105,7 @@ the time per batch of each stage (waiting for data, moving to the GPU, model, me
 Logs: `<NIGHT_STORE>.night/chunks/<chunk>/log.txt`, `logs/`, `night.log`. Redo only compact and export: `sh commands/63_overnight.sh --export`.
 
 ## 4. Analyse: read the page first, then three ways
-**`NIGHT_STORE/export/report.html`** (a second model: `export/<NIGHT_RUN_NAME>/report.html`) is one page for a colleague: what was evaluated, the numbers
+**`NIGHT_STORE/export/report.html`** (a second model: `export/nightly_<NIGHT_RUN_NAME>/report.html`) is one page for a colleague: what was evaluated, the numbers
 with their intervals, weak spots, causes, the difference to the other model, and what the page cannot tell. Open it in a browser, print it or send it on; it
 holds no recording names. Again, or with another model beside it: the button **Report** in Query & Cohorts, or `python -m sensor_state report`.
 

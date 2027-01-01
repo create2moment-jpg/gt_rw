@@ -5,7 +5,7 @@
  * one line per thing a run is about, with its value; a click opens the editor. Also the search of the command list. Pure logic
  * (launcher.js, launcher_card.js and launcher_picker.js draw it).
  */
-import { changedParams, fieldShown } from './launcher_logic.js';
+import { changedParams, fieldShown, modeOf, typedName } from './launcher_logic.js';
 import { SOURCE_NAMES } from './launcher_setups_logic.js';
 import { trainingText } from './training_run_logic.js';
 
@@ -180,6 +180,7 @@ export function rowText(cmd, row, v, warns = {}) {
   let text, title;
   if (missing && ps.length === 1) { text = 'Required'; title = first.help || ''; }
   else if (row.key === 'config') { text = x || 'Choose a config'; title = text; }
+  else if (row.key === 'run_name') { text = x ? typedName(modeOf(cmd, v), x) : 'Not set'; title = text; }
   else if (row.key === 'checkpoint') {
     const tr = ps.find((p) => p.role === 'training_run'), run = tr ? val(tr) : '';
     text = run ? trainingText(run, x) : pathTail(x, 2) || 'Default checkpoint';

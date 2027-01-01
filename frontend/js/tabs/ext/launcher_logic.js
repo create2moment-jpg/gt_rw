@@ -45,6 +45,10 @@ export function runNameOf(config, suffix) {
   const s = String(suffix || '').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[_.]+|[_.]+$/g, '');
   return s ? `${config}_${s}` : config;
 }
+/** The name as the results carry it: what kind of run it was comes first (shown_name in tools/sensor_state/overnight.py). @param {string} mode @param {string} name */
+export const typedName = (mode, name) => `${mode === 'rehearse' ? 'rehearse' : 'nightly'}_${name}`;
+/** What to do of a command, '' = it has no such field. @param {any} cmd @param {Record<string, string>} v */
+export const modeOf = (cmd, v) => { const p = /** @type {any[]} */ ((cmd && cmd.params) || []).find((x) => x.role === 'mode'); return p ? String(v[p.name] || '') : ''; };
 /** The fields of a command that make the name, null = it has none. @param {any} cmd */
 const nameFields = (cmd) => {
   const ps = /** @type {any[]} */ ((cmd && cmd.params) || []), name = ps.find((p) => p.role === 'run_name'), config = ps.find((p) => p.role === 'config');
@@ -93,9 +97,10 @@ export function fieldShown(p, v) {
   return neg ? !has : has;
 }
 
-/** Do other fields appear or disappear with this change of the values (the form must be drawn again)? @param {any[]} params @param {Record<string, string>} before @param {Record<string, string>} after */
+/** Do other fields appear or disappear, or does the run name say another type, with this change of the values (the form must be drawn again)? @param {any[]} params @param {Record<string, string>} before @param {Record<string, string>} after */
 export function shownChanges(params, before, after) {
-  return params.some((p) => fieldShown(p, before) !== fieldShown(p, after));
+  const named = params.some((p) => p.role === 'run_name'), mode = params.find((p) => p.role === 'mode');
+  return (named && !!mode && before[mode.name] !== after[mode.name]) || params.some((p) => fieldShown(p, before) !== fieldShown(p, after));
 }
 
 /**
