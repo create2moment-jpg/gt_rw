@@ -75,6 +75,7 @@ SUITES.push('./test_refpoints.js');
 SUITES.push('./test_plugins.js');
 SUITES.push('./test_registry.js');
 SUITES.push('./test_scorecard.js');
+SUITES.push('./test_compare_nights.js');
 SUITES.push('./test_debug_runs.js');
 SUITES.push('./test_performance.js');
 SUITES.push('./test_tab_finder.js');

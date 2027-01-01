@@ -1,0 +1,119 @@
+"""Several nights in one results folder (night_compare.py): with the real module, its refusals, and the route."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+WS = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(WS / "backend"))
+
+from gtdebug_backend import launcher as L  # noqa: E402
+from gtdebug_backend import night_compare as NC  # noqa: E402
+from gtdebug_backend.ext import launcher as X  # noqa: E402
+from gtdebug_backend.sensor_state_view import results as R  # noqa: E402
+from gtdebug_backend.store import BadRequest, Forbidden, NotFound  # noqa: E402
+
+SRC = WS / "modules" / "sensor_state" / "src"
+if not SRC.is_dir():
+    pytest.skip("the sensor_state module is not in this checkout", allow_module_level=True)
+
+
+def cli(*args: str) -> None:
+    env = {**os.environ, "PYTHONPATH": str(SRC), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    p = subprocess.run([sys.executable, "-B", "-m", "sensor_state", *args], env=env, capture_output=True, text=True, timeout=120, check=False)
+    assert p.returncode == 0, p.stderr[-800:] + p.stdout[-800:]
+
+
+def listing(root: Path) -> dict[str, str]:
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory) -> dict[str, Path]:
+    """Scene facts and three nights that read them; all three runs have the name "night", as in real life."""
+    tmp = tmp_path_factory.mktemp("compare")
+    facts = tmp / "results" / "scene_facts"
+    cli("build", "--reader", "synthetic", "--data", "basic", "--workers", "1", "--out", str(facts), "--limit-recordings", "1")
+    out = {"facts": facts}
+    for n in (1, 2, 3):
+        night = tmp / "results" / f"2027_01_0{n}_200000"
+        cli("link", "--store", str(night), "--base", str(facts))
+        cli("add-run", "--store", str(night), "--data", str(facts), "--reader", "synthetic", "--option", "miss_rate=0.2", "--option", f"seed={n}", "--run-name", "night")
+        cli("match", "--store", str(night), "--workers", "1")
+        out[f"n{n}"] = night
+    return out
+
+
+@pytest.fixture()
+def launcher(made, tmp_path, monkeypatch):
+    lc = L.Launcher(str(tmp_path / "ws"))
+    rows = [{"name": k, "command": "overnight", "status": "ok", "facts": {"mode": "night", "folder": str(made[k]), "folder_base": str(made["facts"])}} for k in ("n1", "n2", "n3")]
+    monkeypatch.setattr(lc, "runs", lambda limit=50: {"runs": rows})
+    return lc, rows
+
+
+def test_three_nights_in_one_folder_and_the_nights_stay_as_they_are(made, launcher):
+    lc, _ = launcher
+    before = {k: listing(made[k]) for k in made}
+    got = [lc.night_compare(k) for k in ("n1", "n2", "n3")]
+    assert {k: listing(made[k]) for k in made} == before
+    store = Path(got[0]["store"])
+    assert {g["store"] for g in got} == {str(store)} and store.parent == made["n1"].parent / "_compare" and got[0]["base"] == str(made["facts"])
+    sets = R.overview(store)["match_sets"]
+    assert len(sets) == 3 and {m["run_id"] for m in sets} == {i for g in got for i in g["run_ids"]}
+    after = listing(store)
+    assert lc.night_compare("n2") == got[1] and listing(store) == after, "a second time copies nothing"
+
+
+def test_the_list_says_which_nights_go_together(made, launcher):
+    lc, rows = launcher
+    got = {k: x["compare"] for k, x in lc.nights()["nights"].items()}
+    assert len({x["facts"] for x in got.values()}) == 1 and got["n1"]["facts"] and not any(x["why"] for x in got.values())
+    rows[0]["status"] = "running"
+    assert lc.nights()["nights"]["n1"]["compare"] == {"facts": "", "why": "it is running"}
+    with pytest.raises(BadRequest, match="running"):
+        lc.night_compare("n1")
+
+
+def test_what_cannot_be_compared_says_why_and_copies_nothing(made, launcher, tmp_path, monkeypatch):
+    lc, rows = launcher
+    hand = tmp_path / "my_folder"
+    hand.mkdir()
+    empty = tmp_path / "2027_01_09_200000"
+    cli("link", "--store", str(empty), "--base", str(made["facts"]))
+    for folder, base, why in ((hand, made["facts"], "folder of their own"), (made["n1"], "", "scene facts"), (made["n1"], tmp_path, "scene facts"), (empty, made["facts"], "no results"), (tmp_path / "gone", made["facts"], "not there")):
+        rows[0]["facts"].update(folder=str(folder), folder_base=str(base))
+        with pytest.raises(BadRequest, match=why):
+            lc.night_compare("n1")
+    monkeypatch.setattr(NC, "facts_id", lambda folder: "")
+    rows[0]["facts"].update(folder=str(made["n1"]), folder_base=str(made["facts"]))
+    with pytest.raises(BadRequest, match="cannot be read"):
+        lc.night_compare("n1")
+    assert not (tmp_path / "_compare").exists()
+    with pytest.raises(NotFound):
+        lc.night_compare("another")
+
+
+def test_a_continued_night_gives_its_last_run(tmp_path):
+    for name, doc in {"a": {"created_utc": "1"}, "b": {"created_utc": "2", "appended_from": ["a"]}, "c": {"created_utc": "3"}}.items():
+        (tmp_path / "runs" / name).mkdir(parents=True)
+        (tmp_path / "runs" / name / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
+    (tmp_path / "runs" / "d").mkdir()
+    (tmp_path / "runs" / "d" / "manifest.json").write_text("{", encoding="utf-8")
+    assert NC.heads(tmp_path) == ["b", "c"]
+
+
+def test_the_route_answers_only_on_this_machine(launcher, monkeypatch):
+    lc, _ = launcher
+    monkeypatch.delenv("GTWB_ALLOW_LAUNCH", raising=False)
+    here, wide = (SimpleNamespace(bind_host=h, ext_state={"launcher": {"launcher": lc}}) for h in ("127.0.0.1", "0.0.0.0"))
+    assert X.handle(here, "POST", ["night_compare"], {}, b'{"run": "n1"}')["run_ids"]
+    with pytest.raises(Forbidden):
+        X.handle(wide, "POST", ["night_compare"], {}, b'{"run": "n1"}')

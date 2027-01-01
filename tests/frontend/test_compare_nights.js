@@ -1,0 +1,143 @@
+// @ts-check
+/** Compare nights: which can be ticked, the copy of each and what is opened then (compare_nights.js), and the table of all models (compare_group.js). */
+import { describe, it, expect } from './runner.js';
+
+/** @param {string} base */
+export async function register(base) {
+  const L = await import(base + 'js/tabs/ext/compare_nights_logic.js');
+  const D = await import(base + 'js/tabs/ext/compare_nights.js');
+  const G = await import(base + 'js/tabs/ext/compare_group.js');
+
+  const run = (/** @type {string} */ name, /** @type {number} */ started) => ({ name, command: 'overnight', status: 'ok', started, facts: { mode: 'night', store: '/r', folder: `/r/${name}`, folder_base: '/r/scene_facts', data: '/d', split: 'TEST', run: 'night', config: `cfg_${name}` } });
+  const info = (/** @type {string} */ name, /** @type {any} */ compare = { facts: 'f1', why: '' }) => ({ folder: `/r/${name}`, recordings: 340, evaluated: 324, left_out: 0, frames: 1, boxes: 1, models: ['night'], can_delete: true, why: '', compare });
+  const infos = () => ({ n1: info('n1'), n2: info('n2'), n3: info('n3'), n4: info('n4', { facts: 'f2', why: '' }), n5: info('n5', { facts: '', why: 'it is running' }) });
+  const rowsOfRuns = [1, 2, 3, 4, 5].map((i) => run(`n${i}`, 1000 * i));
+
+  const answer = (/** @type {number} */ f1a, /** @type {number} */ f1b, objects = 100) => {
+    const one = (/** @type {number} */ r, /** @type {number} */ f1) => ({ run: r, label_kind: 'auto', counts: { labels: objects + 5, recordings: 3, tp: 1, fn: 1, fp: 1 }, unknown: { labels: 0 }, recall: { value: 0.11 }, precision: { value: 0.11 }, f1: { value: f1 },
+      false_boxes: { value: 99 }, ap: { available: true, map: 0.11 }, detection: { found_share: 0.9, right_class_share: 0.95, on_object_share: 0.9 }, errors: { position_m: { n: 1, median: 0.4, p90: 1 } } });
+    const d = (/** @type {number} */ a, /** @type {number} */ b) => ({ a, b, difference: b - a, better: b > a ? 'b' : b < a ? 'a' : 'equal' });
+    return { answers: [one(0, f1a), one(1, f1b)], comparisons: [{ label_kind: 'auto', common: { labels: objects, frames: 9 }, ap: { available: true, map: d(0.5, 0.6) }, errors_on_common_hits: { position_error_m: d(0.5, 0.25) },
+      rows: [{ difference: { precision: d(0.8, 0.9), recall: d(0.7, 0.75), f1: d(f1a, f1b), fp: d(40, 1200) } }] }] };
+  };
+
+  describe('compare_nights.logic', () => {
+    it('the newest first; what cannot be ticked says why', () => {
+      const rows = L.nightRows([...rowsOfRuns].reverse().map((r) => ({ name: r.name, started: r.started, config: r.facts.config, rehearsal: false, run: r, use: { store: r.facts.folder } })), infos());
+      expect(rows.map((/** @type {any} */ r) => r.name).join()).toBe('n5,n4,n3,n2,n1');
+      expect(`${rows[4].title}|${rows[4].facts}`).toBe('cfg_n1|324 of 340 recordings · n1');
+      const ticked = [rows[4]];
+      expect(rows.map((/** @type {any} */ r) => L.blocked(r, ticked)).join('|')).toBe('it is running|it was judged with other scene facts|||');
+      expect(L.nightOfFolder(rows, infos(), '\\r\\n2\\').join()).toBe('n2');
+    });
+    it('an older backend: nothing can be ticked, with the way out', () => {
+      const rows = L.nightRows([{ name: 'n1', started: 1, config: 'c', rehearsal: false, run: {}, use: { store: '/r/n1' } }], { n1: { ...info('n1'), compare: undefined } });
+      expect(L.blocked(rows[0], [])).toContain('restart the workbench');
+    });
+    it('the newest match set of each run; a run without one is left out', () => {
+      const sets = [{ run_id: 'b', match_set_id: 'new_b' }, { run_id: 'b', match_set_id: 'old_b' }, { run_id: 'a', match_set_id: 'set_a' }];
+      expect(L.setsOf(sets, ['a', 'not_matched', 'b']).join()).toBe('set_a,new_b');
+    });
+    it('chosen together: by run, and after a reload everything in the folder of the comparison', () => {
+      const models = ['a', 'b', 'c'].map((x) => ({ id: `set_${x}`, run_id: x }));
+      const ids = (/** @type {any} */ runs, /** @type {string} */ folder) => L.chosenModels(models, runs, folder).map((/** @type {any} */ m) => m.id).join();
+      expect([ids(['c', 'a', 'gone'], '/r/n1'), ids(undefined, '/r/_compare/f1'), ids(undefined, 'C:\\r\\_compare\\f1'), ids(undefined, '/r/n1')].join('|')).toBe('set_a,set_c|set_a,set_b,set_c|set_a,set_b,set_c|');
+    });
+    it('one label kind for all rows, not the largest of each pair', () => {
+      const doc = (/** @type {Record<string, number>} */ n) => ({ answers: [0, 1].flatMap((run) => Object.entries(n).map(([k, labels]) => ({ run, label_kind: k, counts: { labels } }))) });
+      const pairs = [doc({ auto: 500, manual: 60 }), doc({ auto: 10, manual: 70 }), doc({ manual: 50 })];
+      expect([L.commonKind(pairs, ''), L.commonKind(pairs.slice(0, 2), ''), L.commonKind(pairs, 'auto'), L.commonKind([doc({ auto: 5 }), doc({ manual: 5 })], ''), L.commonKind([], '')].join('|')).toBe('manual|auto|auto||');
+    });
+    it('the same model twice is listed once, and that is said', () => {
+      expect(L.hiddenLine([{ run_id: 'a' }, { run_id: 'b' }], ['a', 'b', 'c'])).toContain('1 of the 3 chosen results is not listed');
+      expect(L.hiddenLine([{ run_id: 'a' }], ['a']) + L.hiddenLine([], null)).toBe('');
+    });
+    it('a row takes the numbers of the pair, not those of each model alone', () => {
+      const r = L.groupRow(answer(0.7, 0.8), 'auto');
+      expect([r.values.f1, r.values.recall, r.values.fp, r.values.ap, r.values.position, r.reference.f1, r.change.toFixed(2), r.better, r.objects].join()).toBe('0.8,0.75,1200,0.6,0.25,0.7,0.10,b,100');
+      expect(L.groupRow({ answers: [] }, '')).toBeNull();
+      expect(`${L.unevenPairs([r, L.groupRow(answer(0.7, 0.8, 90), 'auto')])}|${L.unevenPairs([r, null, r])}`).toBe('true|false');
+    });
+  });
+
+  const world = (/** @type {any} */ o = {}) => {
+    /** @type {string[]} */ const log = [];
+    const states = /** @type {any} */ ({});
+    const ctx = /** @type {any} */ ({ client: { base: '', invalidate() {} }, data: { clearCaches() {} }, bus: { emit() {} }, tabState: (/** @type {string} */ id) => states[id] || (states[id] = {}), navigate: (/** @type {string} */ t) => log.push(`go ${t}`) });
+    const api = { runs: async () => ({ runs: rowsOfRuns }), nights: async () => ({ nights: infos() }), nightTrashList: async () => ({ items: [] }),
+      nightCompare: async (/** @type {string} */ n) => { log.push(`copy ${n}`); if (o.fail === n) throw new Error('the disk is full'); return { store: '/r/_compare/f1', base: '/r/scene_facts', run_ids: [o.same ? 'run_x' : `run_${n}`] }; } };
+    const store = { status: async () => ({ settings: { enabled: true, store_folder: '/r/scene_facts', results_folder: '/r/n1', dataset_folder: '/d', split: 'test' } }),
+      saveSettings: async (/** @type {any} */ v) => { log.push(`set ${v['sensor_state.results_folder']}`); return {}; },
+      get: async () => ({ match_sets: (o.sets || ['n3', 'n2', 'n1']).map((/** @type {string} */ n) => ({ run_id: `run_${n}`, match_set_id: `set_${n}` })) }) };
+    return { ctx, api, store, log, states };
+  };
+  const box = (/** @type {HTMLElement} */ el, /** @type {string} */ name) => /** @type {HTMLInputElement} */ (el.querySelector(`input[value="${name}"]`));
+  const main = (/** @type {HTMLElement} */ el) => /** @type {HTMLButtonElement} */ (el.querySelector('.btn-primary'));
+  const until = async (/** @type {() => any} */ f) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); };
+
+  describe('compare_nights.dialog', () => {
+    it('the open night is ticked; three are copied one after the other and the Scorecard opens with all', async () => {
+      const w = world(), d = D.openCompareNights(w.ctx, { api: w.api, store: w.store });
+      await d.ready;
+      expect([box(d.el, 'n1').checked, main(d.el).disabled, box(d.el, 'n5').disabled, box(d.el, 'n4').disabled].join()).toBe('true,true,true,true');
+      box(d.el, 'n2').click(); box(d.el, 'n3').click();
+      expect(main(d.el).textContent).toBe('Compare 3 nights');
+      main(d.el).click();
+      await until(() => w.log.includes('go scorecard'));
+      expect(w.log.join('|')).toBe('copy n3|copy n2|copy n1|set /r/_compare/f1|go scorecard');
+      expect(`${w.states.scorecard.a}|${w.states.scorecard.b}|${w.states.scorecard.group.join()}|${document.contains(d.el)}`).toBe('set_n3|set_n2|run_n3,run_n2,run_n1|false');
+    });
+    it('a copy that fails says why, and nothing that was open changes', async () => {
+      const w = world({ fail: 'n1' }), d = D.openCompareNights(w.ctx, { ticked: ['n1', 'n2'], api: w.api, store: w.store });
+      await d.ready;
+      main(d.el).click();
+      await until(() => /disk is full/.test(d.el.textContent || ''));
+      expect(`${/Not compared: the disk is full/.test(d.el.textContent || '')}|${w.log.join()}|${main(d.el).disabled}`).toBe('true|copy n2,copy n1|false');
+      d.el.close();
+    });
+    it('a night that is not matched with the labels yet stays chosen', async () => {
+      const w = world({ sets: ['n1'] }), d = D.openCompareNights(w.ctx, { ticked: ['n1', 'n2'], api: w.api, store: w.store });
+      await d.ready;
+      main(d.el).click();
+      await until(() => w.log.includes('go scorecard'));
+      expect(`${w.states.scorecard.a}|${w.states.scorecard.b}|${w.states.scorecard.group.join()}`).toBe('set_n1|null|run_n2,run_n1');
+    });
+    it('the same results twice are no comparison, and nothing that was open changes', async () => {
+      const w = world({ same: true }), d = D.openCompareNights(w.ctx, { ticked: ['n1', 'n2'], api: w.api, store: w.store });
+      await d.ready;
+      main(d.el).click();
+      await until(() => /same results/.test(d.el.textContent || ''));
+      expect(w.log.join('|')).toBe('copy n2|copy n1');
+      d.el.close();
+    });
+  });
+
+  describe('compare_nights.table', () => {
+    const models = [{ id: 'x', name: 'X' }, { id: 'r', name: 'R' }, { id: 'y', name: 'Y' }];
+    it('each model against the reference; one that fails keeps its row; a row opens its pair', async () => {
+      /** @type {string[]} */ const asked = [], picked = [];
+      let busy = true;
+      const api = { post: async (/** @type {string} */ path, /** @type {any} */ b) => {
+        if (path !== 'metrics/run') return {};
+        if (busy) { busy = false; throw Object.assign(new Error('busy'), { code: 'busy' }); }
+        asked.push(b.runs.join('-'));
+        if (b.runs[1] === 'y') throw Object.assign(new Error('other range'), { code: 'ranges_differ', details: {} });
+        return { answer: answer(0.7, 0.8) };
+      } };
+      const t = G.createGroupTable({ base: '', models, reference: 'r', selected: 'x', kind: 'auto', waiting: false, choose: (/** @type {string} */ id) => picked.push(id), api: /** @type {any} */ (api) });
+      await t.ready;
+      const rows = [...t.el.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent).join(','));
+      expect(asked.join('|')).toBe('r-x|r-y');
+      expect(rows[0]).toBe('R (reference),0.90,0.95,0.70,0.80,0.70,40,0.50,0.50 m,–');
+      expect(rows[1]).toBe('X,0.90,0.95,0.75,0.90,0.80,1,200,0.60,0.25 m,+0.10');
+      expect(rows[2]).toContain('Must be matched again first');
+      /** @type {HTMLElement} */ (t.el.querySelectorAll('tbody tr')[2]).click();
+      expect(picked.join()).toBe('y');
+      t.unmount();
+    });
+    it('while a command runs nothing is calculated unasked', () => {
+      const t = G.createGroupTable({ base: '', models, reference: 'r', selected: 'x', kind: '', waiting: true, choose() {}, api: /** @type {any} */ ({ post: async () => { throw new Error('asked'); } }) });
+      expect(t.el.querySelector('button')?.textContent).toBe('Calculate now');
+    });
+  });
+}

@@ -33,6 +33,7 @@ Routes
   GET  night_trash                 the trashed results folders of nights
   POST night_trash                 {"run", "dry_run": true} -> its size; dry_run false: moved to _trash beside it -> "trash_id"
   POST night_restore               {"run", "trash_id"} -> moved back
+  POST night_compare               {"run"} -> its results copied into _compare beside the nights: {"store", "base", "run_ids"}
   POST night_trash_empty           {} -> preview with "token"; {"confirm": token} -> deleted for good
   GET  browse_roots                the folders the file browser may show (env.local.sh and recent values, the
                                    model.checkpoint_roots setting, home, artifacts/) -> {"allowed", "roots", ...}
@@ -287,6 +288,10 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         if route == "night_trash":
             return lc.night_trash(run, dry_run=b.get("dry_run") is not False)
         return lc.night_restore(run, str(b.get("trash_id") or "")) if route == "night_restore" else lc.night_trash_empty(str(b.get("confirm") or ""))
+    if route == "night_compare":   # copies results into a folder beside them (night_compare.py)
+        if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
+            raise Forbidden("comparing nights needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")
+        return lc.night_compare(str(b.get("run") or ""))
     if route == "dismiss_job":  # in-memory only; same guard as delete
         if not _bound_loopback(app) and os.environ.get("GTWB_ALLOW_LAUNCH") != "1":
             raise Forbidden("dismissing jobs needs a loopback-bound workbench (or GTWB_ALLOW_LAUNCH=1)")

@@ -188,6 +188,17 @@ both hashes. The parts before are valid. Put the first file back and start again
 An earlier run without a note: `python -m sensor_state label --store <folder> --run <run> --training-run <id> --checkpoint-name last.ckpt` (add `--base <store>` for a
 results folder).
 
+## Compare several nights
+Scorecard, **Compare nights …** (also in the details of a night in the run menu): tick 2 to 8 nights, press **Compare**. Their results are copied into
+`<results folder>/_compare/<dataset version>` beside the nights (no GPU; the nights are only read; what was copied before is not copied again). That folder is then the
+open results folder. The Scorecard shows all of them in one table, each against the one chosen in "compared with", and a click on a row shows that pair in detail.
+**Play … models together** draws their boxes in the player, on the sequences all of them have.
+
+- Together: nights that were judged with the same scene facts (same dataset version). Others cannot be ticked, and the list says why.
+- Another range, or matched by an older version: the row says "Must be matched again first"; click it and press the button (CPU only).
+- The same checkpoint with the same settings is one model: it is listed once, and the page says so.
+- `_compare` holds copies only. It can be deleted at any time, the next Compare makes it again.
+
 ## A second model in the same store (without `NIGHT_BASE`)
 Keep `NIGHT_STORE`, change `NIGHT_CHECKPOINT` and give the run a new name: `export NIGHT_RUN_NAME="model_b"`. Both models then lie in one store and can be
 compared. State and logs: `<NIGHT_STORE>.night_model_b`, tables: `<NIGHT_STORE>/export/model_b`. With the same name the night stops and says so.

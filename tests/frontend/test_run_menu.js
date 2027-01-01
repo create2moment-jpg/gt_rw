@@ -368,7 +368,7 @@ export async function register(base) {
       m.key('ArrowRight');
       const d = m.menu.el.querySelector('.rm-details');
       expect([...d.querySelectorAll('.rm-value')].map((v) => v.textContent).join('|')).toBe('n_new|/r/2026_12_30_220000');
-      expect([...d.querySelectorAll('button')].map((b) => b.textContent).join('|')).toBe('Copy|Copy|▶ Play|Scorecard|Delete…');
+      expect([...d.querySelectorAll('button')].map((b) => b.textContent).join('|')).toBe('Copy|Copy|▶ Play|Scorecard|Compare …|Delete…');
       expect(m.menu.el.querySelector('.rm-item.open .rm-more').getAttribute('aria-expanded')).toBe('true');
       m.key('ArrowLeft');
       expect(m.menu.el.querySelector('.rm-details')).toBe(null);
@@ -400,7 +400,7 @@ export async function register(base) {
       expect(`${await details(m, 'eval_b')}`).toBe('Show');
       m.end();
       m = mount({ noStorage: true, infos: null });
-      expect(await details(m, 'night:n_new')).toBe('▶ Play|Scorecard');
+      expect(await details(m, 'night:n_new')).toBe('▶ Play|Scorecard|Compare …');
       m.end();
       m = mount({ protect: ['pinned'] });
       expect(await details(m, 'eval_b')).toBe('Show|Cannot be deleted: it is pinned');

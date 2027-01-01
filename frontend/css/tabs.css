@@ -896,3 +896,17 @@ span.rs-crit { color: var(--err); }
 .ov-notes-n { color: var(--accent); white-space: nowrap; }
 .ov-notes[open] > summary { margin-bottom: 6px; }
 .ov-whose { margin-top: -4px !important; }
+
+/* compare nights: the dialog and the table of all chosen models */
+.cn-dialog { width: min(680px, 94vw); }
+.cn-dialog h3 { margin: 0 0 4px; } .cn-dim { color: var(--text-dim); font-size: var(--fs-sm); margin: 0 0 10px; }
+.cn-list { max-height: min(52vh, 460px); overflow: auto; border: 0.5px solid var(--border-strong); border-radius: var(--radius-sm); }
+.cn-list > .cn-dim { margin: 12px; }
+.cn-row { display: grid; grid-template-columns: auto 10.5em minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 12px; cursor: pointer; }
+.cn-row + .cn-row { border-top: 0.5px solid var(--border); }
+.cn-row:hover { background: var(--bg-2); } .cn-row:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cn-when { font-variant-numeric: tabular-nums; color: var(--text-dim); font-size: var(--fs-sm); }
+.cn-what { min-width: 0; } .cn-what b, .cn-what small { display: block; overflow-wrap: anywhere; } .cn-what b { font-weight: 600; } .cn-what small { color: var(--text-dim); }
+.cn-off { cursor: default; } .cn-off b, .cn-off .cn-when { opacity: .55; }
+.cn-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; } .cn-say { flex: 1; margin: 0; }
+.cg-name { max-width: 30em; overflow: hidden; text-overflow: ellipsis; } .cg-dim { color: var(--text-dim); } .cg-on > td { background: var(--bg-2); } .cg-on .cg-name { font-weight: 650; }

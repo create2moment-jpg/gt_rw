@@ -182,7 +182,7 @@ export async function register(base) {
       const f = fake();
       expect(await O.openResults(f.ctx, use, f.api)).toBe(true);
       expect(f.done).toEqual(['/s', 'scorecard']);
-      expect(f.tabs.scorecard).toEqual({ a: 'm1', b: null, kind: '' });      // nothing of what was compared before
+      expect(f.tabs.scorecard).toEqual({ a: 'm1', b: null, kind: '', group: null });      // nothing of what was compared before
     });
     it('the row asks the log for the run: several checkpoints, or results kept from a run with another name', async () => {
       const line = (/** @type {string} */ name, /** @type {string} */ id) => `10:00:02 ${name}: {"match": "was already done", "run_id": "${id}", "run_name": "${name}"}`;

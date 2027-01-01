@@ -132,7 +132,7 @@ function nightReport(ctx, use, api) {
 export async function openResults(ctx, use, api = new SensorStateApi(ctx.client.base || '')) {
   try {
     const set = await findResults(use, api);
-    Object.assign(ctx.tabState('scorecard'), { a: set.match_set_id, b: null, kind: '' });     // this run alone, not what was compared before
+    Object.assign(ctx.tabState('scorecard'), { a: set.match_set_id, b: null, kind: '', group: null });     // this run alone, not what was compared before
     forgetOldData(ctx);
     ctx.navigate('scorecard');
     return true;

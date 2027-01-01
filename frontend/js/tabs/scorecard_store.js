@@ -14,6 +14,9 @@ import { showRecording } from './ext/scene_facts_open.js';
 import { identityText, modelName } from './ext/identity.js';
 import { openCohorts, openWorstSequence, playAll } from './scorecard_go.js';
 import { createNumbers } from './scorecard_numbers.js';
+import { openCompareNights } from './ext/compare_nights.js';
+import { chosenModels, hiddenLine } from './ext/compare_nights_logic.js';
+import { createGroupTable } from './ext/compare_group.js';
 import { createReportButton } from './ext/metrics_report.js';
 import { SensorStateApi } from './ext/sensor_state_api.js';
 
@@ -131,12 +134,24 @@ function models(o, page, nameOf, late) {
   const report = createReportButton({ api: new SensorStateApi(ctx.client.base || ''), st: { a: runs[0].id, b: b ? a.id : '', set: '' }, sets: () => sets, me: `scorecard_report_${Math.random().toString(36).slice(2, 10)}` });
   report.el.classList.add('ov-report');
   const n = a.n_recordings;
+  // the models that were chosen together ("Compare nights"); two of them are what the page shows anyway
+  const settings = /** @type {any} */ ((o.input.status && o.input.status.settings) || {});
+  const chosen = chosenModels(/** @type {any[]} */ (view.models), ctx.tabState('scorecard').group, String(settings.results_folder || '')).map((m) => String(m.id));
+  const group = b && chosen.length > 2 && chosen.includes(a.id) && chosen.includes(b.id) ? createGroupTable({ base: ctx.client.base || '', reference: b.id, selected: a.id, kind: ctx.tabState('scorecard').kind || '', waiting: !!view.running,
+    models: chosen.map((/** @type {string} */ id) => ({ id, name: nameOf(/** @type {any} */ (view.models.find((m) => m.id === id))) })), choose: (id) => o.choose({ a: id }) }) : null;
+  if (group) page.insertBefore(group.el, numbers.el);          // all of them first, then the chosen pair in detail
+  const hidden = hiddenLine(all, ctx.tabState('scorecard').group);
+  if (hidden) page.insertBefore(h('p', { class: 'cn-dim' }, hidden), numbers.el);
+  const beside = b ? [...new Set([b.id, ...(group ? chosen : [])])].filter((id) => id !== a.id) : [];
+  const together = () => slowButton(`▶ Play ${beside.length + 1} models together`, 'Opening the player …', () => playAll(ctx, a.id, [a, ...beside.map((id) => view.models.find((m) => m.id === id))].map((m) => nameOf(/** @type {any} */ (m))).join(' + '), beside));
+  const nights = button('Compare nights …', () => { openCompareNights(ctx, { done: o.reload }); });
+  nights.title = 'Tick two or more nights and see them here together';
   const play = (/** @type {boolean} */ primary) => slowButton(typeof n === 'number' && n > 1 ? `▶ Play all ${n.toLocaleString('en-US')} sequences` : '▶ Play', 'Opening the player …', () => playAll(ctx, a.id, nameOf(a)), primary);
   const worst = slowButton('Start at the worst sequence', 'Looking for it in all sequences …', () => openWorstSequence(ctx, a.id, nameOf(a), kind));
-  if (b) next.append(button('Show what got worse', () => openCohorts(ctx, { a: b.id, b: a.id, mode: 'weak', kind, weakTab: 'changed' }), true), report.el, play(false), worst);
+  if (b) next.append(button('Show what got worse', () => openCohorts(ctx, { a: b.id, b: a.id, mode: 'weak', kind, weakTab: 'changed' }), true), together(), report.el, play(false), worst, nights);
   else {
-    next.append(play(true), report.el, worst);
+    next.append(play(true), nights, report.el, worst);
     if (view.state === 'many' && second) next.append(button('Compare with another model', () => second.select.focus()));
   }
-  return { unmount() { numbers.unmount(); report.unmount(); } };
+  return { unmount() { numbers.unmount(); report.unmount(); if (group) group.unmount(); } };
 }

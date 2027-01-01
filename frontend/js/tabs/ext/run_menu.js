@@ -11,6 +11,7 @@
  */
 import { h, clear, copyText } from '../../core/util.js';
 import { toast } from '../../components/ui.js';
+import { openCompareNights } from './compare_nights.js';
 import { StorageApi } from './storage_api.js';
 import { shownOn } from './shown_model.js';
 import { buttonLabel, pickable, pickedWords, deletable, deleteWords, filterEntries, groupByDay, kindChips, moveActive, parseQuery, runEntries, sortEntries, timeLabel, whenLabel, KINDS } from './run_menu_logic.js';
@@ -282,7 +283,8 @@ export function createRunMenu(ctx, host) {
       ...fact(e.night ? 'Run' : 'Id', e.id, 'id'), ...(e.folder ? fact('Folder', e.folder, 'folder') : []));
     const main = e.night
       ? [h('button', { class: 'btn btn-primary', type: 'button', onclick: () => play(e) }, '▶ Play'),
-        h('button', { class: 'btn', type: 'button', title: 'How good this model is, where it is weak and why', onclick: () => scorecard(e) }, 'Scorecard')]
+        h('button', { class: 'btn', type: 'button', title: 'How good this model is, where it is weak and why', onclick: () => scorecard(e) }, 'Scorecard'),
+        h('button', { class: 'btn', type: 'button', title: 'Tick more nights and see them together in the Scorecard', onclick: () => { close(false); openCompareNights(ctx, { ticked: [e.id] }); } }, 'Compare …')]
       : e.error ? [] : [h('button', { class: 'btn btn-primary', type: 'button', disabled: here, onclick: () => act(e) }, here ? 'On screen' : 'Show')];
     return h('div', { class: 'rm-details', role: 'group', 'aria-label': `Details of ${e.title}` },
       e.error ? h('p', { class: 'rm-bad' }, `It cannot be opened: ${e.error}`) : null,

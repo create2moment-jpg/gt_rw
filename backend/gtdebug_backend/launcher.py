@@ -33,6 +33,7 @@ from typing import Any
 from . import launcher_browse as B
 from . import launcher_memory as M
 from . import launcher_stop as ST
+from . import night_compare as NC
 from . import night_results as NR
 from . import plugins, procrun
 from . import replay_presets as RP
@@ -883,8 +884,20 @@ class Launcher:
             own = str(facts.get("folder") or "")
             folder = own or commands_data().written_store("overnight", facts)
             why = self._night_refusal(folder, live) if own else "it has no results folder of its own: delete it by hand"
-            out[str(r["name"])] = {**NR.summary(folder, facts), "shared": not own, "can_delete": not why, "why": why}
+            no = "it is running" if own and _real(own) in live else NC.refusal(own, str(facts.get("folder_base") or ""))
+            out[str(r["name"])] = {**NR.summary(folder, facts), "shared": not own, "can_delete": not why, "why": why,
+                                   "compare": {"facts": "" if no else NC.facts_id(own), "why": no}}
         return {"nights": out}
+
+    def night_compare(self, run: str) -> dict[str, Any]:
+        """The results of this night, copied beside those of other nights (``night_compare.py``)."""
+        facts = next((r["facts"] for r in self._night_rows() if str(r["name"]) == run), None)
+        if facts is None:
+            raise NotFound(f"no overnight run {run!r}")
+        folder = str(facts.get("folder") or "")
+        if folder and _real(folder) in self._live_nights():
+            raise BadRequest("This night cannot be compared: it is running")
+        return NC.collect(folder, str(facts.get("folder_base") or ""))
 
     def night_trash(self, run: str, dry_run: bool = True) -> dict[str, Any]:
         folder = self._night_folder(run)

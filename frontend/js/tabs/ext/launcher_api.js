@@ -65,6 +65,8 @@ export class LauncherApi {
   nightTrash(run, dryRun = true) { return this.call('POST', 'night_trash', { run, dry_run: dryRun }); }
   /** @param {string} run @param {string} trashId */
   nightRestore(run, trashId) { return this.call('POST', 'night_restore', { run, trash_id: trashId }); }
+  /** The results of a night copied beside those of other nights: {store, base, run_ids}. Minutes for a large one. @param {string} run */
+  nightCompare(run) { return this.call('POST', 'night_compare', { run }); }
   nightTrashList() { return this.call('GET', 'night_trash'); }
   /** Without a token the preview. @param {string} [confirm] */
   nightTrashEmpty(confirm) { return this.call('POST', 'night_trash_empty', confirm ? { confirm } : {}); }
