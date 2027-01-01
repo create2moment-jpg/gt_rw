@@ -68,7 +68,7 @@ LAYER: dict[str, str] = {
     "evidence": "feature", "studies": "feature", "sensors": "feature", "diagnostics": "feature",
     "added_results": "feature", "night_results": "feature", "night_compare": "feature", "restart": "feature",
     "radar_scans": "feature", "radar_attrs": "feature", "featuremaps": "feature", "negative_effects": "feature", "run_diff": "feature",
-    "sensor_state_view": "feature", "result_layers": "feature",
+    "sensor_state_view": "feature", "result_layers": "feature", "label_review": "feature",
     "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
     "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
     "live": "feature", "integ_ref": "feature", "launcher": "feature", "launcher_browse": "feature",
@@ -92,6 +92,7 @@ GROUP: dict[str, str] = {
     "aeb": "aeb",
     "sensor_state_view": "sensor_state",   # the optional Sensor state plug-in (task.sensor_state): needs the api and the kernel only
     "result_layers": "result_layers",      # task.result_layers: several models on one recording; reads the store of the sensor state
+    "label_review": "label_review",        # task.label_review: judges the cases of the ground truth check
     **dict.fromkeys(("night_results", "night_compare", "added_results"), "nights"),   # finished nights and added result folders: Run Control and the model layers list them
     "diagnostics": "diagnostics",
     "integ_ref": "integ_ref",   # the reference integration: its own group, it may use the sensors group (radar filter rules)
@@ -108,6 +109,7 @@ GROUP_REQUIRES: dict[str, set[str]] = {
     "sensor_state": set(),
     "nights": {"sensor_state"},
     "result_layers": {"sensor_state", "integ", "nights"},   # integ: the guarded folder browser of Run Control (launcher_browse)
+    "label_review": {"sensor_state"},
     "integ": {"nights"},
     "integ_ref": {"integ", "sensors"},
 }

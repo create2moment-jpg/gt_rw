@@ -72,7 +72,7 @@ def test_a_page_with_a_missing_part_is_a_page_and_anything_else_is_an_error(monk
 
 
 def test_a_page_that_takes_too_long_says_what_to_do(env, monkeypatch):
-    m = ROUTES._metrics(env.app)
+    m = ROUTES.metrics_of(env.app)
     seen = []
 
     def slow(_client, _argv, timeout, **_kw):

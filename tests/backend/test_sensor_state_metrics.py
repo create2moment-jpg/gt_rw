@@ -331,7 +331,7 @@ def test_cancel_stops_the_process_and_frees_the_slot(env):
     t, box = in_thread(lambda: env.post("run", text="slow", runs=["m1"]))
     wait_for(lambda: env.starts() == 1)
     t2, waiting = in_thread(lambda: env.post("run", text="slow 2", runs=["m1"], client="second"))
-    wait_for(lambda: "second" in ROUTES._metrics(env.app)._runner._latest)
+    wait_for(lambda: "second" in ROUTES.metrics_of(env.app)._runner._latest)
     assert env.post("cancel", client="second") == {"cancelled": True}        # one that still waits
     t2.join(10)
     assert waiting["error"].code == "cancelled" and env.starts() == 1 and t.is_alive()
@@ -348,7 +348,7 @@ def test_a_calculation_that_takes_too_long_is_stopped(make_env):
     assert REG.get("sensor_state.metrics_timeout_s") == 5
     began = time.monotonic()
     with pytest.raises(RUN.TooSlow) as e:
-        ROUTES._metrics(env.app)._runner.run("tab", CLI.command(CLI.METRICS, "--where=slow"), 0.8)
+        ROUTES.metrics_of(env.app)._runner.run("tab", CLI.command(CLI.METRICS, "--where=slow"), 0.8)
     assert time.monotonic() - began < 10 and e.value.status == 504 and "metrics_timeout_s" in e.value.message
     assert env.post("run", text="x_m > 1", runs=["m1"])["answer"]             # and the slot is free
 

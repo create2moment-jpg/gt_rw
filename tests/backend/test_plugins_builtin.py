@@ -20,7 +20,7 @@ from gtdebug_backend.settings.registry import SettingsRegistry
 WS = helpers.WS
 EXTENSIONS = {"player", "evidence", "insights", "training", "explain", "live", "recorder", "patches", "featuremaps", "resources",
               "trainprobe", "launcher", "jobs", "update", "aeb", "aeb_review", "radar_attrs", "negative_effects", "run_diff",
-              "sensor_state", "storage", "refpoints", "layouts", "solution", "result_layers", "paths", "docs"}
+              "sensor_state", "storage", "refpoints", "layouts", "solution", "result_layers", "label_review", "paths", "docs"}
 if helpers.INTEGRATION_PRESENT:      # what the integration package adds (absent in the product export)
     EXTENSIONS |= {"mf_bridge"}
 REQUIRED = {"kernel.workbench", "task.det3d", "integ.launcher", "integ.ref", "kernel.solution"}
@@ -149,7 +149,7 @@ def test_the_plugin_listing(server):
     st, _, body = get("/api/plugins")
     doc = json.loads(body)
     rows = {p["id"]: p for p in doc["plugins"]}
-    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == (29 if helpers.INTEGRATION_PRESENT else 27)
+    assert st == 200 and doc["api_version"] == "1.1" and len(rows) == (30 if helpers.INTEGRATION_PRESENT else 28)
     assert (rows["app.aeb"]["state"], rows["app.aeb"]["usable"]) == ("disabled", False)
     assert (rows["app.aeb_review"]["state"], rows["task.det3d"]["usable"]) == ("disabled", True)
     assert rows["app.demo"]["tabs"] == [{"id": "demo", "label": "Demo", "section": "debug", "module": "tab.js", "title": "", "needs": []}]

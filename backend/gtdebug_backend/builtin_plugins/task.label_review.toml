@@ -1,0 +1,12 @@
+[plugin]
+id = "task.label_review"
+kind = "task"
+version = "1.0.0"
+api = ">=1,<2"
+description = "Judge suspicious labels one by one in the Sensor Player and estimate how many are wrong (works while the sensor state is on)"
+
+[requires]
+plugins = ["task.sensor_state"]
+
+[provides.routes]
+label_review = "gtdebug_backend.ext.label_review"

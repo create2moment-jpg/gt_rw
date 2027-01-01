@@ -227,6 +227,10 @@ class Metrics:
         from . import metrics_gt_quality
         return metrics_gt_quality.run(self, doc)
 
+    def gt_quality_key(self) -> tuple:
+        from . import metrics_gt_quality
+        return metrics_gt_quality.key(self)
+
     def report(self, doc: dict[str, Any]) -> dict[str, Any]:
         from . import metrics_report
         return metrics_report.run(self, doc)

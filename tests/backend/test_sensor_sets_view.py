@@ -87,7 +87,7 @@ def test_assigning_a_set_goes_through_the_module_and_refuses_what_is_not_there(f
 
 
 def test_assigning_waits_for_a_running_match_or_import(fake):
-    m = ROUTES._metrics(fake.app)
+    m = ROUTES.metrics_of(fake.app)
     m.match._state = {"state": "running", "started": 0.0}
     with pytest.raises(Busy, match="matching"):
         _assign(fake, run_id="r1", set="all")

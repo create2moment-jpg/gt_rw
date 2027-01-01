@@ -66,7 +66,8 @@ def route_guard(app, method: str, parts: list[str], headers) -> None:
         launch_gate(app, "the sensor state metrics")
 
 
-def _metrics(app) -> M.Metrics:
+def metrics_of(app) -> M.Metrics:
+    """The one metrics runner of this server with its kept answers; the label review asks it too."""
     st = app.ext_state.setdefault(NAME, {})
     m = st.get("metrics")
     if m is None:
@@ -157,7 +158,7 @@ def _require_on() -> None:
 
 
 def _metrics_get(app, parts: list[str], query: dict):
-    m = _metrics(app)
+    m = metrics_of(app)
     if not parts:
         return m.overview()
     if parts == ["queries"]:
@@ -179,7 +180,7 @@ def _metrics_post(app, parts: list[str], body: bytes | None):
         raise BadRequest(f"the request is not valid JSON: {str(e)[:120]}") from e
     if not isinstance(doc, dict):
         raise BadRequest("the request must be a JSON object")
-    m = _metrics(app)
+    m = metrics_of(app)
     fn = {"run": m.run, "columns": m.columns, "weakspots": m.weakspots, "why": m.why, "turning": m.turning, "gt_quality": m.gt_quality, "report": m.report, "cancel": m.cancel, "queries": M.save_query, "match": lambda doc: _match_again(app, m, doc),
           "match/cancel": lambda _doc: m.match.cancel(), "sets/assign": lambda doc: _assign(app, m, doc)}.get("/".join(parts))
     if fn is None:

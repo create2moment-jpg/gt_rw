@@ -1,0 +1,180 @@
+"""Cases, answers and what follows from them. Standard library only, nothing of the workbench.
+
+A share of wrong labels is estimated from the fair draw alone, and only from its first cases without a gap, at the end of a block of ``BLOCK``: whoever stops
+when the number looks good, or leaves out the hard cases, would bend it.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+SCHEMA = "label_judgement"
+VERSION = 1
+JUDGED = ("label_wrong", "label_fine", "unsure")
+VERDICTS = (*JUDGED, "skipped", "withdrawn")          # withdrawn: the answer was taken back, the case is open again
+ORDERS = ("random", "largest")
+BLOCK = 30
+LEAST = 10          # fewer judged cases give no range
+Z95 = 1.959963984540054
+TOLERANCE = {"m": 0.05, "deg": 1.0, "frames": 0.0}          # a label that moved by more is another label: judge it again
+_UNITS = {"x_m": "m", "y_m": "m", "length_m": "m", "yaw_deg": "deg"}
+
+State = Literal["open", "skipped", "changed", "counts"]
+
+
+@dataclass(frozen=True)
+class Case:
+    """One suspicion about one label. ``seen``: class, x_m, y_m, length_m, yaw_deg, value and unit as they are now."""
+
+    source: str
+    rule: str
+    label_kind: str | None
+    usage: str          # train | test, says the server
+    recording_key: str
+    label_stream: str
+    track_id: str
+    frame_time_ns: int
+    frame_index: int
+    object_key: str
+    seen: Mapping[str, Any]
+    distance_m: float | None = None
+    note: str = ""          # what the rule says about it
+
+    @property
+    def case_id(self) -> str:
+        """The same label in a new dataset version has the same id: no key with a version in it, no place in a list."""
+        parts = ("case/1", self.source, self.rule, self.label_stream, self.recording_key, self.track_id, self.frame_time_ns)
+        return hashlib.sha256("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:32]
+
+
+@dataclass(frozen=True)
+class CaseList:
+    """The cases of one rule and kind of label. Only ``draw`` is fair; ``largest`` is for finding errors."""
+
+    rule: str
+    label_kind: str | None
+    usage: str
+    unit: str
+    draw: tuple[Case, ...]
+    largest: tuple[Case, ...]
+    fired: int
+    sequences: int          # the draw could choose from
+    unclear: int          # left out: the track number is not unique in its frame
+    largest_sequence_share: float | None
+
+    def cases(self, order: str) -> tuple[Case, ...]:
+        return self.draw if order == "random" else self.largest
+
+
+@dataclass(frozen=True)
+class Answer:
+    """The last answer to a case. ``record``: the stored line."""
+
+    verdict: str
+    note: str
+    at: str
+    seen: Mapping[str, Any]
+    record: Mapping[str, Any] = field(repr=False)
+
+
+def newer(doc: object) -> bool:
+    """Was this line written by a later version of the workbench?"""
+    name, _, version = str(doc.get("schema") if isinstance(doc, Mapping) else "").partition("/")
+    return name == SCHEMA and version.isdecimal() and int(version) > VERSION
+
+
+def read_answer(doc: object) -> tuple[str, Answer]:
+    """(case id, answer) of a stored line; ``ValueError`` when it is not one."""
+    if not isinstance(doc, Mapping) or doc.get("schema") != f"{SCHEMA}/{VERSION}" or doc.get("verdict") not in VERDICTS:
+        raise ValueError("not an answer")
+    seen = doc.get("seen")
+    texts = [doc.get(k) for k in ("case_id", "note", "at", "usage")]
+    if not all(isinstance(t, str) for t in texts) or not isinstance(seen, Mapping) or not all(_number_or_none(seen.get(k)) for k in (*_UNITS, "value")):
+        raise ValueError("an answer with a missing or wrong field")
+    return str(doc["case_id"]), Answer(str(doc["verdict"]), str(doc["note"]), str(doc["at"]), seen, doc)
+
+
+def _number_or_none(v: object) -> bool:
+    return v is None or (isinstance(v, int | float) and not isinstance(v, bool))
+
+
+def make_record(case: Case, verdict: str, note: str, order: str, *, id: str, at: str, facts: Mapping[str, str], reviewer: str = "A") -> dict[str, Any]:
+    """The line that is stored. ``facts``: dataset_version and rules_sha256, for information."""
+    return {"schema": f"{SCHEMA}/{VERSION}", "id": id, "at": at, "reviewer": reviewer, "case_id": case.case_id, "source": case.source, "rule": case.rule, "label_kind": case.label_kind,
+            "usage": case.usage, "verdict": verdict, "note": note, "recording_key": case.recording_key, "label_stream": case.label_stream, "track_id": case.track_id,
+            "frame_time_ns": case.frame_time_ns, "frame_index": case.frame_index, "seen": dict(case.seen), "order": order, **facts}
+
+
+def label_changed(now: Mapping[str, Any], then: Mapping[str, Any]) -> bool:
+    """Is the label another one than the one that was judged? ``value`` contains the frames beside it, so a corrected neighbour is noticed too."""
+    units = {**_UNITS, "value": str(now.get("unit") or "")}
+    return now.get("class") != then.get("class") or any(_apart(now.get(k), then.get(k), unit) for k, unit in units.items())
+
+
+def _apart(a: float | None, b: float | None, unit: str) -> bool:
+    if a is None or b is None:
+        return a is not b
+    d = abs(a - b)
+    if unit == "deg":
+        d = min(d % 360.0, 360.0 - d % 360.0)
+    return d > TOLERANCE.get(unit, 0.0) + 1e-9
+
+
+def state_of(case: Case, answer: Answer | None) -> State:
+    if answer is None or answer.verdict == "withdrawn":
+        return "open"
+    if answer.verdict == "skipped":
+        return "skipped"
+    return "changed" if label_changed(case.seen, answer.seen) else "counts"
+
+
+def wilson(k: int, n: int) -> tuple[float, float]:
+    """The 95 % range of a share, ``k`` of ``n`` (n > 0), by Wilson."""
+    p, z = k / n, Z95
+    middle, half = p + z * z / (2 * n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return max(0.0, (middle - half) / (1 + z * z / n)), min(1.0, (middle + half) / (1 + z * z / n))
+
+
+def _range(verdicts: Sequence[str]) -> dict[str, int]:
+    """From "every unsure label is fine" to "every unsure label is wrong", in whole percent."""
+    n, wrong, unsure = len(verdicts), verdicts.count("label_wrong"), verdicts.count("unsure")
+    return {"judged": n, "wrong": wrong, "fine": n - wrong - unsure, "unsure": unsure,
+            "low_percent": round(100 * wilson(wrong, n)[0]), "high_percent": round(100 * wilson(wrong + unsure, n)[1])}
+
+
+def _next(cases: Sequence[Case], states: Sequence[State]) -> str | None:
+    """The first case without an answer that counts; the skipped ones come last."""
+    for wanted in (("open", "changed"), ("skipped",)):
+        for case, state in zip(cases, states, strict=True):
+            if state in wanted:
+                return case.case_id
+    return None
+
+
+def summarise(found: CaseList, answers: Mapping[str, Answer], order: str = "random") -> dict[str, Any]:
+    """How far the judging is and, for the fair draw, the share of sequences whose label is wrong.
+
+    ``of`` cases in the list, ``judged`` of them with an answer that counts; ``goal`` the end of the block in progress and ``in_block`` the judged cases up to there;
+    ``block_end`` the block is complete. ``new_before``, ``changed_before``, ``skipped_before``: cases before the last judged one that still need an answer.
+    ``range`` or ``no_range``: block_open | too_few | no_cases | largest_first."""
+    cases = found.cases(order)
+    states = [state_of(c, answers.get(c.case_id)) for c in cases]
+    of, judged = len(cases), states.count("counts")
+    last = max((i for i, s in enumerate(states) if s == "counts"), default=0)
+    wrong = {c.case_id for c in (*found.draw, *found.largest) if (a := answers.get(c.case_id)) is not None and a.verdict == "label_wrong" and state_of(c, a) == "counts"}
+    out: dict[str, Any] = {"order": order, "of": of, "judged": judged, **{f"{name}_before": states[:last].count(s) for name, s in (("new", "open"), ("changed", "changed"), ("skipped", "skipped"))},
+                           "found_wrong": len(wrong), "range": None}
+    if order != "random":
+        return {**out, "goal": of, "in_block": judged, "block_end": 0 < of == judged, "next_case_id": _next(cases, states), "no_range": "largest_first"}
+    whole = next((i for i, s in enumerate(states) if s != "counts"), of)          # the first cases without a gap
+    goal = min(of, max(1, math.ceil(whole / BLOCK)) * BLOCK)
+    end = 0 < whole == goal
+    scope = of if end else goal
+    used = of if whole == of else whole // BLOCK * BLOCK
+    if used >= LEAST:
+        out["range"] = _range([answers[c.case_id].verdict for c in cases[:used]])
+    return {**out, "goal": goal, "in_block": states[:goal].count("counts"), "block_end": end, "next_case_id": _next(cases[:scope], states[:scope]),
+            "no_range": None if out["range"] else "no_cases" if not of else "too_few" if used else "block_open"}
