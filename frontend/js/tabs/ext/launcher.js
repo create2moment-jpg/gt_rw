@@ -455,7 +455,7 @@ export function mount(root, ctx) {
       input = h('input', {
         id, class: 'input', type: 'text', value: v[p.name] ?? '', spellcheck: 'false', list: listId,
         placeholder: p.required ? 'required' : (p.kind === 'sequences' ? 'empty = all sequences'
-          : p.kind === 'radar_filter' ? 'empty = off; e.g. static_below_ground ; rcs < -20' : ''),
+          : p.kind === 'radar_filter' ? 'empty = off; e.g. static_below_ground ; rcs < -20' : (/^empty = [^,;.(:]+/.exec(p.help || '') || [''])[0].trim()),
         inputmode: p.kind === 'int' && !(/** @type {any} */ (p).minus_one) ? 'numeric' : null,   // -1 needs the minus key
         oninput: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).value),
         dataset: browseMode(p.kind) ? { fullValue: '' } : {},   // a path that does not fit is shown in full on hover and focus

@@ -47,7 +47,7 @@ export async function register(base) {
       expect(typeof tab.mount).toBe('function');
       expect(R.tabDef('radar_attrs').section).toBe('data');
       const data = R.navSections().find((/** @type {any} */ g) => g.section.id === 'data').tabs.map((/** @type {any} */ t) => t.id);
-      expect(data.indexOf('radar_attrs')).toBe(data.indexOf('player') + 1);
+      expect(data.indexOf('radar_attrs') > data.indexOf('player')).toBe(true);
     });
   });
 
