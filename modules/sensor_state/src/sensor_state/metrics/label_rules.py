@@ -144,7 +144,8 @@ def track_rules(a: Labels) -> dict[str, Found]:
     checked, fired, value = _none(n)
     m = np.flatnonzero(step & vehicle)
     turned = np.abs(wrap(a.wyaw[m] - a.wyaw[m - 1]))
-    checked[m], fired[m], value[m] = np.isfinite(turned), np.nan_to_num(turned) > TURN_AROUND_DEG, turned
+    checked[m], value[m] = np.isfinite(turned), turned
+    _turned_around(checked, fired, value)
     out["turn_around"] = Found(checked, fired, value)
 
     c_checked, c_fired, c_value = _none(n)
@@ -175,6 +176,26 @@ def track_rules(a: Labels) -> dict[str, Found]:
 
     out["broken"] = _broken(a, start, size, usable, bad)
     return out
+
+
+def _turned_around(checked: np.ndarray, fired: np.ndarray, value: np.ndarray) -> None:
+    """Sets ``fired`` once per wrong stretch. A label that is wrong in one frame turns twice, there and back: the headings that fewer labels of the track have are
+    the wrong ones. Shown at the first label of such a stretch, at the start of a track at its last one. As many of both: the later ones."""
+    n = value.size
+    turn = checked & (np.nan_to_num(value) > TURN_AROUND_DEG)
+    if not turn.any():
+        return
+    part = np.cumsum(~checked) - 1  # labels that can be compared without a break: the first of each has none before it, so it is not checked
+    turns = np.cumsum(turn)
+    since = turns - turns[np.flatnonzero(~checked)][part]
+    other = since % 2 == 1
+    size, others = np.bincount(part), np.bincount(part, weights=other)
+    wrong = other == (others * 2 <= size)[part]
+    fired |= turn & wrong
+    last = np.zeros(n, bool)  # wrong from the start of the part on: no turn into it, so its last label
+    last[:-1] = wrong[:-1] & (since[:-1] == 0) & turn[1:]
+    at = np.flatnonzero(last)
+    fired[at], checked[at], value[at] = True, True, value[at + 1]
 
 
 def _broken(a: Labels, start: np.ndarray, size: np.ndarray, usable: np.ndarray, bad: np.ndarray) -> Found:

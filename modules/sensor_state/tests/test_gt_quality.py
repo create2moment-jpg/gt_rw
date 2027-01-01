@@ -69,8 +69,24 @@ def test_a_frame_in_which_all_jump_is_one_frame_fault():
 def test_class_size_and_heading():
     got = judge([*track("1", ALL[:4], cls=["PassengerCar", "PassengerCar", "LargeVehicle", "PassengerCar"]), *track("2", ALL[:4], y0=-5, length=[4.5, 4.5, 6.0, 4.5]),
                  *track("3", ALL[:3], y0=12, yaw=[0, 180, 0])], n=4)
-    assert fired(got) == {"class_change": 1, "size_change": 1, "turn_around": 2}
+    assert fired(got) == {"class_change": 1, "size_change": 1, "turn_around": 1}
     assert "LargeVehicle, else PassengerCar" in got["class_change"].note.values()
+
+
+@pytest.mark.parametrize(("yaw", "frames"), [
+    ([0, 0, 180, 0, 0, 0], [2]),            # there and back: the wrong one, not the right one after it
+    ([0, 0, 180, 180, 0, 0], [2]),          # a stretch counts once
+    ([180, 0, 0, 0, 0, 0], [0]),            # wrong from the start: its last label, not the first right one
+    ([180, 180, 0, 0, 0, 0], [1]),
+    ([0, 0, 0, 0, 0, 180], [5]),
+    ([0, 180, 0, 180, 0, 0], [1, 3]),
+    ([0, 0, 0, 180, 180, 180], [3]),        # as many of both: nobody knows which, the later ones
+])
+def test_a_heading_that_turns_there_and_back_is_one_suspicion_at_the_wrong_label(yaw, frames):
+    a = [*track("1", ALL[:6], yaw=yaw), *track("2", ALL[:6], y0=-5)]
+    f = judge(a, n=6)["turn_around"]
+    assert [int(i) for i in np.flatnonzero(f.fired)] == frames and f.checked[f.fired].all()
+    assert f.value[f.fired] == pytest.approx(180.0)
 
 
 def test_holes_and_broken_tracks():
