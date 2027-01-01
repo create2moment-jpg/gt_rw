@@ -92,24 +92,24 @@ export function onlyOf(picked, frame) {
   return { labels: new Set(here.filter((e) => e.kind === 'label').map((e) => e.ref)), clusters: new Set(here.filter((e) => e.kind !== 'label').map((e) => e.ref)) };
 }
 
-/** Every state a model can have. */
-const STATES = /** @type {ComboState[]} */ (['full', 'other', 'empty', 'none']);
-const MAX_SPELLED = 5;                                            // models: 4^5 keys; with more only the rows of this recording are ticked
-
 /**
- * The rows of the labelled objects `missed` did not find (or named wrong) and, when given, `has` found; whatever the other models have. Also rows that
- * do not occur in this recording, so that the choice means the same in the next one.
- * @param {string[]} fams the shown models in order @param {Combos} combos @param {number} missed position in `fams` @param {number} [has] @returns {string[]}
+ * The rows that one tick box per "who" stands for: a ticked one has the object, an empty one does not (no box, a score under the limit, the wrong class).
+ * All ticked is the overlap. Nothing ticked is no filter. A model that cannot judge the object fits neither. The keys also name rows that this recording
+ * does not have, so the boxes mean the same in the next one.
+ * @param {string[]} fams the shown models in order @param {boolean} gt @param {boolean[]} has per model @returns {string[]}
  */
-export function missedKeys(fams, combos, missed, has = -1) {
-  const fits = (/** @type {ComboState[]} */ s) => (s[missed] === 'empty' || s[missed] === 'other') && (has < 0 || s[has] === 'full');
-  if (fams.length > MAX_SPELLED) return combos.rows.filter((r) => r.gt && fits(r.states.map((s) => s.state))).map((r) => r.key);
-  const all = fams.reduce((/** @type {ComboState[][]} */ sets) => sets.flatMap((s) => STATES.map((x) => [...s, x])), /** @type {ComboState[][]} */ ([[]]));
-  return all.filter(fits).map((s) => ['gt', ...s.map((x, n) => `${fams[n]}=${x}`)].join('|'));
+export function boxKeys(fams, gt, has) {
+  if (!gt && !has.some(Boolean)) return [];
+  const no = gt ? ['empty', 'other'] : ['empty'];                 // without a label there is no wrong class
+  return fams.reduce((/** @type {string[]} */ keys, fam, n) => keys.flatMap((k) => (has[n] ? ['full'] : no).map((s) => `${k}|${fam}=${s}`)), [gt ? 'gt' : 'no']);
 }
 
-/** How many times the rows of these keys were seen over all frames. @param {Combos} combos @param {string[]} keys */
-export const seenIn = (combos, keys) => combos.rows.reduce((n, r) => n + (keys.includes(r.key) ? r.events.length : 0), 0);
+/** Which boxes are ticked for these rows, null when the rows were ticked one by one and no boxes say the same. @param {string[]} fams @param {string[]} picks @returns {{gt: boolean, has: boolean[]} | null} */
+export function boxesOf(fams, picks) {
+  if (!picks.length) return { gt: false, has: fams.map(() => false) };
+  const gt = picks[0].startsWith('gt'), has = fams.map((_, n) => picks[0].split('|')[n + 1].endsWith('=full')), want = boxKeys(fams, gt, has);
+  return want.length === picks.length && want.every((k) => picks.includes(k)) ? { gt, has } : null;
+}
 
 /** The event of an object to go to: the one of this frame, else the next, else its first. @param {Picked} picked @param {ComboObject} o @param {number} frame */
 export const eventOf = (picked, o, frame) => o.events.find((n) => picked.events[n].frame >= frame) ?? o.events[0];
@@ -122,11 +122,11 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one) => `${n.toLo
 
 /**
  * The section "Who has the object?" of the column beside the player.
- * @param {{fam: (info: any) => string, color: (i: number) => string, ink: () => string, pick: (keys: string[]) => void, go: (event: number) => void}} o
+ * @param {{color: (i: number) => string, ink: () => string, pick: (keys: string[]) => void, go: (event: number) => void}} o
  */
 export function createCombos(o) {
-  const head = h('div', { class: 'rl-head' }), table = h('div', { class: 'rl-combos' }), list = h('div', { class: 'rl-found' }), quick = h('div', { class: 'rl-quick', role: 'group', 'aria-label': 'Labelled, but not found by' });
-  const el = h('section', { hidden: true }, head, quick, table, list);
+  const head = h('div', { class: 'rl-head' }), table = h('div', { class: 'rl-combos' }), list = h('div', { class: 'rl-found' });
+  const el = h('section', { hidden: true }, head, table, list);
   let more = false;
   /** @type {any[]} */ let now = [];
 
@@ -147,16 +147,10 @@ export function createCombos(o) {
         free ? null : h('td', null, pip(r.gt ? 'full' : 'empty', o.ink())), r.states.map((s) => h('td', null, pip(s.state, o.color(s.layer)))), h('td', { class: 'n' }, r.objects.toLocaleString('en-US')));
     };
     const first = combos.rows[0].states;
-    quick.hidden = free;
-    quick.replaceChildren(h('span', null, 'Labelled, but not found by'), ...first.map((s, n) => {
-      const keys = missedKeys(first.map((x) => o.fam(set.layers[x.layer].info)), combos, n), some = seenIn(combos, keys) > 0, on = keys.length > 0 && keys.every((k) => picks.includes(k)), name = set.layers[s.layer].name;
-      return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', disabled: !some && !on, 'aria-pressed': String(on), title: some ? `Tick every row with a label that ${name} did not find, or gave the wrong class` : `${name} found every label it could judge`,
-        onclick: () => o.pick(on ? picks.filter((k) => !keys.includes(k)) : [...new Set([...picks, ...keys])]) }, h('i', { class: 'rl-pip full', style: `--rl:${o.color(s.layer)}`, 'aria-hidden': 'true' }), h('span', null, name));
-    }));
     const body = h('table', null, h('thead', null, h('tr', null, h('th', null, ''), free ? null : h('th', { title: 'Labelled' }, 'GT'), first.map((s) => h('th', { title: set.layers[s.layer].name }, h('span', null, set.layers[s.layer].name))), h('th', { class: 'n' }, 'objects'))),
       h('tbody', { onclick: (/** @type {MouseEvent} */ e) => { const t = /** @type {HTMLElement} */ (e.target); if (t.tagName !== 'INPUT') /** @type {HTMLInputElement | null} */ (t.closest('tr')?.querySelector('input'))?.click(); } }, sure.map(tick), open ? rest.map(tick) : null));
     table.replaceChildren(body, ...(rest.length && sure.length ? [h('button', { class: 'rl-combos-more', type: 'button', 'aria-expanded': String(open), disabled: open && !more, onclick: () => { more = !more; render(v); } }, open ? 'Only where every model can judge' : `+ ${rest.length} more where a model cannot judge`)] : []));
-    if (!picks.length || !picked) { list.replaceChildren(h('p', { class: 'rl-ground' }, 'Tick one or more rows: the views then show only these objects, and they are listed here.')); return; }
+    if (!picks.length || !picked) { list.replaceChildren(h('p', { class: 'rl-ground' }, 'Tick the boxes "Only objects of" above the views, or rows here: the views then show only these objects, and they are listed here.')); return; }
     const at = picked.events[v.event];
     list.replaceChildren(h('p', { class: 'rl-ground', role: 'status' }, picked.objects.length ? `${plural(picked.objects.length, 'object')} in ${plural(picked.frames.length, 'frame')}. Click one to go there.` : 'None in this recording with these score limits.'),
       h('div', { class: 'rl-found-list' }, picked.objects.slice(0, MAX_LISTED).map((x) => h('button', { type: 'button', class: at && at.obj === x.key ? 'on' : '', 'aria-pressed': String(!!at && at.obj === x.key), onclick: () => o.go(picked.objects.indexOf(x)) },

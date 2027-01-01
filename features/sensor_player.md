@@ -35,10 +35,10 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      models with each other, or a single model with the labels; the list beside the count shows and steps through one kind only. In the table *missed*,
      *class* and *false* are kept apart. P, R and F1 do not change: a wrong class still is one label not found and one false box. A box with the wrong class
      goes before "score too low" here; the Scorecard names the low score first, so its "wrong class" count can be smaller.
-   - **Who has the object?** (beside the views, under the models): one row per combination of label and ticked models that occurs in the recording, for example
-     labelled, found by A, not found by B, with the number of objects. Tick one or more: the views show only these objects, they are listed below the rows (a click
-     goes there), and the step arrows, `n` and the blue row of the strip follow them. The buttons *Labelled, but not found by* tick all rows of one model at once.
-     The menu in the bar above the views has the usual ones too: "A found, B not" for every two shown models.
+   - **Only objects of** (boxes above the views): one box for GT and one for each ticked model. Ticked = it has the object, empty = it does not; all ticked is
+     the overlap, GT alone is what every model missed, a model alone is its own false boxes. No box ticked shows everything. The views, the step arrows, `n` and
+     the blue row of the strip follow. The list beside the views, **Who has the object?**, shows every combination that occurs with the number of objects, and
+     the objects that match (a click goes there); its rows can be ticked too, several at once.
      Not found = no box, a score under the limit, or the wrong class (own row). Rows where a model cannot judge (out of range, not evaluated) are folded.
    - **Bicycles, motorbikes, trucks and buses of an older import:** they counted as wrong class. The note under the models has the button that corrects it,
      without the GPU (also on the Scorecard); the old result stays in the store.

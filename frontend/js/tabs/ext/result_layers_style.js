@@ -118,11 +118,13 @@ export function injectResultLayersStyles() {
 
 .rl-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, transparent); line-height: 1.4; }
 .rl-fix[hidden] { display: none; }
-.rl-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 4px 0 6px; }
-.rl-quick[hidden] { display: none; }
-.rl-quick > span { flex-basis: 100%; color: var(--text-dim); font-size: var(--fs-xs); }
-.rl-quick .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.rl-quick .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-only { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.rl-only b { font-weight: 600; }
+.rl-who { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; min-height: 26px; padding: 0 10px 0 8px; border: 0.5px solid var(--border-strong); border-radius: 8px; cursor: pointer; }
+.rl-who input { margin: 0; flex: none; cursor: pointer; }
+.rl-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-who.on { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); }
+.rl-who:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .rl-combos table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .rl-combos th { font-weight: 400; color: var(--text-dim); font-size: var(--fs-xs); padding: 4px 3px; text-align: center; }
 .rl-combos th:first-child { width: 20px; }
