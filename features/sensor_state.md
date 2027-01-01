@@ -48,7 +48,7 @@ these facts (Rehearse first); after it, "Show results" opens the weak spots in Q
 [docs/architecture/RESULT_LAYERS.md](../docs/architecture/RESULT_LAYERS.md)). A model has one colour and one line style on every recording; the shape says
 what happened:
 
-**Your other runs:** every night and rehearsal has a results folder of its own, and the player shows the one that is open. **Choose … → Add other runs …** lists them all:
+**Your other runs:** every night and rehearsal has a results folder of its own, and the player shows the one that is open. **+ Add other runs …** below the list of models (also in **Choose …**) lists them all:
 tick the ones to see together, and the player draws them on the same recording, each in its colour. Only runs judged with the same scene facts can be ticked; the others say why not.
 
 **Choose …** opens the list of all sequences: each with road type, time of day, weather and labelled time as far as the scene facts have them (search by these words

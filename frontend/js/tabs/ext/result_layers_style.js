@@ -61,6 +61,7 @@ export function injectResultLayersStyles() {
 .rl-row.off .rl-name span, .rl-row.off .rl-limit-value, .rl-row.gone .rl-name span { color: var(--text-dim); }
 .rl-row.off .rl-swatch, .rl-row.gone .rl-swatch { opacity: .45; }
 .rl-note { color: var(--text-dim); padding: 8px 0 2px; line-height: 1.45; }
+.rl-more { width: 100%; margin-top: 8px; }
 .rl-edit { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px 21px; }
 .rl-edit .input { width: 100%; box-sizing: border-box; }
 .rl-edit-row { display: flex; gap: 6px; }

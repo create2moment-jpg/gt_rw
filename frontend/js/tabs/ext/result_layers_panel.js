@@ -42,10 +42,12 @@ export class LayersPanel {
     this.head = h('div', { class: 'rl-head' });
     this.list = h('div', { class: 'rl-list' });
     this.note = h('div', { class: 'rl-note', role: 'status', hidden: true });
+    // every run has a results folder of its own and the list shows the open one: the way to the others stands right below it
+    this.more = h('button', { class: 'btn btn-sm rl-more', type: 'button', title: 'This list shows the run that is open. Tick more of your runs to see them together on this recording', onclick: () => this.o.addRuns() }, '+ Add other runs …');
     this.table = h('div', { class: 'rl-table-host' });
     this.closeup = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'rl-closeup', role: 'img', 'aria-label': 'The boxes of the models and the label from above' }));
     this.card = h('div', { class: 'rl-card', hidden: true });
-    this.root = h('div', { class: 'rl-panel', hidden: true }, h('section', null, this.head, this.list, this.note), this.card, h('section', null, this.table));
+    this.root = h('div', { class: 'rl-panel', hidden: true }, h('section', null, this.head, this.list, this.note, this.more), this.card, h('section', null, this.table));
     /** what the card and the table show now @type {any[]} */ this.cardNow = [];
     /** @type {any[]} */ this.tableNow = [];
     /** run family whose details are open */
