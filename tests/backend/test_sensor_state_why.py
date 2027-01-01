@@ -13,6 +13,7 @@ from test_sensor_state_metrics import Env
 def env(tmp_path, monkeypatch):
     e = Env(tmp_path, monkeypatch)
     monkeypatch.setattr(CLI, "WHY", (str(tmp_path / "fake.py"),))
+    monkeypatch.setattr(CLI, "TURNING", (str(tmp_path / "fake.py"),))
     yield e
     REG.set_registry(e.prev)
 
@@ -40,3 +41,13 @@ def test_the_same_question_is_answered_once(env):
     assert not first["cached"] and again["cached"] and env.starts() == 1
     env.post("why", runs=["m1"], text="distance_m < 40", list="never_found_both")
     assert env.starts() == 2
+
+
+def test_the_turn_error_check_is_asked_for_one_run_and_kept(env):
+    first = env.post("turning", runs=["m2"], label_kind="manual")
+    assert first["answer"]["args"] == [f"--store={env.store}", "--run=m2", "--json", "--label-kind=manual"]
+    assert env.post("turning", runs=["m2"], label_kind="manual")["cached"] and env.starts() == 1
+    for doc in ({"runs": ["m1", "m2"]}, {"runs": ["nope"]}, {"runs": ["m1"], "text": "distance_m < 4"}, {"runs": ["m1"], "label_kind": "a' OR 'b"}):
+        with pytest.raises(BadRequest):
+            env.post("turning", **doc)
+    assert env.starts() == 1

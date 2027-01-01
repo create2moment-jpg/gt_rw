@@ -22,3 +22,20 @@ A results store with a matched model. Without one the page says what is missing 
 ## Related
 - `frontend/js/tabs/scorecard*.js`, `modules/sensor_state/src/sensor_state/report/`
 - [How the runs work](../docs/runbooks/HOW_THE_RUNS_WORK.md), [Weak spots and queries](query_and_cohorts.md)
+
+## Error while we turn
+
+Last card of the page, for every model shown there. Press **Check** (CPU only, nothing is written).
+
+- **Question:** are the boxes and the labels from the same moment? Parked vehicles stand still, so a box that drifts sideways the faster our car turns belongs to another moment.
+- **time error:** in ms with its 95 % range. **+** the boxes are late, **−** they are early. **by heading** is the same time read from the heading of the boxes, without their position.
+- **off alone:** sequences that are off on their own, of those with enough turning. An error in some drives only disappears in the common time; click to play the worst one.
+- **°/s columns:** how far a parked vehicle 25 m away is off sideways at that turn rate, and the share of parked vehicles that were found.
+- **Who is wrong?** One model cannot tell. The same time for all models points to the labels or the lidar time; a time of one model only points to that model.
+- Needs 20 sequences in which our car turns faster than 6°/s past at least 3 parked vehicles; with fewer it says so instead of giving a number.
+- Our own driving is taken out, so parked vehicles on one side of the curve only do not change the time.
+- "No common time error" is said only when everything above 20 ms is ruled out.
+- When the error changes from frame to frame there is no time to give. Hold the mouse over a metre value: the size without the side then grows with the turn rate.
+- An error that labels and boxes share cannot be seen here.
+
+Command line: `python -m sensor_state turning --store <store> [--run NAME]`.

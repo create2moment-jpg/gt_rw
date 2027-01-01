@@ -22,8 +22,8 @@ export function openCohorts(ctx, { a, b = null, mode, kind = '', text = '', list
 }
 
 /** The player with every sequence this model has results for. @param {AppContext} ctx @param {string} model match set id @param {string} title its name @param {string[]} [beside] more models to draw with it */
-export async function playAll(ctx, model, title, beside = []) {
-  try { await playModel(ctx, model, { title, beside }); } catch (err) { toast(`Cannot play the results: ${/** @type {any} */ (err).message || err}`, 'error'); }
+export async function playAll(ctx, model, title, beside = [], recording = '') {
+  try { await playModel(ctx, model, { title, beside, recording: recording || null }); } catch (err) { toast(`Cannot play the results: ${/** @type {any} */ (err).message || err}`, 'error'); }
 }
 
 /**

@@ -17,6 +17,7 @@ import { createNumbers } from './scorecard_numbers.js';
 import { openCompareNights } from './ext/compare_nights.js';
 import { chosenModels, hiddenLine } from './ext/compare_nights_logic.js';
 import { createGroupTable } from './ext/compare_group.js';
+import { createTurningCard } from './ext/turning_card.js';
 import { createReportButton } from './ext/metrics_report.js';
 import { SensorStateApi } from './ext/sensor_state_api.js';
 
@@ -142,6 +143,10 @@ function models(o, page, nameOf, late) {
   if (group) page.insertBefore(group.el, numbers.el);          // all of them first, then the chosen pair in detail
   const hidden = hiddenLine(all, ctx.tabState('scorecard').group);
   if (hidden) page.insertBefore(h('p', { class: 'cn-dim' }, hidden), numbers.el);
+  const turning = createTurningCard({ base: ctx.client.base || '', kind: ctx.tabState('scorecard').kind || '',
+    play: (id, recording) => playAll(ctx, id, nameOf(/** @type {any} */ (view.models.find((m) => m.id === id))), [], recording),
+    models: (group ? chosen : runs.map((m) => m.id)).map((/** @type {string} */ id) => ({ id, name: nameOf(/** @type {any} */ (view.models.find((m) => m.id === id))) })) });
+  page.append(turning.el);
   const beside = b ? [...new Set([b.id, ...(group ? chosen : [])])].filter((id) => id !== a.id) : [];
   const together = () => slowButton(`▶ Play ${beside.length + 1} models together`, 'Opening the player …', () => playAll(ctx, a.id, [a, ...beside.map((id) => view.models.find((m) => m.id === id))].map((m) => nameOf(/** @type {any} */ (m))).join(' + '), beside));
   const nights = button('Compare nights …', () => { openCompareNights(ctx, { done: o.reload }); });
@@ -153,5 +158,5 @@ function models(o, page, nameOf, late) {
     next.append(play(true), nights, report.el, worst);
     if (view.state === 'many' && second) next.append(button('Compare with another model', () => second.select.focus()));
   }
-  return { unmount() { numbers.unmount(); report.unmount(); if (group) group.unmount(); } };
+  return { unmount() { numbers.unmount(); report.unmount(); turning.unmount(); if (group) group.unmount(); } };
 }

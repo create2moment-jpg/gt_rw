@@ -219,6 +219,10 @@ class Metrics:
         from . import metrics_why
         return metrics_why.run(self, doc)
 
+    def turning(self, doc: dict[str, Any]) -> dict[str, Any]:
+        from . import metrics_turning
+        return metrics_turning.run(self, doc)
+
     def report(self, doc: dict[str, Any]) -> dict[str, Any]:
         from . import metrics_report
         return metrics_report.run(self, doc)
