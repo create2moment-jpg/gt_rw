@@ -77,6 +77,22 @@ export function trainingView(s, run, file) {
   return say(s.found ? 'This training run has no checkpoint on this machine.' : 'Its checkpoint is not on this machine yet.', blocked, ['download', ...others]);
 }
 
+/** The config of the training, from its composed config; '' = not known. @param {TrainingState} s */
+export const trainedWith = (s) => String((s.found && s.found.config_name) || '');
+
+/**
+ * What the box says about the config: nothing when the form has the one of the training. @param {TrainingState} s @param {string} config the one in the form
+ * @param {boolean} known is the config of the training in the list @returns {{text: string, kind: '' | 'warn', button: '' | 'use' | 'get'} | null}
+ */
+export function configView(s, config, known) {
+  if (!s.found || !localCheckpoints(s).length || working(s)) return null;
+  const own = trainedWith(s);
+  if (!own) return bridgeProblem(s.status) ? null : { text: 'The config of this training is not on this machine. ', kind: '', button: 'get' };
+  if (own === config) return { text: `Trained with the config above.`, kind: '', button: '' };
+  return known ? { text: `Trained with ${own}. The config above is another one. `, kind: 'warn', button: 'use' }
+    : { text: `Trained with ${own}, which the chosen project folder does not have: switch the project to its branch, or choose a config that fits.`, kind: 'warn', button: '' };
+}
+
 /** What the closed Checkpoint line says: "3f9a12c0 · last.ckpt". @param {string} run @param {string} file */
 export function trainingText(run, file) {
   return `${shortRun(run)} · ${file ? parseCkptName(file).name : 'no checkpoint yet'}`;

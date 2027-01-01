@@ -26,6 +26,8 @@ MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 20000
 MAX_RUNS = 300
 CONFIG_NAME = "composed_config.yaml"
+NAME_LINE = re.compile(r"^config_name:[ \t]*['\"]?([A-Za-z0-9_.-]{1,200})['\"]?[ \t]*$", re.M)
+MAX_CONFIG_CHARS = 4_000_000
 CONFIG_ORDER = ("train", "evaluate_torch_offline")
 CKPT_SUFFIX = ".ckpt"
 MAX_CKPTS = 500               # checkpoints listed per run (MF's checkpoint_only fetches every epoch)
@@ -252,11 +254,24 @@ def run_dir(cache_dir: str, run: str) -> Path:
     return hits[0]
 
 
+def config_name_of(path: str) -> str:
+    """The name of the model config a composed_config.yaml was made from: its own top-level ``config_name`` (fields of that name further in mean other
+    things). "" = it does not say. No yaml library: one line is looked for."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            found = NAME_LINE.search(fh.read(MAX_CONFIG_CHARS))
+    except OSError:
+        return ""
+    return found.group(1) if found else ""
+
+
 def resolve(cache_dir: str, run: str) -> dict:
-    """``{run, checkpoint, checkpoints, configs}`` of a downloaded run, every path checked to exist inside the cache."""
+    """``{run, checkpoint, checkpoints, configs, config_name}`` of a downloaded run, every path checked to exist inside the cache. ``config_name``: the model
+    config it was trained with, from the best composed config that says it (the one of the training first); "" = not known."""
     root = runs_root(cache_dir)
     d = run_dir(cache_dir, run)
     got = files_of(d, root, time.monotonic() + SCAN_BUDGET_S)
     if got is None:
         raise NotDownloaded(f"run {run!r} has no readable download manifest in the Model Forensic download folder")
-    return {"run": f"{d.parent.name}:{d.name}", "backend": d.parent.name, "run_id": d.name, **got}
+    name = next((x for c in got["configs"] if (x := config_name_of(c["path"]))), "")
+    return {"run": f"{d.parent.name}:{d.name}", "backend": d.parent.name, "run_id": d.name, **got, "config_name": name}

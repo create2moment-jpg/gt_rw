@@ -500,6 +500,8 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_BASE", "Sensor state, read-only", "dir", "", when="NIGHT_MODE!=tune",
                    help="the store of a finished 'Build scene facts'. It is only read. Empty = the facts belong to the results folder and are computed there when they are missing"),
              Param("NIGHT_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config"),
+             Param("NIGHT_RUN_NAME", "Run name", "name", "night", when="NIGHT_MODE!=tune", role="run_name",
+                   help="the name of the config, and your addition when you give one. The results carry it: in the player, in comparisons and in the tables"),
              Param("NIGHT_SPLIT", "Split", "split", "TEST", choices=SPLITS, role="split"),
              Param("NIGHT_CHECKPOINT", "Checkpoint", "file", "", role="checkpoint",
                    help="empty = TRIFOCAL_CHECKPOINT_PATH / GT_CHECKPOINT_PATH from env.local.sh, by config"),
@@ -540,7 +542,7 @@ CATALOG: tuple[Command, ...] = (
              Param("NIGHT_PROJECT_METRICS", "The project's own metrics too", "bool", "0", advanced=True, when="NIGHT_MODE!=tune",
                    help="off (default): the evaluator ends when its predictions are written. On: it also calculates the project's metrics, often 10 minutes and more on the CPU "
                         "for every part. The workbench calculates its own from the predictions and does not read them"),
-             Param("NIGHT_RUN_NAME", "Run name", "name", "night", advanced=True, when="NIGHT_MODE!=tune"), _P_LOG, _P_PY,
+             _P_LOG, _P_PY,
              _P_PROF_NIGHT, _P_HB),
             _GPU, "hours",
             daily=True,

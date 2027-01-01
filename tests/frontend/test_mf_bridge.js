@@ -106,7 +106,7 @@ export async function register(base) {
       expect(st.command).toBe('eval_capture');
       expect(st.values.eval_capture).toEqual({ EVAL_FRAMES: '40', EVAL_CHECKPOINT_PATH: RUN.checkpoint.path });
       expect(st.touched.eval_capture).toBe(true);
-      expect(r.message).toContain('train, evaluate_torch_offline');
+      expect(r.message).toContain('The config of its training is not known here');
       const empty = /** @type {any} */ ({});
       expect(L.applyToLauncher(empty, RUN).ok).toBe(true);
       expect(empty.values.eval_capture.EVAL_CHECKPOINT_PATH).toBe(RUN.checkpoint.path);
@@ -424,13 +424,14 @@ export async function register(base) {
 
     it('a downloaded checkpoint goes to the night with its training run, or to any other command that takes one', async () => {
       const field = (/** @type {string} */ name, /** @type {string} */ role) => ({ name, role });
-      const catalog = { commands: [{ id: 'eval_capture', title: 'Evaluate a checkpoint', params: [field('EVAL_CHECKPOINT_PATH', 'checkpoint')] }, { id: 'overnight', title: 'Overnight', params: [field('NIGHT_CHECKPOINT', 'checkpoint'), field('NIGHT_TRAINING_RUN', 'training_run')] },
+      const catalog = { commands: [{ id: 'eval_capture', title: 'Evaluate a checkpoint', params: [field('EVAL_CHECKPOINT_PATH', 'checkpoint')] }, { id: 'overnight', title: 'Overnight', params: [field('NIGHT_CHECKPOINT', 'checkpoint'), field('NIGHT_TRAINING_RUN', 'training_run'), { ...field('NIGHT_CONFIG', 'config'), choices: ['gt', 'gt_light'] }, field('NIGHT_RUN_NAME', 'run_name')] },
         { id: 'validate', title: 'Validate a checkpoint', params: [field('VAL_CHECKPOINT_PATH', 'checkpoint')] }, { id: 'facts', title: 'Facts', params: [field('FACTS_DATA', 'data_root')] }, { id: 'old', title: 'Old', hidden: true, params: [field('X', 'checkpoint')] }] };
+      let trained = 'gt_light';
       const answers = (/** @type {string} */ u) => {
         if (u.endsWith('/status')) return jsonRes(STATUS);
         if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
         if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [RUN] });
-        if (u.includes('/resolve?run=')) return jsonRes({ run: 'ws1:sleepy_1', ...RUN });
+        if (u.includes('/resolve?run=')) return jsonRes({ ...RUN, run: 'ws1:sleepy_1', config_name: trained });
         if (u.endsWith('/launcher/catalog')) return jsonRes(catalog);
         return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
       };
@@ -445,9 +446,17 @@ export async function register(base) {
         await wait(() => ctx.nav === 'launcher');
         const ls = ctx.tabState('launcher');
         expect(ls.command).toBe('overnight');
-        expect(ls.values.overnight).toEqual({ NIGHT_STORE: '/mine', NIGHT_CHECKPOINT: RUN.checkpoint.path, NIGHT_TRAINING_RUN: 'ws1:sleepy_1' });
-        expect(ls.recentNote.overnight.text).toContain('choose the config');
+        expect(ls.values.overnight).toEqual({ NIGHT_STORE: '/mine', NIGHT_CHECKPOINT: RUN.checkpoint.path, NIGHT_TRAINING_RUN: 'ws1:sleepy_1', NIGHT_CONFIG: 'gt_light', NIGHT_RUN_NAME: 'gt_light' });
+        expect(ls.recentNote.overnight.text).toContain('(gt_light) is filled in too');
       }, (ctx) => { ctx.tabState('launcher').values = { overnight: { NIGHT_STORE: '/mine' } }; });
+      trained = 'gt_on_a_branch';
+      await withTab(answers, async (root, ctx) => {
+        await open(root);
+        button(root, 'Use for a night run').click();
+        await wait(() => ctx.nav === 'launcher');
+        expect('NIGHT_CONFIG' in ctx.tabState('launcher').values.overnight).toBe(false);
+        expect(ctx.tabState('launcher').recentNote.overnight.text).toContain('does not have: switch the project to its branch');
+      });
       await withTab(answers, async (root, ctx) => {
         await open(root);
         const pick = /** @type {HTMLSelectElement} */ (root.querySelector('[data-role="use-other"]'));

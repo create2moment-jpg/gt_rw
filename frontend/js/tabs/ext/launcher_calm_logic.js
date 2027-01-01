@@ -95,7 +95,7 @@ const DATA_ROLES = new Set(['source', 'data_root', 'scene_file', 'split', 'split
 const PATH_KINDS = new Set(['file', 'dir', 'path', 'python']);
 
 /**
- * The lines of a command's card, in order: What to do, Config, Checkpoint, Data, Results store, Amount, every other main field, Profiling, Options (all
+ * The lines of a command's card, in order: What to do, Config, Run name, Checkpoint, Data, Results store, Amount, every other main field, Profiling, Options (all
  * the rest). null = the command keeps the plain form (neither a Config nor a results store, or a Config | Preset choice). Every field shown
  * for these values is in exactly one line.
  * @param {LCommand} cmd @param {Record<string, string>} v @returns {Row[] | null}
@@ -105,16 +105,16 @@ export function runRows(cmd, v) {
   const model = all.some((p) => p.role === 'config');
   if (!(model || all.some((p) => p.role === 'store')) || all.some((p) => p.kind === 'preset')) return null;
   const row = (/** @type {string} */ key, label = '') => /** @type {Row} */ ({ key, label, params: [] });
-  const mode = row('mode'), config = row('config'), checkpoint = row('checkpoint'), data = row('data', model ? 'Data' : 'Original data');
+  const mode = row('mode'), config = row('config'), runName = row('run_name'), checkpoint = row('checkpoint'), data = row('data', model ? 'Data' : 'Original data');
   const store = row('store', 'Results store'), amount = row('amount', 'Amount'), profile = row('profile', 'Profiling');
-  const head = [mode, config, checkpoint, data, store, amount];
+  const head = [mode, config, runName, checkpoint, data, store, amount];
   /** @type {Row[]} */ const own = [];
   /** @type {Row} */ const options = { key: 'options', label: 'Options', params: [] };
   for (const p of all) {
     if (!fieldShown(p, v)) continue;
     const plain = !p.advanced && !p.setting;
-    if (p.role === 'config' || p.role === 'checkpoint' || p.role === 'training_run' || p.role === 'mode') {
-      const line = p.role === 'config' ? config : p.role === 'mode' ? mode : checkpoint;
+    if (p.role === 'config' || p.role === 'checkpoint' || p.role === 'training_run' || p.role === 'mode' || p.role === 'run_name') {
+      const line = p.role === 'config' ? config : p.role === 'run_name' ? runName : p.role === 'mode' ? mode : checkpoint;
       if (!line.params.length) line.label = p.label;
       line.params.push(p);
     } else if (p.role === 'profile' && plain) profile.params.push(p);

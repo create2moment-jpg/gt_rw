@@ -5,7 +5,7 @@
  * (with the split and split SHAs last used with it) that a Start used; the backend lists them per command
  * (GET setups?command=) and this module decides what Load fills into a form.
  */
-import { replacedBy } from './launcher_logic.js';
+import { replacedBy, withConfig } from './launcher_logic.js';
 
 /**
  * @typedef {{id: string, config: string, checkpoint: string, checkpoint_role?: boolean, source: string, data_root: string, split: string, split_sha: string,
@@ -49,7 +49,7 @@ export function hasSetups(cmd) {
  */
 export function applySetup(cmd, values, setup, opts = {}) {
   const r = roleParams(cmd);
-  const v = { ...values };
+  const v = r.config && setup.config ? { ...withConfig(cmd, values, setup.config) } : { ...values };
   /** @type {{role: string, name: string}[]} */ const filled = [];
   /** @type {{role: string, why: string}[]} */ const skipped = [];
   /** @type {string[]} */ const notes = [];

@@ -1037,6 +1037,13 @@ class NightForm(unittest.TestCase):
             with open(os.path.join(d, "results_folder.json"), "w", encoding="utf-8") as f:
                 f.write(text)
             self.assertEqual(lc.runs()["runs"][0]["facts"], {**want, **more})
+        # how it ended, in its own words
+        with open(os.path.join(d, "exit_code"), "w", encoding="utf-8") as f:
+            f.write("1")
+        for text, out in (('{"kind": "warning", "headline": "finished, 1 warning"}', {"kind": "warning", "headline": "finished, 1 warning"}), ('{"ki', None), ("[1]", None)):
+            with open(os.path.join(d, "outcome.json"), "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(lc.runs()["runs"][0]["outcome"], out)
 
     def test_the_form_is_told_where_a_start_would_write(self):
         root = fake_workspace()

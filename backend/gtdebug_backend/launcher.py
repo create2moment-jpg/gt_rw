@@ -160,7 +160,7 @@ RECENT_MAX = M.RECENT_MAX
 # Recent setups (owner request 2026-12-06: "store recent config / checkpoints / database path (local / azure) .. to load
 # the last one"): a setup is the combination of these roles of a command's parameters, recorded at every Start.
 SETUP_ROLES = ("config", "checkpoint", "source", "split", "data_root", "split_sha", "scene_file")
-CARD_ROLES = ("mode", "store", "runs", "training_run", "profile")   # roles that are not part of a setup: "What to do", the results store, what happens to earlier runs in it, the training run, and the profiler (a line of its own)
+CARD_ROLES = ("mode", "store", "runs", "training_run", "profile", "run_name")   # roles that are not part of a setup: "What to do", the results store, what happens to earlier runs in it, the training run, and the profiler (a line of its own)
 
 
 
@@ -1053,6 +1053,7 @@ class Launcher:
         else:
             status = "unknown"     # a run folder from before pid files existed
         row["status"] = status
+        row["outcome"] = self._outcome(d) if rc is not None else None
         row["is_workbench"] = bool(pgid and pgid == self.own_pgid and alive)
         tail = _tail(log, 16384)
         lines = [ln for ln in tail.splitlines() if ln.strip()]
@@ -1156,6 +1157,16 @@ class Launcher:
         if not names or not isinstance(params, dict):
             return None
         return {k: str(params.get(p) or "") for k, p in names.items()}
+
+    @staticmethod
+    def _outcome(d: str) -> dict[str, str] | None:
+        """How the run itself says it ended (``outcome.json`` in its run folder: ``kind`` and ``headline``); None when it says nothing."""
+        try:
+            doc = json.loads(_read_head(os.path.join(d, "outcome.json")) or "{}")
+        except ValueError:
+            return None
+        kind, head = (doc.get("kind"), doc.get("headline")) if isinstance(doc, dict) else (None, None)
+        return {"kind": kind, "headline": head[:200]} if isinstance(kind, str) and isinstance(head, str) and head else None
 
     @staticmethod
     def _own_folder(d: str) -> dict[str, str]:

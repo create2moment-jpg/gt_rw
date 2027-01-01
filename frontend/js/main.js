@@ -28,6 +28,7 @@ import { DataService } from './api/data.js';
 import { TABS, TAB_IDS, DEFAULT_TAB, tabDef, navSections, tabGate, usesFrames } from './tabs/registry.js';
 import { probeTabs } from './tabs/probe.js';
 import { tabFinder } from './tabs/tab_finder.js';
+import { navFold } from './components/navFold.js';
 import { sortTabs } from './tabs/tab_list.js';
 import { CTX_API_VERSION, applyPlugins, offCard, offPlugin, routableTabs } from './tabs/plugins.js';
 import { mountInspector } from './components/Inspector.js';
@@ -257,7 +258,7 @@ async function boot() {
     syncVisited();
   }
   const runField = h('div', { class: 'field run-field' }, h('span', { class: 'fb-label', 'aria-hidden': 'true' }, 'run'), runMenu.button);
-  topbar.append(
+  topbar.append(navFold().button,
     h('div', { class: 'brand', title: `GT Observability Workbench${version ? ` ${version} (${code.running_commit})` : ''}` }, h('span', { class: 'brand-mark' }, 'GT'), h('span', { class: 'brand-name' }, single ? tabDef(single).label : 'Observability Workbench'), version ? h('span', { class: 'brand-ver' }, version) : null),
     h('span', { class: 'page-nav', role: 'group', 'aria-label': 'Pages visited' }, backBtn, forwardBtn),
     healthSlot,

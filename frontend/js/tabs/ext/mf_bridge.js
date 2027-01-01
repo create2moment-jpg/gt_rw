@@ -485,7 +485,7 @@ export function mount(root, ctx) {
     note = '';
     try {
       const res = await api.resolve(r.run);
-      const done = applyToLauncher(ctx.tabState('launcher'), res, chosenPath(ts.ckptChoice, r.run), target);
+      const done = applyToLauncher(ctx.tabState('launcher'), res, chosenPath(ts.ckptChoice, r.run), target || targets.find((t) => t.id === LAUNCHER_COMMAND));
       if (!done.ok) { note = done.message; drawJob(); return; }
       toast(done.message);
       ctx.navigate('launcher');

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the folder of the script out
+import closing as CL  # pyrefly: ignore[missing-import]
 import debug_text as DT  # pyrefly: ignore[missing-import]
 import eval_range  # pyrefly: ignore[missing-import]
 import failure as FL  # pyrefly: ignore[missing-import]
@@ -317,7 +318,9 @@ class Night:
         self.log = self.work / "night.log"
         self.state_file = self.work / "state.json"
         self.state: dict[str, Any] = {}
-        self.warnings: list[str] = []
+        self.warnings: list[str] = []  # what still holds: each makes the exit code 1
+        self.solved: list[str] = []  # warnings the run dealt with itself
+        self.finished = False  # it came to its end
         self.t0 = time.time()
         self.gpu_peak_mb = 0
         self.gpu_now_mb = 0
@@ -344,6 +347,11 @@ class Night:
             fh.write(line + "\n")
         if warn:
             self.warnings.append(text)
+
+    def solve(self, *starts: str) -> None:
+        """The warnings that begin like this hold no longer: a later try was good."""
+        self.solved += [w for w in self.warnings if w.startswith(starts)]
+        self.warnings[:] = [w for w in self.warnings if not w.startswith(starts)]
 
     def debug(self, lines: Sequence[str]) -> None:
         """Lines for "Debug" in Run Control: only there when its log level is on."""
@@ -1500,7 +1508,7 @@ def explain_left_out(n: Night) -> set[str]:
     for cid, c in n.state["chunks"].items():
         if c["status"] in ("failed", "incomplete") and c.get("missing") and not c.get("mixed") and known.keys() >= set(c["missing"]):
             c.update(status="done", note="")
-            n.warnings = [w for w in n.warnings if not w.startswith(f"{cid}: ")]
+            n.solve(f"{cid}: ")
     n.save()
     if known:
         n.say(f"{len(known)} recordings are left out by the rules of the project, not by an error:")
@@ -2201,6 +2209,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.say("facts: some recordings or groups are incomplete (see logs/build.log); the night goes on", warn=True)
         elif rc:
             n.say(f"facts failed: {n.why('build', RF.read_json(n.work / 'ss_build.json'))}. One more try at the end", warn=True)
+        if rc in (0, 1):
+            n.solve("facts failed: ", "facts: the last try")
         return rc
 
     jobs: list[tuple[int, str, str, str, list[str]]] = []
@@ -2260,7 +2270,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                         mrec[h] = {"status": "pending_catchup", "missing": miss, "chunk": cid}
                 if again := sum(1 for h in short if h not in complete):  # the others lack a frame or two and are taken as they are
                     n.say(f"{cid}: {again} recording(s) lack frames (tail of the chunk?): "
-                          "they are evaluated again with batch 1 at the end", warn=not catch)
+                          "they are evaluated again with batch 1 at the end")
                 c["ingested"] = ingest_chunk(n, n.state["models"][model], cid, shas[model], complete)
                 n.save()
 
@@ -2319,6 +2329,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             if rec["status"] != "stopped":
                 show_failure(n, cid, FL.kind(rec["note"]), rec.get("tail", []), n.work / "chunks" / cid / "log.txt")
         else:
+            n.solve(f"{cid}: ")  # failed or ran out of memory before, a later try was good
             n.say(f"{cid}: done in {fmt_s(rec['seconds'])}, {rec['frames']} frames, peak GPU {rec['gpu_peak_mb']} MB"
                   + ("; ended as soon as the predictions were written, without the project's own metrics" if rec.get("metrics_skipped") else ""))
             n.say(f"{cid}: {PT.part_line(rec['timing'], rec['frames'], PT.cores_here())}" + (" (with the profiler: a little slower)" if rec.get("profiled") else ""))
@@ -2383,7 +2394,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                 n.state["chunks"][rid]["attempts"] = 2
                 c["attempts"] = 2
                 if n.state["chunks"][rid]["status"] == "done":
-                    c["missing_recovered"] = True
+                    c.update(missing_recovered=True, status="done", note="")
+                    n.solve(f"{job[3]}: ")
             else:
                 do_job(job, job[4], retry=True)
                 n.state["chunks"][job[3]]["attempts"] = 2
@@ -2429,6 +2441,9 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                 for h in hs:
                     recs_m[h]["status"] = "fewer"
         n.save()
+    for name, recs_m in n.state.get("recs", {}).items():
+        if fewer := [v["missing"] for v in recs_m.values() if v["status"] == "fewer" and "_catch" in v["chunk"]]:
+            n.say(f"{name}: {len(fewer)} recording(s) lack {sum(fewer)} labelled frames, also after the second try with batch 1: these frames count in no number", warn=True)
     n.status("matching")
     extra: dict[str, Any] = {}
     for mdl in n.state["models"].values():
@@ -2455,6 +2470,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         for ln in resolved_geometry(n.work / "chunks" / sorted(n.state["chunks"])[0] / "outputs" / "composed_config.yaml"):
             n.say("   " + ln)
         del first
+    n.finished = True
     return 0 if all(c["status"] == "done" for c in chunks) and not n.warnings and not unfit else 1
 
 
@@ -2565,6 +2581,7 @@ def shared_facts(n: Night, hashes: list[str], facts: str) -> int:
         if STOP.is_set():
             return stopped(n)
         if rc in (0, 1) and n.version:
+            n.solve("facts failed: ")
             break
         n.say(f"facts failed: {b.why('build', RF.read_json(n.work / 'ss_build.json'))}" + ("" if last else ". One more try"), warn=True)
     if rc not in (0, 1) or not n.version:
@@ -2668,6 +2685,17 @@ def own_folder(s: Settings, args: argparse.Namespace, track: Callable[[Night], N
     return main_run(n, args)
 
 
+def say_closing(n: Night, rc: int) -> None:
+    """The last lines of the log, and the headline for the Runs table."""
+    chunks = n.state.get("chunks", {})
+    end = CL.closing(rc, finished=n.finished, complete=all(c["status"] == "done" for c in chunks.values()) and not weights_by_model(chunks), open_=n.warnings, solved=n.solved)
+    for line in end.lines:
+        show(line)
+    if folder := _env("RUN_DIR"):
+        with contextlib.suppress(OSError):
+            (Path(folder) / "outcome.json").write_text(json.dumps({"kind": end.kind, "headline": end.headline}), encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     utf8_output()
     ap = argparse.ArgumentParser(prog="overnight", description=__doc__.split("\n")[0])
@@ -2706,6 +2734,15 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)
+    rc = run_guarded(s, a, own, lambda: n, track)
+    if n is not None and not a.check and not a.export:
+        say_closing(n, rc)
+    return rc
+
+
+def run_guarded(s: Settings, a: argparse.Namespace, own: bool, now: Callable[[], Night | None], track: Callable[[Night], None]) -> int:
+    """The run; what it raises becomes a line of the log and an exit code. ``now``: the night as it is, ``track`` notes a new one."""
+    n = now()
     try:
         if own:
             return own_folder(s, a, track)
@@ -2715,6 +2752,7 @@ def main(argv: list[str] | None = None) -> int:
         show(f"CHECK FAILED: {exc}")
         return 2
     except CheckpointChanged as exc:
+        n = now()
         assert n is not None
         STOP.set()  # also ends a build of the scene facts beside it; the next start goes on with it
         if n.facts_thread is not None:
@@ -2725,6 +2763,7 @@ def main(argv: list[str] | None = None) -> int:
         write_summary(n, {}, ended=False)
         return 1
     except Exception as exc:  # the night never ends with a traceback that hides what was done
+        n = now()
         if n is None or n.temporary:
             show(f"CHECK FAILED: unexpected error: {type(exc).__name__}: {exc}; nothing was evaluated")
             return 3

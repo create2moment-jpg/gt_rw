@@ -69,6 +69,12 @@ sh commands/70_session.sh list             # the detached job; attach <name> | s
 Stop it any time (Ctrl-C or `stop`); the same command again continues. A chunk that fails (crash, out of GPU memory: retried at once
 with half the batch, longer than `NIGHT_CHUNK_TIMEOUT_S`, saver wrote fewer recordings than asked) is logged, retried once at the end (not when the same
 data came twice: the same settings give the same) and named in `<NIGHT_STORE>.night/summary.txt`. Read that file first, including every WARNING (for example "frames do not link to facts by time").
+**How a run ended** stands in the last lines of its log: `RESULT`, `WHAT WENT WRONG` (only what still holds), `SOLVED BY THE RUN ITSELF`, `WHAT TO DO` and
+what the exit code means. 0 = no open problem. 1 = finished with a warning, or some parts have no result (`RESULT` says which). 2 = a setting is wrong, nothing was
+evaluated. 130 = stopped. The Runs table shows the same words.
+
+**Run name:** in Run Control it is the name of the config plus your addition (the line under *Config*). In a terminal it is `NIGHT_RUN_NAME`, default `night`.
+
 **When the evaluator fails**, the log says the reason in words, with the exit code, the last lines of its log and the path of the full one. Its options and config are
 tried before the scene facts are built (half a minute, no GPU): a wrong one ends the start with `CHECK FAILED`. When three parts in a row fail for the same reason and
 none ever gave a result, the evaluation ends with `NOTHING WAS EVALUATED: <reason>`. Correct the cause and start again: finished scene facts are used again.

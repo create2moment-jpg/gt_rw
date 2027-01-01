@@ -33,6 +33,10 @@
 [data-store-subject] .topbar .cfg-chip, [data-store-subject] .topbar .run-btn-label { display: none; }
 [data-store-subject] .topbar .run-btn::before { content: "Choose a run"; }
 html:not([data-developer]) .topbar .pbar-info { display: none; }   /* load times and bytes: developer mode */
+[data-nav="hidden"] .app { --nav-w: 0px; }                                          /* components/navFold.js */
+[data-nav="hidden"] .sidenav, [data-single-tab] .nav-fold { display: none; }
+.nav-fold-ico { display: inline-block; width: 15px; height: 12px; border: 1.5px solid currentColor; border-radius: 3px; box-shadow: inset 4px 0 0 -0.5px color-mix(in srgb, currentColor 55%, transparent); vertical-align: middle; }
+[data-nav="hidden"] .nav-fold-ico { box-shadow: inset 1.5px 0 0 currentColor; }
 [data-single-tab] .app { --nav-w: 0px; --inspector-w: 0px; }                        /* one purpose (setting ui.single_tab): no sidebar */
 [data-single-tab] .sidenav, [data-single-tab] .inspector, [data-single-tab] .topbar .needs-model, [data-single-tab] .topbar .pbar-info, [data-single-tab] .player-title { display: none; }
 [data-single-tab] .topbar .brand-name { display: inline; color: var(--text); }

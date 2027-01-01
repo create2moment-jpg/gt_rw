@@ -93,6 +93,29 @@ export async function register(base) {
       assertEqual([box.blocked(), box.el.hidden], ['', true]);
       box.unmount();
     });
+
+    it('the config of the training: into the form when the run was just chosen, only offered when a form is opened again', async () => {
+      const api = { status: async () => OK, jobs: async () => ({ jobs: [] }), resolve: async () => ({ ...FOUND, config_name: 'gt_light' }) };
+      /** @param {string[]} list @param {boolean} typed */
+      const open = async (list, typed) => {
+        const f = { config: 'gt', file: LAST.path };
+        const box = createTrainingRun(/** @type {any} */ ({ client: {}, navigate: () => {} }), { run: () => 'r1', file: () => f.file, fill: (p) => { f.file = p; }, changed: () => {},
+          config: () => f.config, hasConfig: (c) => list.includes(c), fillConfig: (c) => { f.config = c; box.sync(); } }, /** @type {any} */ (api));
+        if (typed) box.typed();
+        box.sync();
+        await wait(() => !!box.el.querySelector('.lc-training-config'));
+        return { box, f, said: () => box.el.querySelector('.lc-training-config')?.textContent || '' };
+      };
+      const chosen = await open(['gt', 'gt_light'], true);
+      assertEqual([chosen.f.config, chosen.said()], ['gt_light', 'Trained with the config above.']);
+      const again = await open(['gt', 'gt_light'], false);
+      assertEqual(again.f.config, 'gt', 'a config chosen on purpose stays');
+      /** @type {HTMLButtonElement} */ (again.box.el.querySelector('.lc-training-config button')).click();
+      assertEqual([again.f.config, again.said()], ['gt_light', 'Trained with the config above.']);
+      const branch = await open(['gt'], true);
+      assert(branch.f.config === 'gt' && branch.said().includes('does not have'), branch.said());
+      for (const x of [chosen, again, branch]) x.box.unmount();
+    });
   });
 
   describe('a start without a look at the form', () => {

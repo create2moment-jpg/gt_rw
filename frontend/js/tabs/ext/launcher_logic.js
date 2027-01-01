@@ -32,7 +32,34 @@ export function initialValues(cmd, saved) {
     // a value of an older version, or nothing to choose
     if (p.kind === 'choice' && p.choices && p.choices.length && !p.choices.includes(out[p.name]) && (p.default || onlyChoice(p))) out[p.name] = p.choices.includes(p.default) ? p.default : p.choices[0];
   }
-  return out;
+  return named(cmd, out);
+}
+
+// ------------------------------------------------------------------ the run name: config + "_" + what the user adds
+/** What the user added to the name; '' also for a name that is not made from this config. @param {string} name @param {string} config */
+export function nameSuffix(name, config) {
+  return config && name.startsWith(`${config}_`) ? name.slice(config.length + 1) : '';
+}
+/** The name of a run; signs a folder cannot have become "_". @param {string} config @param {string} suffix */
+export function runNameOf(config, suffix) {
+  const s = String(suffix || '').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[_.]+|[_.]+$/g, '');
+  return s ? `${config}_${s}` : config;
+}
+/** The fields of a command that make the name, null = it has none. @param {any} cmd */
+const nameFields = (cmd) => {
+  const ps = /** @type {any[]} */ ((cmd && cmd.params) || []), name = ps.find((p) => p.role === 'run_name'), config = ps.find((p) => p.role === 'config');
+  return name && config ? { name: String(name.name), config: String(config.name) } : null;
+};
+/** The values with a run name that begins with their config. @param {any} cmd @param {Record<string, string>} v @returns {Record<string, string>} */
+function named(cmd, v) {
+  const f = nameFields(cmd), config = f ? v[f.config] || '' : '';
+  return f && config ? { ...v, [f.name]: runNameOf(config, nameSuffix(v[f.name] || '', config)) } : v;
+}
+/** The values with another config; the user's addition to the run name stays. @param {any} cmd @param {Record<string, string>} v @param {string} config */
+export function withConfig(cmd, v, config) {
+  const p = /** @type {any[]} */ ((cmd && cmd.params) || []).find((x) => x.role === 'config'), f = nameFields(cmd);
+  if (!p) return v;
+  return { ...v, [p.name]: config, ...(f ? { [f.name]: runNameOf(config, nameSuffix(v[f.name] || '', v[f.config] || '')) } : {}) };
 }
 
 /** A choice with one answer: shown as a fact, not as a control. @param {any} p @returns {boolean} */
@@ -42,7 +69,7 @@ export const onlyChoice = (p) => p.kind === 'choice' && (p.choices || []).length
 export function defaultValues(cmd) {
   /** @type {Record<string, string>} */ const out = {};
   for (const p of cmd.params) out[p.name] = p.default ?? '';
-  return out;
+  return named(cmd, out);
 }
 
 /** Suggestions for a text field: recent values first, then the field's own choices, no duplicates. @param {any} p */
@@ -227,6 +254,7 @@ export function runElapsed(row, now) {
 /** One-line progress: frames written, last heartbeat or last log line. @param {any} row */
 export function progressText(row) {
   if (!row) return '';
+  if (row.outcome && row.outcome.headline && !statusInfo(row.status).live) return String(row.outcome.headline);   // better than "finished: exit 1"
   const parts = [];
   if (row.frames_written !== null && row.frames_written !== undefined) parts.push(`${row.frames_written} frames written`);
   const last = String(row.last_line || '').replace(/^\d\d:\d\d:\d\d\s+/, '');

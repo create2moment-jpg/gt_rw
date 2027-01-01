@@ -24,6 +24,7 @@ the repo, so a pull never touches them.
 ## How to use
 - **Switch:** the top-bar select, or Settings > Layouts > *Active layout*. The choice is remembered (`ui.layout.active`).
 - **Hide, show, reorder tabs:** Settings > Layouts > *Tabs*: tick the tabs, drag the rows or use the arrows, choose the *start tab*. Search the list, or sort it (name, section, shown first) and press *Use in the sidebar*; tabs stay in their sections.
+- **Hide the side panel:** the button at the left end of the top bar, or Ctrl+B. It is remembered in this browser.
 - **Find a tab:** *Find a tab* at the top of the sidebar, or Ctrl+K, from every page. It lists all tabs from A to Z, also hidden ones and those under *More tools*.
   Settings itself is always shown (pinned), so a layout can never lock you out.
 - **Resize panels:** drag a divider (or focus it and use the arrow keys, Shift = bigger steps, Home / End = the limits, double-click or Enter =

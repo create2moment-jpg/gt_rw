@@ -321,6 +321,10 @@ details > summary { cursor: pointer; }
 .lc-ck-head { color: var(--text-dim); font-size: var(--fs-xs); }
 .lc-training { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; overflow-wrap: anywhere; }
 .lc-training[hidden] { display: none; }
+.lc-training-config .btn { margin-left: 6px; }
+.lc-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.lc-name-config { color: var(--text-dim); overflow-wrap: anywhere; }
+.lc-name-row .input { flex: 1 1 160px; min-width: 0; }
 .lc-training .select { max-width: 100%; min-width: 0; }
 .lc-training .btn { flex: none; white-space: nowrap; }
 .lc-training-text { color: var(--text-dim); font-size: var(--fs-sm); }

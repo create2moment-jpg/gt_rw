@@ -33,7 +33,7 @@ export const BEST_OF_TUNE = { NIGHT_MODE: 'night', NIGHT_BATCH: 'auto', NIGHT_WO
  * @param {string} store the store with the scene facts @returns {Record<string, string>}
  */
 export function modelFolders(store) {
-  return { NIGHT_BASE: store, NIGHT_STORE: `${bareFolder(store)}_results`, NIGHT_RUN_NAME: FIRST_RUN_NAME, NIGHT_RUNS: 'resume' };
+  return { NIGHT_BASE: store, NIGHT_STORE: `${bareFolder(store)}_results`, NIGHT_RUNS: 'resume' };
 }
 
 /**
@@ -80,11 +80,14 @@ const PROBLEM = /\bWARNING\b|\bCHECK FAILED\b|\bNOT DONE\b|\bTraceback\b|\b\w+Er
 /** What names a failure itself; a warning before it (disk space, a camera name) is not the first thing to read. */
 const FAILURE = /\bCHECK FAILED\b|: failed[ :(]|NOTHING WAS EVALUATED|\bNOT DONE\b/;
 const QUOTED = /^(\d\d:\d\d:\d\d\s+)*\|/;   // lines of another log, shown below the failure they belong to
-const bare = (/** @type {string} */ line) => line.replace(/^(\d\d:\d\d:\d\d\s+)+/, '').trim();
+const PROGRESS = /^(\d\d:\d\d:\d\d\s+)*progress: /;   // it quotes the last line of the evaluator, whatever that is
+const bare = (/** @type {string} */ line) => line.replace(/^(\d\d:\d\d:\d\d\s+)+/, '').trim().replace(/^\d+\. /, '');
 
-/** The first line that names a failure, else a problem, as it stands in the log; '' = none. @param {string} text */
+/** The first line that names a failure, else a problem, as it stands in the log; '' = none. The run's own list at its end (closing.py) knows what was solved meanwhile. @param {string} text */
 export function firstProblem(text) {
-  const lines = String(text || '').split('\n').filter((l) => !QUOTED.test(l) && !isDebugLine(l));
+  const all = String(text || '').split('\n'), end = all.findLastIndex((l) => bare(l) === 'WHAT WENT WRONG');
+  if (end >= 0 && all[end + 1]) return all[end + 1];
+  const lines = all.filter((l) => !QUOTED.test(l) && !isDebugLine(l) && !PROGRESS.test(l));
   return lines.find((l) => FAILURE.test(l)) || lines.find((l) => PROBLEM.test(l)) || '';
 }
 
@@ -201,6 +204,7 @@ export function nightNext(run, logText = '', rows = []) {
 
 /** The status pill of a finished check in the runs table; null = the usual one. @param {any} run */
 export function nightPill(run) {
+  if (run && run.command === NIGHT_COMMAND && run.status === 'failed' && run.outcome && run.outcome.kind === 'warning') return { label: String(run.outcome.headline), kind: 'warn', title: 'It came to its end and every part was evaluated. The end of its log says what the warning is' };
   return run && run.command === NIGHT_COMMAND && run.status === 'ok' && run.facts && run.facts.mode === 'check'
     ? { label: 'checked', kind: 'neutral', title: 'Only checked: nothing was evaluated' } : null;
 }

@@ -29,7 +29,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, onlyChoice, needsText,
+  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, nameSuffix, onlyChoice, needsText, runNameOf, withConfig,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -367,6 +367,7 @@ export function mount(root, ctx) {
    * @param {{close: () => void} | null} [inLine] the field stands in a line of the card: a choice closes it
    * @returns {HTMLElement}
    */
+  const configOf = (/** @type {LCommand} */ c) => String((roleParams(c).config || {}).name || '');
   const field = (p, v, c, inLine = null) => {
     const id = `lc-${c.id}-${p.name.replace(/[^A-Za-z0-9]/g, '_')}`;
     const sf = sourceFields(c);
@@ -376,6 +377,11 @@ export function mount(root, ctx) {
       ts.touched[c.id] = true;
       delete ts.recentNote[c.id];
       let redraw = false;
+      if (p.role === 'config') {   // the run is named after it
+        Object.assign(v, withConfig(c, was, x));
+        for (const el of formHost.querySelectorAll('.lc-name-config')) el.textContent = `${x}_`;
+      }
+      if (p.role === 'training_run') training.typed();
       if (sf && p.name === sf.config) {   // a config brings back the Source (and local data root) last used with it (as the dataset browser)
         const before = v[sf.source];
         const mem = (cat.source_by_config || {})[x];
@@ -422,6 +428,11 @@ export function mount(root, ctx) {
     }
     if (p.kind === 'bool') {
       input = h('input', { id, type: 'checkbox', role: 'switch', class: 'sx-switch', checked: v[p.name] === '1', onchange: (/** @type {Event} */ e) => set(/** @type {HTMLInputElement} */ (e.target).checked ? '1' : '') });
+    } else if (p.role === 'run_name' && v[configOf(c)]) {
+      const config = () => (ts.values[c.id] || v)[configOf(c)];
+      input = h('span', { class: 'lc-name-row' }, h('span', { class: 'lc-name-config' }, `${config()}_`),
+        h('input', { id, class: 'input', type: 'text', value: nameSuffix(v[p.name] || '', config()), spellcheck: 'false', maxlength: 40, placeholder: 'your addition (optional)', 'aria-label': 'Your addition to the run name',
+          oninput: (/** @type {Event} */ e) => set(runNameOf(config(), /** @type {HTMLInputElement} */ (e.target).value)) }));
     } else if (onlyChoice(p)) {
       input = h('div', { id, class: 'lc-fixed' }, (p.labels && p.labels[0]) || p.choices[0]);
     } else if (p.kind === 'choice') {
@@ -468,7 +479,7 @@ export function mount(root, ctx) {
     const info = hasHelp ? h('button', { id: `${id}-i`, type: 'button', class: `lc-i ${open ? 'on' : ''}`, 'aria-expanded': open ? 'true' : 'false',
       'aria-label': `About ${p.label}`, title: 'What is this?' }, 'ⓘ') : null;
     const helpBox = h('div', { class: 'lc-help', hidden: !open }, p.help || '',
-      p.default ? h('div', { class: 'lc-def' }, `Default ${p.default} (${p.default_source === 'script' ? 'built in' : p.default_source})`) : null,
+      p.default && p.role !== 'run_name' ? h('div', { class: 'lc-def' }, `Default ${p.default} (${p.default_source === 'script' ? 'built in' : p.default_source})`) : null,
       typeof p.last === 'string' && p.last !== (p.default ?? '') ? h('div', { class: 'lc-def' }, `Last run: ${p.last || '(empty)'}`) : null);
     if (info) info.addEventListener('click', () => { ts.help[`${c.id}.${p.name}`] = !open; renderForm(); });
     const head = h('div', { class: 'lc-label-row' },
@@ -501,6 +512,15 @@ export function mount(root, ctx) {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     },
     changed: () => { syncRows(); paintStart(); },
+    config: () => roleValue('config'),
+    hasConfig: (name) => { const p = roleOf('config'); return !!p && (!(p.choices || []).length || p.choices.includes(name)); },
+    fillConfig: (name) => {
+      const c = selected();
+      if (!c || !roleOf('config')) return;
+      ts.values[c.id] = withConfig(c, ts.values[c.id] || initialValues(c, undefined), name);
+      ts.touched[c.id] = true;
+      renderForm();
+    },
   });
   /** Start is off while the checkpoint of the training run is not there. */
   const paintStart = () => {

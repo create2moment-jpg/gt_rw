@@ -18,6 +18,7 @@ def test_open_recordings_get_a_new_part_after_a_stop(tmp_path):
     lossy = {"NIGHT_BATCH": "2", "NIGHT_CHUNK": "2", "FAKE_TAIL": "0"}
     r = drive(tmp_path, **lossy)
     assert r.returncode in (0, 1), r.stdout + r.stderr
+    assert r.returncode == 0, "every recording was caught up, nothing is left to warn about: " + r.stdout
     st = state(tmp_path)
     model, recs = next(iter(st["recs"].items()))
     assert [k for k in st["chunks"] if "_catch" in k] == [f"{model}_catch000"]

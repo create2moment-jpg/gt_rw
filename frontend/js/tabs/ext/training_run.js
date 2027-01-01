@@ -7,7 +7,7 @@
 import { h, clear } from '../../core/util.js';
 import { MfBridgeApi } from './mf_bridge_api.js';
 import { ckptLabel, ckptToExport, fileLabel, runIdProblem, sameRun, wantedCkpt } from './mf_bridge_logic.js';
-import { chosenFile, emptyState, localCheckpoints, remoteCheckpoints, trainingText, trainingView, working } from './training_run_logic.js';
+import { chosenFile, configView, emptyState, trainedWith, localCheckpoints, remoteCheckpoints, trainingText, trainingView, working } from './training_run_logic.js';
 
 const POLL_MS = 1500;
 const TYPING_MS = 500;
@@ -16,7 +16,7 @@ const LABELS = { download: 'Download checkpoint', cancel: 'Cancel', others: 'Ano
 
 /**
  * @param {import('../registry.js').AppContext} ctx
- * @param {{run: () => string, file: () => string, fill: (path: string) => void, changed: () => void}} form the values of the form; ``fill`` puts a
+ * @param {{run: () => string, file: () => string, fill: (path: string) => void, changed: () => void, config?: () => string, hasConfig?: (name: string) => boolean, fillConfig?: (name: string) => void}} form the values of the form; ``fill`` puts a
  *   checkpoint into it; ``changed``: what the box says, or whether Start is allowed, is another one now
  * @param {MfBridgeApi} [api]
  */
@@ -25,7 +25,7 @@ export function createTrainingRun(ctx, form, api = new MfBridgeApi(ctx.client.ba
   let s = emptyState('');
   /** @type {{name: string, stage: string} | null} */ let want = null;   // the one file that is being downloaded
   /** @type {ReturnType<typeof setTimeout> | undefined} */ let timer;
-  let gone = false, drawn = '';
+  let gone = false, drawn = '', asked = '';   // asked: the run somebody just chose, its config goes into the form too; a form that is only opened again keeps its own
   /** @type {{of: typeof s, done: Promise<void>} | null} */ let looking = null;
 
   /** Run a request about the present run; an answer that comes after the id was changed is dropped. @param {() => Promise<void>} work */
@@ -44,6 +44,8 @@ export function createTrainingRun(ctx, form, api = new MfBridgeApi(ctx.client.ba
     const best = want && answer ? ckptToExport(answer, want) : chosenFile(mine, form.file());
     want = null;
     if (best && best !== form.file()) form.fill(best);
+    const config = trainedWith(mine);
+    if (asked === mine.run && config && form.fillConfig && form.hasConfig?.(config)) { asked = ''; if (config !== form.config?.()) form.fillConfig(config); }
   };
 
   const look = () => {
@@ -75,7 +77,8 @@ export function createTrainingRun(ctx, form, api = new MfBridgeApi(ctx.client.ba
   });
 
   /** @type {Record<string, () => void>} */ const acts = {
-    download: () => { const mine = s; follow(() => api.start(mine.run, 'checkpoint_only'), async () => take(mine, await api.resolve(mine.run))); },
+    config: () => { const mine = s; asked = mine.run; follow(() => api.start(mine.run, 'configs'), async () => take(mine, await api.resolve(mine.run))); },
+    download: () => { const mine = s; asked = mine.run; follow(() => api.start(mine.run, form.fillConfig ? 'both' : 'checkpoint_only'), async () => take(mine, await api.resolve(mine.run))); },
     cancel: () => { about(async () => { if (s.job) s.job = await api.cancel(s.job.id); }); },
     others: () => { const mine = s; follow(() => api.list(mine.run), async () => { mine.remote = (await api.files(mine.run)).files || []; if (!remoteCheckpoints(mine).length) mine.error = 'This training run has no other checkpoint.'; }); },
     setup: () => ctx.navigate('mf_bridge'),
@@ -89,7 +92,8 @@ export function createTrainingRun(ctx, form, api = new MfBridgeApi(ctx.client.ba
 
   function draw() {
     const run = form.run(), file = form.file(), view = trainingView(s, run, file), local = localCheckpoints(s), far = working(s) ? [] : remoteCheckpoints(s);
-    const sig = JSON.stringify([view, run, file, local, far]);
+    const trained = form.config ? configView(s, form.config(), form.hasConfig?.(trainedWith(s)) ?? false) : null;
+    const sig = JSON.stringify([view, run, file, local, far, trained]);
     if (sig === drawn) return;
     drawn = sig;
     clear(el);
@@ -107,6 +111,10 @@ export function createTrainingRun(ctx, form, api = new MfBridgeApi(ctx.client.ba
     }
     const buttons = view.actions.filter((a) => !(a === 'others' && far.length));
     if (buttons.length) el.append(h('div', { class: 'lc-row' }, ...buttons.map((a) => h('button', { type: 'button', class: `btn btn-sm ${a === 'download' ? 'btn-primary' : ''}`, onclick: acts[a] }, LABELS[a]))));
+    if (trained && s.run === run) {
+      el.append(h('div', { class: `lc-training-config ${trained.kind === 'warn' ? 'lc-warn' : 'lc-training-text'}` }, trained.text, trained.button
+        ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { if (trained.button === 'use') form.fillConfig?.(trainedWith(s)); else acts.config(); } }, trained.button === 'use' ? 'Use it' : 'Get its config') : null));
+    }
     form.changed();
   }
 
@@ -146,6 +154,8 @@ export function createTrainingRun(ctx, form, api = new MfBridgeApi(ctx.client.ba
   return {
     el,
     sync,
+    /** The training run was chosen by hand: its config is wanted too. */
+    typed: () => { asked = form.run(); },
     ready,
     /** Why Start is off, '' = it is not. */
     blocked: () => trainingView(s, form.run(), form.file()).blocked,

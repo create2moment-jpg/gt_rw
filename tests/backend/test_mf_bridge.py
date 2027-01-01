@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import threading
@@ -195,6 +196,12 @@ def test_manifest_parsing_uses_rel_path_and_ignores_local_path(tmp_path):
     assert [c["name"] for c in got["configs"]] == ["train", "evaluate_torch_offline"]
     assert [c["path"] for c in got["configs"]] == [os.path.realpath(c2), os.path.realpath(c1)]
     assert [f["rel_path"] for f in got["checkpoints"]] == ["stage_output/checkpoints/last.ckpt", "stage_output/checkpoints/epoch=3.ckpt"]
+    # the config it was trained with: the top-level name only, the training before the evaluation
+    assert got["config_name"] == ""
+    pathlib.Path(c1).write_text("config_name: eval_config\n", encoding="utf-8")
+    assert R.resolve(cache, "ws1:r1")["config_name"] == "eval_config"
+    pathlib.Path(c2).write_text("data:\n  config_name: NOT_THIS\naugmentation_config_name: NOR_THIS\nconfig_name: gt_lightweight\nmodel: X\n", encoding="utf-8")
+    assert R.resolve(cache, "ws1:r1")["config_name"] == "gt_lightweight"
     assert R.resolve(cache, "r1")["run"] == "ws1:r1"                             # no workspace prefix: found by run id
 
 

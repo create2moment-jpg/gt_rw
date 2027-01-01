@@ -32,7 +32,7 @@ export async function register(base) {
     });
     it('the values of the build go into the form, set to Rehearse; config and checkpoint stay', () => {
       const m = N.modelValues({ NIGHT_MODE: 'night', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'old' }, FACTS, null);
-      expect(m.values).toEqual({ NIGHT_MODE: 'rehearse', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'release', NIGHT_DATA: '/d', NIGHT_BASE: '/s', NIGHT_STORE: '/s_results', NIGHT_RUN_NAME: 'night', NIGHT_RUNS: 'resume', NIGHT_SPLIT: 'TRAIN', NIGHT_DATASET_VERSION: '3', NIGHT_LABELS: 'auto' });
+      expect(m.values).toEqual({ NIGHT_MODE: 'rehearse', NIGHT_CONFIG: 'c', NIGHT_CHECKPOINT: '/k', NIGHT_BATCH: '4', NIGHT_DATASET_NAME: 'release', NIGHT_DATA: '/d', NIGHT_BASE: '/s', NIGHT_STORE: '/s_results', NIGHT_RUNS: 'resume', NIGHT_SPLIT: 'TRAIN', NIGHT_DATASET_VERSION: '3', NIGHT_LABELS: 'auto' });
       expect(N.modelValues({ NIGHT_LABELS: 'auto' }, { ...FACTS, labels: 'label_dyo' }, null).values.NIGHT_LABELS).toBe('label_dyo');
       expect(m.missing).toEqual([]);
       expect(N.modelValues({}, { ...FACTS, store: '/s/' }, null).values.NIGHT_STORE).toBe('/s_results');
@@ -90,6 +90,12 @@ export async function register(base) {
       expect(`${n.status}|${steps(n)}|${n.open}|${n.empty}`).toBe('nothing was evaluated|Try again|null|true');
       expect(n.problem).toContain('it did not accept its options: x (exit 2)');
       expect(N.firstProblem('10:00:01   | KeyError: quoted')).toBe('');
+      // a progress line quotes the evaluator; the run's own list at its end knows what was solved meanwhile
+      expect(N.firstProblem('10:00:01 progress: part 1 of 1, 2m so far; its last line: x WARNING no plot')).toBe('');
+      const end = '10:00:00 WARNING c0: out of memory\n10:00:09 WHAT WENT WRONG\n10:00:09   1. match failed: x';
+      expect(N.nightNext(run('night', { status: 'failed', exit_code: 1 }), `${log()}\n${end}`).problem).toBe('match failed: x');
+      const warned = { ...run('night', { status: 'failed', exit_code: 1 }), outcome: { kind: 'warning', headline: 'finished, 1 warning' } };
+      expect(`${N.nightPill(warned).label}|${L.progressText({ ...warned, last_line: '10:00:09 finished: exit 1' })}`).toBe('finished, 1 warning|finished, 1 warning');
     });
     it('lines passed on from the evaluator are not what the run says: no first problem, no colour, no result', () => {
       const dbg = '10:00:01 10:00:01 DEBUG evaluator | ';

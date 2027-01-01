@@ -74,8 +74,13 @@ def test_full_night_with_a_crash_a_missing_recording_and_a_resume(tmp_path):
 
 
 def test_oom_is_retried_with_half_the_batch(tmp_path):
-    r = drive(tmp_path, NIGHT_BATCH="2", NIGHT_CHUNK="2", FAKE_OOM="0")
-    assert r.returncode in (0, 1), r.stdout + r.stderr
+    said = tmp_path / "run"
+    said.mkdir()
+    r = drive(tmp_path, NIGHT_BATCH="2", NIGHT_CHUNK="2", FAKE_OOM="0", RUN_DIR=str(said))
+    assert r.returncode == 0, "solved by the run itself: " + r.stdout + r.stderr
+    end = r.stdout[r.stdout.index("==== RESULT"):]
+    assert "WHAT WENT WRONG" not in end and "- night_c000: GPU out of memory" in end and end.strip().splitlines()[-1].startswith("EXIT CODE 0"), end
+    assert json.loads((said / "outcome.json").read_text(encoding="utf-8"))["kind"] == "ok"
     chunks = state(tmp_path)["chunks"]
     assert len(chunks) == 1
     c = next(iter(chunks.values()))
@@ -99,7 +104,7 @@ def test_wrong_setting_stops_before_anything_runs(tmp_path):
 def test_lost_tail_is_caught_up_with_batch_one_and_a_permanent_shortfall_is_named(tmp_path):
     # one chunk (batch 2): recording "0" loses its last frames only with batch > 1 (caught up), "b" always (named as fewer)
     r = drive(tmp_path, NIGHT_BATCH="2", NIGHT_CHUNK="2", FAKE_TAIL="0", FAKE_SHORT="b")
-    assert r.returncode in (0, 1), r.stdout + r.stderr
+    assert r.returncode == 1 and "RESULT: finished, 1 warning" in r.stdout and "1 recording(s) lack" in r.stdout[r.stdout.index("WHAT WENT WRONG"):], r.stdout + r.stderr
     st = state(tmp_path)
     recs = next(iter(st["recs"].values()))
     by = {h[0]: v for h, v in recs.items()}
