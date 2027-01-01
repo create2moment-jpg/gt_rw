@@ -10,7 +10,7 @@ export function injectLabelReviewStyles() {
 /* the bar stands below the scrolling part of the tab, so it is always there and covers nothing */
 .tab.player.judging { overflow: hidden; }
 .tab.player.judging .player-body { flex: 1; min-height: 0; overflow-y: auto; }
-.lr-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 20px; padding: 12px 16px 14px; background: var(--bg-1); border-top: 1px solid var(--border-strong); }
+.lr-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 20px; padding: 12px 16px 14px; background: var(--bg-1); border-top: 1px solid var(--border-strong); }
 .lr-text { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; min-width: 0; }
 .lr-case { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
 .lr-more { margin: 0; font-size: 17px; line-height: 1.4; color: var(--text-dim); }
@@ -30,9 +30,36 @@ export function injectLabelReviewStyles() {
 .lr-gap { width: 12px; }
 .lr-note { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 17px; }
 .lr-note input { flex: 1; min-width: 0; height: 44px; font-size: 17px; }
-/* room for the path of the object (docs/improvement_plans/topics/designs/DQ-2_review_queue.md, step 4) */
-.lr-path { min-width: 320px; }
-@media (max-width: 1300px) { .lr-bar { grid-template-columns: minmax(0, 1fr); } .lr-path { grid-row: 2; } .lr-bar .btn { padding: 0 12px; } .lr-bar .lr-answer { min-width: 140px; } .lr-gap { width: 0; } }
+/* the path of the object: beside the text, and where there is room beside the buttons too; it takes its height from them */
+.lr-path { position: relative; min-height: 84px; border-radius: var(--radius); overflow: hidden; }
+.lr-path:has(svg) { background: var(--canvas-bg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.lr-path > svg { position: absolute; inset: 0; }
+.lr-path p { margin: 0; padding: 8px 12px; font-size: 17px; line-height: 1.4; color: var(--text-dim); }
+.lr-path polyline, .lr-path polygon, .lr-path path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.lr-path .lp-other { stroke: var(--text-faint); stroke-width: 2; fill: none; }
+.lr-path .lp-box { stroke: var(--text-dim); stroke-width: 1.5; fill: none; }
+.lr-path .lp-line { stroke: var(--text); stroke-width: 3; }
+.lr-path .lp-second { stroke-dasharray: 7 6; }
+.lr-path .lp-now { stroke: var(--accent); stroke-width: 4; fill: color-mix(in srgb, var(--accent) 22%, transparent); }
+.lr-path .lp-now.lp-second { stroke: var(--text); stroke-width: 3; fill: none; }
+.lr-path .lp-expected { stroke: var(--text-dim); stroke-width: 2.5; stroke-dasharray: 2 6; }
+.lr-path .lp-gap { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 1 10; }
+.lr-path .lp-mark { stroke: var(--accent); stroke-width: 5; }
+.lr-path text { font-size: 18px; fill: var(--text); }
+.lr-path .lp-text { font-weight: 600; }
+.lr-path path.lp-scale { stroke: var(--text-dim); stroke-width: 2.5; }
+.lr-path text.lp-scale { fill: var(--text-dim); }
+.lr-bar:has(.lr-path:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); }
+.lr-bar:has(.lr-path:not([hidden])) .lr-text { grid-column: 1; align-content: start; }
+.lr-path { grid-column: 2; grid-row: 1; }
+.lr-path ~ .lr-keys, .lr-bar > .lr-keys { grid-column: 1 / -1; }
+@media (min-width: 1680px) {
+  .lr-bar:has(.lr-path:not([hidden])) { grid-template-columns: auto minmax(300px, 1fr); }
+  .lr-bar:has(.lr-path:not([hidden])) .lr-text { width: 0; min-width: 100%; }
+  .lr-path { grid-row: 1 / span 2; min-height: 94px; }
+  .lr-bar:has(.lr-path:not([hidden])) > .lr-keys, .lr-bar:has(.lr-path:not([hidden])) > .lr-note { grid-column: 1; }
+}
+@media (max-width: 1300px) { .lr-bar .btn { padding: 0 12px; } .lr-bar .lr-answer { min-width: 140px; } .lr-gap { width: 0; } }
 /* narrow: the camera and the bird's-eye view stay side by side, so that the object is seen in both without scrolling */
 @media (max-width: 1100px) {
   .judging .player-main.player-stage:not(.player-split) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "cam bev" "orbit bev" "side side"; }

@@ -17,7 +17,7 @@ For the rules about labels (*Tracks* and *Boxes*) the opened line also says how 
 | All tracks jump in one frame | at least half of the objects (and at least 3) are beside their path: our position or the time of the frame is wrong. They are not counted as single jumps |
 | Lidar sample / our position from another moment | our turn rate times the time offset moves something 25 m away by more than 0.5 m |
 | Jumps beside its path | farther from the line between its neighbour frames than 10 m/s2 allows, about 1.1 m |
-| Turns around | heading changes by more than 120 degrees in one step |
+| Turns around | heading changes by more than 120 degrees in one step. There and back counts once, at the label that is turned against most labels of the track |
 | Class changes | not the class most frames of the track have |
 | Length changes | more than 0.5 m and 10 % from the usual one of the track |
 | Track has a hole | no label in frames between its first and last. Can be right: objects can be hidden |

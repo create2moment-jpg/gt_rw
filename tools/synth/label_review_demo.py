@@ -34,7 +34,7 @@ NS = 1_000_000_000
 STEP_S, FRAMES, SPEED = 0.4667, 10, 10.0
 FAULT_FRAME = 5
 CLASSES = ["PassengerCar", "LargeVehicle", "Pedestrian"]
-FAULTS = ("jump", "class_change", "size_change", "turn_around", "hole", "double", "empty")
+FAULTS = ("jump", "class_change", "size_change", "turn_around", "hole", "double", "empty", "broken")
 WIDTH, HEIGHT, FOCAL = 1280, 720, 620.0
 CAM_AT = np.array([1.6, 0.0, 1.4])
 CAM_TO_CAR = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
@@ -84,6 +84,10 @@ def scene(r: int, f: int) -> tuple[tuple[Box, ...], tuple[Box, ...]]:
         if fault == "hole":
             if f in (4, 5):
                 labels[at] = replace(box, track=-1)
+            continue
+        if fault == "broken":
+            if f > FAULT_FRAME:  # the same car under another track number
+                labels[at] = replace(box, track=box.track + 500, y=box.y + 0.6)
             continue
         if f != FAULT_FRAME or box.track < 0:
             continue
@@ -311,7 +315,7 @@ def main() -> int:
     here = a.folder.resolve()
     for name in ("runs", "sessions", "appdata", "localappdata", "command_runs", "data"):
         (here / name).mkdir(parents=True, exist_ok=True)
-    store = here / f"scene_facts_{a.recordings}"
+    store = here / f"scene_facts_{a.recordings}_{len(FAULTS)}"
     if not (store / "catalog").is_dir():
         print(f"Making the scene facts of {a.recordings} drives, about a minute ...", flush=True)
         build_store(store, a.recordings)

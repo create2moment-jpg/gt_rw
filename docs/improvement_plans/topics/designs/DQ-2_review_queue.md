@@ -13,7 +13,9 @@ Status: **plan reviewed 2027-01-01 (Fable): build with changes; being built**. O
 | Docs ([features/label_review.md](../../../../features/label_review.md)) and a look in the browser: 1700 and 1100 px, dark and light, scaled to 40 % | done |
 | Code review, push: **usable here** | open |
 | Real recordings on the target machine: time per case, and whether the camera picture is sharp enough at 4x zoom | open |
-| Then, each on its own: path view (4), training sample (7) | open |
+| Step 4: path view | built. SVG instead of a canvas (follows the theme, readable by a screen reader); turned so that the object drives to the right, so a low picture is enough. Data: three more columns in the request of the facts, only while judging. Time per case as before (two runs each, 14 cases, 3 s of looking, PC busy: median 2.4 and 2.2 s without, 1.8 and 2.5 s with) |
+| *Turns around* fired twice for one wrong label, and the draw could choose the correct box after it. Now once per wrong stretch, at the label that is turned against most labels of its track | done (rule change, before anyone judged) |
+| Training sample (7) | open |
 
 ## Changes after the review: these win over the plan below
 1. **Draw by sequence:** order the sequences by `sha256("draw/1|rule|recording_key")`, take inside each the case with the smallest row hash. First 60. The result reads "label wrong in 42 to 86 % **of the sequences with this suspicion**", and is never multiplied with the number of cases.

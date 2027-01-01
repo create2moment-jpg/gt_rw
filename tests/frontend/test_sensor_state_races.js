@@ -41,7 +41,7 @@ export async function register(base) {
   const NAMES = ['object_key', ...COLUMNS.map((c) => c.name)];
 
   /**
-   * @param {{holds?: {re: RegExp, p: Promise<any>}[], requests?: string[], state?: any, recordings?: any[], sequences?: any[], toasts?: any[], open?: any}} [o] ``open``: a row of the metrics view
+   * @param {{holds?: {re: RegExp, p: Promise<any>}[], requests?: string[], state?: any, recordings?: any[], sequences?: any[], toasts?: any[], open?: any, judging?: boolean}} [o] ``open``: a row of the metrics view
    * @returns {{ctx: any, env: any, layer: any, store: any, holds: {re: RegExp, p: Promise<any>}[], requests: string[], setBundle: (b: any) => void, restore: () => void}}
    */
   function fixture(o = {}) {
@@ -67,7 +67,7 @@ export async function register(base) {
     const store = S.createStore({ run: 'r', seq: 'A', frame: 0 });
     const ctx = { client: { base: '' }, store, bus: { emit(/** @type {string} */ name, /** @type {any} */ e) { if (name === 'toast' && o.toasts) o.toasts.push(e); }, on() { return () => {}; } }, data: { manifest: async () => ({ sequences: o.sequences || [] }) } };
     /** @type {any} */ let bundle = null;
-    const ts = { sensorState: o.state ? { open: true, mode: 'visibility', path: true, quiet: true, camera: 'auto', table: false, filters: { facets: {}, ...o.state }, tableState: {}, groups: {} } : undefined, sensorStateOpen: o.open || null };
+    const ts = { sensorState: o.state ? { open: true, mode: 'visibility', path: true, quiet: true, camera: 'auto', table: false, filters: { facets: {}, ...o.state }, tableState: {}, groups: {} } : undefined, sensorStateOpen: o.open || null, labelReview: o.judging ? { rule: 'jump' } : null };
     const env = { ctx, ts, bundle: () => bundle, clouds: () => new Map(), redraw() {}, repoint() {}, relayout() {} };
     const layer = L.createSensorState(env);
     return { ctx, env, layer, store, holds, requests, setBundle: (b) => { bundle = b; }, restore: () => { globalThis.fetch = real; layer.destroy(); } };
@@ -152,6 +152,17 @@ export async function register(base) {
         await go(f, 'A'); await go(f, 'B');
         expect(f.requests.length - n).toBe(4);
       } finally { f.restore(); }
+    });
+    it('the size is read with the facts only while judging, in the same request', async () => {
+      for (const judging of [true, false]) {
+        const f = fixture({ sequences: SEQS, judging });
+        try {
+          expect(f.layer.stored()).toBeNull();
+          await go(f, 'A');
+          const asked = f.requests.filter((r) => /bundle/.test(r));
+          expect([asked.length, /length_m/.test(asked[0]), f.layer.stored().rows.length, f.layer.stored().rows[1].length_m].join()).toBe(judging ? '1,true,4,4' : '1,false,4,');
+        } finally { f.restore(); }
+      }
     });
     it('a read-ahead that failed is asked again when its turn comes', async () => {
       const g = gate(), f = fixture({ sequences: SEQS });

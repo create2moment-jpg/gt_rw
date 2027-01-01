@@ -78,7 +78,7 @@ export async function register(base) {
     const ctx = /** @type {any} */ ({ client: { base: '' }, store, navigate: (/** @type {string} */ t) => log.push(`go ${t}`) });
     const ts = { labelReview: { source: 'gt_quality', rule: 'jump', label_kind: 'manual', order } };
     const openCase = o.openCase || (async (/** @type {any} */ c) => { const at = { run: 'r', seq: `s${c.position}`, index: 5 }; store.set({ run: at.run, seq: at.seq, frame: at.index }); return { state: 'drawn', why: '', at }; });
-    const view = R.createLabelReview({ ctx, ts, api, openCase, ahead: async (/** @type {any} */ c) => { ahead.push(c.case_id); return o.ahead ? o.ahead(c) : null; }, early: (/** @type {any} */ at) => early.push(at), showEveryBox: () => log.push('every box'), settings: () => log.push('settings') });
+    const view = R.createLabelReview({ ctx, ts, api, openCase, ahead: async (/** @type {any} */ c) => { ahead.push(c.case_id); return o.ahead ? o.ahead(c) : null; }, early: (/** @type {any} */ at) => early.push(at), stored: o.stored, showEveryBox: () => log.push('every box'), settings: () => log.push('settings') });
     document.body.append(view.bar);
     await tick();
     const key = async (/** @type {string} */ k, /** @type {any} */ more = {}, target = /** @type {EventTarget} */ (document.body)) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more }); target.dispatchEvent(e); await tick(); return e; };
@@ -286,6 +286,22 @@ export async function register(base) {
       expect([stored.hidden, stored.querySelector('code')?.textContent].join()).toBe('false,/made/up/judgements.jsonl');
       p.button('Copy path').click(); await tick();
       expect(/^(Path copied|The browser does not allow copying here)/.test(p.view.bar.querySelector('.lr-said')?.textContent || '')).toBe(true);
+      p.end();
+    });
+    it('the path of the case stands in the bar, or why there is none; never the one of the case before', async () => {
+      const ego = [0, 1, 2].map((i) => ({ frame_index: i, frame_time_ns: i * 4e8, ego_x_m: 0, ego_y_m: 0, ego_yaw_deg: 0 }));
+      const rows = [0, 1, 2].map((i) => ({ object_key: i === 1 ? 'o1' : `x${i}`, track_id: 't', frame_index: i, x_m: 5 * i, y_m: i === 1 ? 2.44 : 0, class: 'PassengerCar', length_m: 4, width_m: 2, yaw_deg: 0 }));
+      const gates = /** @type {any} */ ({});
+      const p = await page({ stored: () => ({ rows, ego }), openCase: (/** @type {any} */ c) => (gates[c.case_id] = gate()).p });
+      const slot = /** @type {HTMLElement} */ (p.view.bar.querySelector('.lr-path')), at = { run: 'r', seq: 's1', index: 5 };
+      gates.c1.open({ state: 'drawn', why: '', at }); await tick();
+      expect(slot.querySelector('svg')?.getAttribute('aria-label')).toContain('Marked: 2.4 m beside the line');
+      await p.key('w');
+      expect([slot.hidden, slot.childNodes.length].join()).toBe('false,0');
+      gates.c2.open({ state: 'drawn', why: '', at }); await tick();
+      expect(slot.textContent).toBe('No path: this label is not in the stored facts.');
+      await p.key('w'); gates.c3.open({ state: 'no_recording', why: 'nowhere', at: null }); await tick();
+      expect(slot.hidden).toBe(true);
       p.end();
     });
     it('the frame of the next case is loaded early, but not after the player was left', async () => {

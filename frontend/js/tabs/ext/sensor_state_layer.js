@@ -22,6 +22,7 @@ import { visibleObjects } from '../../components/scene.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, formatCell, pointsInBox, rankCameras, ruleParams, COUNT_RULES } from './sensor_state_logic.js';
+import { PATH_COLUMNS } from './label_path.js';
 import {
   CORE_COLUMNS, INSIDE_COLOR, PALETTE, UNKNOWN_COLOR, UNKNOWN_ID, activeFilters, band, boxLook, indexFacts, inSet, legendOf, ofText, partialRadar, sceneView, modesFor, numericRange, pairRows, packRGB,
   passes, extensions, pathInFrame, countWords, quietColors, rampPos, loadColumns,
@@ -123,6 +124,8 @@ export function createSensorState(env) {
   const tableButton = h('button', { class: 'btn btn-ghost', type: 'button', title: 'Table of the objects (key o)', onclick: () => toggleTable() }, 'Objects');
 
   const theme = () => /** @type {'dark' | 'light'} */ (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+  /** Judging labels also draws the path of an object. */
+  const core = () => (ts.labelReview ? [...CORE_COLUMNS, ...PATH_COLUMNS] : CORE_COLUMNS);
   const mode = () => modes.find((m) => m.id === st.mode) || modes[0];
   const ready = () => !!(facts && link && link.ok);
   const active = () => ready() && st.open && modes.length > 0;
@@ -195,7 +198,7 @@ export function createSensorState(env) {
         const have = new Set(cols.columns.map((/** @type {any} */ c) => c.name));
         // a number filter of another recording may read a column of the store that is neither core nor the colour mode's: load it too
         if (st.filters.range.column && !have.has(st.filters.range.column)) st.filters.range = { column: have.has('distance_m') ? 'distance_m' : '', min: '', max: '' };
-        const want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have);
+        const want = loadColumns(core(), mode(), st.filters, modes, have);
         const got = await factsOf(l.recording_key, want, st.sensorSet);
         if (k !== key || my !== applyTo) return;
         const doc = got.doc;
@@ -235,7 +238,7 @@ export function createSensorState(env) {
   async function readAhead(row) {
     const { at } = await locate(row);
     if (!at || !cols) return null;
-    const have = new Set(cols.columns.map((/** @type {any} */ c) => c.name)), want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have), set = st.sensorSet;
+    const have = new Set(cols.columns.map((/** @type {any} */ c) => c.name)), want = loadColumns(core(), mode(), st.filters, modes, have), set = st.sensorSet;
     early = new Map([[`link ${at.run}|${at.seq}`, api.get('link', { run: at.run, seq: at.seq }, life.signal)], [`facts ${row.recording_key}|${want}|${set}`, bundleOf(row.recording_key, want, life.signal, set)]]);
     for (const p of early.values()) p.catch(() => {});
     return at;
@@ -268,7 +271,7 @@ export function createSensorState(env) {
     renderBar();
     try {
       const have = new Set(cols.columns.map((/** @type {any} */ c) => c.name));
-      const want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have);        // as load() does: the columns of the colour and filters, not every column ever loaded
+      const want = loadColumns(core(), mode(), st.filters, modes, have);        // as load() does: the columns of the colour and filters, not every column ever loaded
       const got = await bundleOf(link.recording_key, want, life.signal, v);
       if (my !== applyTo) return;
       const out = applyOutcome(forKey, key, v);
@@ -888,6 +891,8 @@ export function createSensorState(env) {
       return to;
     },
     readAhead,
+    /** Every stored label of the sequence on screen and our position per frame, null without facts. */
+    stored: () => (ready() ? { rows: facts.rows, ego: link.ego || [] } : null),
     /** Are the stored rows of this frame paired with its boxes? 'none': the sequence has none. @param {{run: string, seq: string, index: number}} at */
     placed: (at) => (key !== `${at.run}|${at.seq}` || !settled ? 'waiting' : !ready() ? 'none' : cur && cur.bundle.index === at.index ? 'yes' : 'waiting'),
     /** The box of a stored object in the frame on screen: null = it has none; `shown`: the filters of the workbench let it through. @param {string} key */

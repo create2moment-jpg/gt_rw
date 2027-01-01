@@ -21,6 +21,21 @@ The keys work only while the bar is there, never while you type, and only when t
 
 The bar says what made the rule fire, with its value, the class and the distance. For *Track has a hole* and *No lidar point in the box* it reminds you that a hidden object is right without a label or a point.
 
+## The path beside the buttons
+The small picture shows the object **from above, fixed in the world**, up to five frames before and after. It is turned so that the object drives to the right. Blue is this label and what made the rule fire, white are its other labels, grey are other objects. The bar at the top right is the scale.
+
+| Rule | What is marked |
+|---|---|
+| Jumps beside its path | dotted: where it belongs between its two neighbours; blue line: the offset |
+| Turns around | an arrow for every heading. The blue one is turned against most labels of the track |
+| Class, length changes | this box, with what it usually is |
+| Track has a hole | blue dots: the frames without a label |
+| Track ends, a new one goes on | dashed: the new track; blue line: how far it starts from where the old one would be |
+| Two boxes on one place | dashed: the second box |
+| No lidar point in the box | the plain path |
+
+The number in the picture is always the one of the rule. When the drawn labels do not give the same number, nothing is marked and the picture says *path only*. When our own position is missing, or the object has one label only, a sentence stands there instead.
+
 ## Two orders
 - **Random**: one case of each sequence, drawn by chance. Only these give a range. They are judged in blocks of 30, and the range appears at the end of a block: whoever stops when the number looks good would bend it.
 - **Largest first**: the most striking cases. Good for finding errors, never a share.
@@ -49,7 +64,6 @@ The bar says what made the rule fire, with its value, the class and the distance
 ## Limits
 - The 8 rules about labels only. The 4 rules about time concern a whole frame, and one box does not show them.
 - The next case is loaded while you look at this one. Answering faster than the disk reads means waiting for it.
-- A view of the path of the object over time is planned ([DQ-2](../docs/improvement_plans/topics/designs/DQ-2_review_queue.md), step 4).
 - One person judges. There is no comparison of two reviewers.
 - Needs the sensor state, scene facts and the original data. Plug-in `task.label_review`: off, GT quality and the player are as before.
 
@@ -57,8 +71,8 @@ The bar says what made the rule fire, with its value, the class and the distance
 `.venv/Scripts/python.exe -X utf8 -B tools/synth/label_review_demo.py` makes 44 short drives with planted label faults and starts a separate workbench on `127.0.0.1:8847` with its own settings and answers in the temp folder. `--points 380000 --read-s 1.2` imitates real frames on a slow disk.
 
 ## Code
-`frontend/js/tabs/ext/`: `label_review.js` (bar, keys, steps), `label_review_logic.js` (words), `label_review_api.js`, `label_review_style.js`, `label_review_line.js` (the line on GT quality), `player_case.js` (`openCase`: one object on the screen). `sensor_state_layer.js` finds the frame and reads the next recording ahead.
+`frontend/js/tabs/ext/`: `label_review.js` (bar, keys, steps), `label_review_logic.js` (words), `label_review_api.js`, `label_review_style.js`, `label_review_line.js` (the line on GT quality), `label_path.js` and `label_path_view.js` (the path: geometry, drawing), `player_case.js` (`openCase`: one object on the screen). `sensor_state_layer.js` finds the frame and reads the next recording ahead.
 
 `backend/gtdebug_backend/label_review/` (draw, range, file of the answers) and `ext/label_review.py` (`/api/x/label_review/`: `queue`, `judge`, `summary`, `export`). The answers are in `label_review/judgements.jsonl` beside your settings file, never in the repository.
 
-Tests: `tests/frontend/test_label_review.js`, `tests/backend/test_label_review.py`.
+Tests: `tests/frontend/test_label_review.js`, `tests/frontend/test_label_path.js`, `tests/backend/test_label_review.py`.

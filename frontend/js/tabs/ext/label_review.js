@@ -8,6 +8,8 @@ import { h, clear, copyText, downloadBlob, isAbortError } from '../../core/util.
 import { isTypingTarget } from '../../core/keyboard.js';
 import { LabelReviewApi } from './label_review_api.js';
 import { ANSWERS, answerName, caseNumber, earlierText, endText, goOnText, likelyNext, limitsOf, objectText, reasonText, saidText, usageText } from './label_review_logic.js';
+import { pathOf } from './label_path.js';
+import { createPathView } from './label_path_view.js';
 import { injectLabelReviewStyles } from './label_review_style.js';
 
 const NOTE_MAX = 500;
@@ -17,12 +19,12 @@ const NOTE_MAX = 500;
  * @typedef {'list' | 'open' | 'ask' | 'save' | 'end' | 'stop'} Phase */
 
 /**
- * @param {{ctx: import('../registry.js').AppContext, ts: any, openCase: (c: any, signal: AbortSignal) => Promise<import('./player_case.js').Opened>, ahead?: (c: any) => Promise<any>, early?: (at: any) => void,
+ * @param {{ctx: import('../registry.js').AppContext, ts: any, openCase: (c: any, signal: AbortSignal) => Promise<import('./player_case.js').Opened>, ahead?: (c: any) => Promise<any>, early?: (at: any) => void, stored?: () => {rows: any[], ego: any[]} | null,
  *   showEveryBox: () => void, settings: () => void, api?: LabelReviewApi}} env `ts`: tab state of the player; `ahead`: read the facts of a case before it is asked for and say where its frame is;
- *   `early`: load that frame, never after the player was left
+ *   `early`: load that frame, never after the player was left; `stored`: the stored labels of the sequence on screen, for the path of the object
  * @returns {{bar: HTMLElement, destroy(): void} | null} null: nothing is judged
  */
-export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBox, settings, api = new LabelReviewApi(ctx.client.base || '') }) {
+export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: storedLabels, showEveryBox, settings, api = new LabelReviewApi(ctx.client.base || '') }) {
   /** @type {Want | null} */ const want = ts.labelReview || null;
   if (!want) return null;
   injectLabelReviewStyles();
@@ -33,6 +35,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBo
   /** @type {any} */ let now = null;                                        // the case on screen or on its way
   /** @type {import('./player_case.js').Opened | null} */ let opened = null;  // how the opening of `now` ended
   /** @type {{id: string, before: any}[]} */ const done = [];               // answered since the page was opened, each with the answer it replaced, for undo
+  let drawn = false;                                                        // the path of the case is known, or why there is none
   let turn = 0;                                                             // a late answer of an earlier step is not ours
   let skipped = '', said = '', problem = '', note = '';
   /** @type {(() => void) | null} */ let again = null;
@@ -46,8 +49,8 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBo
   const field = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'text', maxlength: String(NOTE_MAX), placeholder: 'For the label team, saved with your answer', 'aria-label': 'Note' }));
   const noteRow = h('div', { class: 'lr-note', hidden: true }, h('span', null, 'Note'), field, h('button', { type: 'button', class: 'btn', onclick: () => openNote(false) }, h('kbd', null, 'Enter'), 'Keep'));
   const keys = h('div', { class: 'lr-keys' }, answers.map((a) => a.el), h('span', { class: 'lr-gap' }), skip, undo, noteBtn, leave), other = h('div', { class: 'lr-keys', hidden: true });
-  const path = h('div', { class: 'lr-path', hidden: true });                // step 4 of the plan: the path of the object
-  const bar = h('section', { class: 'lr-bar', 'aria-label': 'Judge labels' }, h('div', { class: 'lr-text' }, line, more, last, why), noteRow, keys, path, other, stored);
+  const path = createPathView();
+  const bar = h('section', { class: 'lr-bar', 'aria-label': 'Judge labels' }, h('div', { class: 'lr-text' }, line, more, last, why), noteRow, keys, path.el, other, stored);
 
   /** The case was drawn and its sequence is on screen: looking at the frames beside it is part of judging. What cannot be looked at can only be skipped or "Unsure". @param {string} verdict */
   const may = (verdict) => phase === 'ask' && elsewhere() !== 'sequence' && (opened?.state === 'drawn' || verdict === 'unsure' || verdict === 'skipped');
@@ -90,6 +93,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBo
     off(noteBtn, phase !== 'ask');
     /** @type {HTMLElement} */ (noteBtn.lastChild).textContent = note ? 'Note, written' : 'Note';
     keys.hidden = !at;
+    path.el.hidden = !at || (phase === 'ask' && !drawn);                     // on the way to the next case its place stays, so that the views keep their size
     if (!at) noteRow.hidden = true;
     clear(other).append(...offer);
     other.hidden = !offer.length;
@@ -127,7 +131,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBo
     now = c;
     note = list.answers[id]?.note || '';
     openNote(false, false);
-    phase = 'open'; opened = null; problem = ''; again = null; skipped = ''; render();
+    phase = 'open'; opened = null; path.show(null); problem = ''; again = null; skipped = ''; render();
     try {
       const got = await openCase(now, opening.signal);
       if (my !== turn) return;
@@ -137,7 +141,10 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBo
       opened = { state: 'no_recording', why: message(err), at: null };
     }
     phase = 'ask';
+    const labels = opened.at && storedLabels?.();
+    drawn = !!labels;
     render();
+    path.show(labels ? pathOf(labels, c, want?.rule || '', list.unit) : null);
     const next = ahead && likelyNext(list.cases, list.answers, id);
     if (next) ahead?.(next).then((at) => { if (at && !life.signal.aborted) early?.(at); }).catch(() => {});       // only a head start: the case is asked for again when its turn comes
   }
@@ -258,6 +265,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBo
       life.abort();
       opening.abort();
       unsub();
+      path.destroy();
       window.removeEventListener('keydown', onKey);
       bar.remove();
     },
