@@ -228,6 +228,11 @@ def parser() -> argparse.ArgumentParser:
     wy.add_argument("--slices-file", dest="slices_file", metavar="FILE.json", help="a list of {\"name\": ..., \"condition\": ...}: one answer each (on top of the selection), from the same calculation (one run)")
     wy.add_argument("--list", dest="list_id", metavar="CAUSE", help="also list the objects or boxes of one cause (id, or score / class / position / nothing, or misses / false)")
 
+    gq = sub.add_parser("gt-quality", help="is the ground truth itself right: labels that contradict themselves, and their time against our pose; no model needed")
+    _common(gq)
+    gq.add_argument("--store", required=True)
+    _base_arg(gq)
+
     tu = sub.add_parser("turning", help="do the boxes lag while our car turns: the direction error of parked vehicles against our turn rate, as a time in ms")
     _common(tu)
     tu.add_argument("--store", required=True)
@@ -443,6 +448,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.why(store=a.store, names=a.names, where=a.where, files=a.files, filters_dirs=a.filters_dirs, runs=a.runs, kind=a.kind, score=a.score,
                        distance=a.distance, label_kind=a.label_kind, limits_file=a.limits_file, list_id=a.list_id, by_class=a.by_class,
                        slices_file=a.slices_file, sensor_set=a.sensor_set, **base)
+    if a.command == "gt-quality":
+        return app.gt_quality(store=a.store, **base)
     if a.command == "turning":
         return app.turning(store=a.store, run=a.run, label_kind=a.label_kind, **base)
     if a.command == "ap-check":
@@ -525,6 +532,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from sensor_state.metrics.why_text import render_why
 
         print(render_why(res.result))
+    elif res.command == "gt-quality" and res.result.get("kind") == "gt_quality":
+        from sensor_state.metrics.gt_quality import render
+
+        print(render(res.result))
     elif res.command == "turning" and res.result.get("kind") == "turning":
         from sensor_state.metrics.turning import render
 

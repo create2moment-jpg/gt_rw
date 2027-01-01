@@ -72,7 +72,7 @@ from sensor_state.store.validate import validate_store
 from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
+COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "gt-quality", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
             "trial", "turning", "validate", "versions", "views", "weakspots", "why")
 
 
@@ -1099,6 +1099,15 @@ def ap_check(*, store: str, run: str | None = None, areas: str = "off", usual_sc
     made, problems = match_run.match_to_compare(store, own, None, workers=workers, base=base, areas=areas)
     result = checking.compute(_at(store, base), own=own, as_project=made["match_set_id"], areas=areas, usual_score=usual_score)
     return Result("ap-check", EXIT_PROBLEMS if problems else 0, result, problems)
+
+
+@_guard("gt-quality")
+def gt_quality(*, store: str, base: str | None = None) -> Result:
+    """Is the ground truth itself right: labels that contradict themselves, and their time against our pose, without a model
+    (:func:`sensor_state.metrics.gt_quality.compute`, schema ``gt_quality``)."""
+    from sensor_state.metrics import gt_quality as check
+
+    return Result("gt-quality", 0, check.compute(_at(store, base)), [])
 
 
 @_guard("turning")

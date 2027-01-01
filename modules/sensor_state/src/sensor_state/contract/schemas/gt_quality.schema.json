@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "dataset_version", "kinds", "settings"],
+  "$defs": {
+    "band": {"type": "object", "required": ["from", "to", "checked", "fired"], "properties": {
+      "from": {"type": "number"}, "to": {"type": ["number", "null"]}, "checked": {"type": "integer", "minimum": 0}, "fired": {"type": "integer", "minimum": 0}}},
+    "moment": {"type": "object", "required": ["frames", "without", "median_ms", "p95_ms", "max_ms"], "description": "size of the distance of the sample from the frame time", "properties": {
+      "frames": {"type": "integer"}, "without": {"type": "integer", "description": "frames without a sample"}, "median_ms": {"type": ["number", "null"]}, "p95_ms": {"type": ["number", "null"]}, "max_ms": {"type": ["number", "null"]}}},
+    "rule": {"type": "object", "required": ["rule", "of", "unit", "checked", "fired", "recordings", "recordings_checked", "by_distance", "by_turn", "cases"], "properties": {
+      "rule": {"enum": ["jump", "turn_around", "class_change", "size_change", "hole", "broken", "double", "empty", "frame_fault", "frame_gap", "lidar_moment", "pose_moment"]},
+      "of": {"enum": ["labels", "frames"]}, "unit": {"type": "string"},
+      "checked": {"type": "integer", "minimum": 0, "description": "0: not measurable here"}, "fired": {"type": "integer", "minimum": 0, "description": "suspicions, not proven errors"},
+      "recordings": {"type": "integer", "minimum": 0}, "recordings_checked": {"type": "integer", "minimum": 0},
+      "by_distance": {"type": ["array", "null"], "items": {"$ref": "#/$defs/band"}}, "by_turn": {"type": "array", "items": {"$ref": "#/$defs/band"}, "description": "by our own turn rate, deg/s"},
+      "cases": {"type": "array", "maxItems": 20, "description": "the largest first, at most two per recording", "items": {"type": "object", "required": ["recording_key", "frame_index", "value", "note"], "properties": {
+        "recording_key": {"type": "string"}, "frame_index": {"type": "integer", "description": "stored index"}, "value": {"type": ["number", "null"]}, "note": {"type": "string"},
+        "track": {"type": "string"}, "class": {"type": "string"}, "distance_m": {"type": "number"}, "x_m": {"type": "number"}, "y_m": {"type": "number"}}}}}}
+  },
+  "properties": {
+    "schema_version": {"const": "1"}, "kind": {"const": "gt_quality"}, "dataset_version": {"type": "string"},
+    "kinds": {"type": "array", "items": {"type": "object", "required": ["label_kind", "recordings", "frames", "labels", "without_track", "rules", "label_time", "moments", "points_by_turn"], "properties": {
+      "label_kind": {"type": ["string", "null"]}, "recordings": {"type": "integer"}, "frames": {"type": "integer"}, "labels": {"type": "integer"}, "without_track": {"type": "integer"},
+      "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}},
+      "label_time": {"type": "object", "required": ["verdict", "time", "near", "far", "by_recording", "tracks", "parked"], "description": "labels of parked vehicles against our own pose; time, near, far and by_recording as in the schema turning, positive: the labels are older than the pose", "properties": {
+        "verdict": {"enum": ["fixed", "too_few", "unclear", "none", "time_error", "some_recordings"], "description": "fixed: the labels were placed in the world with this pose, so nothing can be measured"},
+        "time": {"type": "object"}, "near": {"type": "object"}, "far": {"type": "object"}, "by_recording": {"type": "object"}, "tracks": {"type": "integer"}, "parked": {"type": "integer"}}},
+      "moments": {"type": "object", "required": ["lidar", "pose"], "properties": {"lidar": {"$ref": "#/$defs/moment"}, "pose": {"$ref": "#/$defs/moment"}}},
+      "points_by_turn": {"type": "array", "description": "lidar points in the boxes of parked vehicles that are not hidden, by our turn rate", "items": {"type": "object", "required": ["from", "to", "labels", "median_points", "empty"]}}}}},
+    "settings": {"type": "object"}
+  }
+}

@@ -89,16 +89,17 @@ def _solve(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.where(good[..., None], np.linalg.solve(safe, b[..., None])[..., 0], np.nan)
 
 
-def fit(turn: np.ndarray, error: np.ndarray, recording: np.ndarray, more: Sequence[np.ndarray] = (), *, draws: int = stats.DRAWS, seed: int = stats.SEED) -> tuple[dict[str, Any], np.ndarray]:
+def fit(turn: np.ndarray, error: np.ndarray, recording: np.ndarray, more: Sequence[np.ndarray] = (), *, turning: np.ndarray | None = None, draws: int = stats.DRAWS, seed: int = stats.SEED) -> tuple[dict[str, Any], np.ndarray]:
     """(the time error in ms: slope of ``error`` (deg) over ``turn`` (deg/s), with the 95 % interval from drawing recordings; the error without all that is not
-    turning). ``more``: what else moves the error, fitted beside an offset."""
+    turning). ``more``: what else moves the error, fitted beside an offset. ``turning``: our turn rate
+    when ``turn`` is not that alone."""
     ok = np.isfinite(turn) & np.isfinite(error)
     for m in more:
         ok &= np.isfinite(m)
     names, rec = np.unique(recording[ok], return_inverse=True)
-    turning = int(np.unique(rec[np.abs(turn[ok]) >= TURNING]).size)
-    out: dict[str, Any] = {"ms": None, "interval": None, "vehicles": int(ok.sum()), "recordings": int(names.size), "turning_recordings": turning}
-    if turning < MIN_RECORDINGS:
+    many = int(np.unique(rec[np.abs((turn if turning is None else turning)[ok]) >= TURNING]).size)
+    out: dict[str, Any] = {"ms": None, "interval": None, "vehicles": int(ok.sum()), "recordings": int(names.size), "turning_recordings": many}
+    if many < MIN_RECORDINGS:
         return out, error - (np.median(error[ok]) if ok.any() else 0.0)
     cols = np.stack([turn, np.ones(turn.size), *more], axis=1)
     size = np.sqrt(np.mean(cols[ok] ** 2, axis=0))
