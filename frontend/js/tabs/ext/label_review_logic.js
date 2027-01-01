@@ -30,8 +30,10 @@ export const reasonText = (c, list) => [list.what, sizeText(c.value, list.unit)]
 /** @param {any} c @param {string} rule */
 export const objectText = (c, rule) => [c.class && c.distance_m !== null ? `${c.class} at ${Math.round(c.distance_m)} m` : c.class, c.rule_note, HIDDEN[rule]].filter(Boolean).join(' · ');
 
+/** @param {string} verdict */
+export const answerName = (verdict) => (verdict === 'skipped' ? 'skipped' : (ANSWERS.find((a) => a.verdict === verdict)?.name || '').toLowerCase());
 /** After an answer. @param {any} c @param {string} verdict */
-export const saidText = (c, verdict) => `Case ${c.position}: ${verdict === 'skipped' ? 'skipped' : (ANSWERS.find((a) => a.verdict === verdict)?.name || '').toLowerCase()}. z to undo`;
+export const saidText = (c, verdict) => `Case ${c.position}: ${answerName(verdict)}. z to undo`;
 
 /** @param {NonNullable<Summary['range']>} r */
 export function rangeText(r) {
@@ -63,14 +65,17 @@ export function goOnText(s) {
 export function limitsOf(r) {
   const top = r.largest_sequence_share || 0;
   return [
-    r.summary.of > 0 && r.summary.of < BLOCK ? `Only ${n(r.summary.of, 'sequence has', 'sequences have')} this case: ${r.summary.of} is all there is.` : '',
+    r.summary.order === 'random' && r.summary.of > 0 && r.summary.of < BLOCK ? `Only ${n(r.summary.of, 'sequence has', 'sequences have')} this case: ${r.summary.of} is all there is.` : '',
     r.sequences > 1 && top > MANY ? `One sequence has ${Math.round(100 * top)} % of all cases; it counts once here.` : '',
     r.unclear ? `${n(r.unclear, 'case')} left out: the track number is not unique in its frame.` : '',
   ].filter(Boolean);
 }
 
 /** Stands beside every rate. @param {string} usage */
-export const usageText = (usage) => (usage === 'train' ? '' : 'These are test sequences: use the rate to correct labels, never to set a limit or to choose training data.');
+export const usageText = (usage) => (usage === 'train' ? 'Training sequences, the first by time: not yet a rate for all training data.' : 'These are test sequences: use the rate to correct labels, never to set a limit or to choose training data.');
+
+/** What the earlier answer of a case means for judging it now. @param {{state: string} | undefined} a */
+export const earlierText = (a) => (a?.state === 'skipped' ? 'You skipped this case; Unsure is fine' : a?.state === 'changed' ? 'The label has changed since your answer. Please judge again.' : '');
 
 /** The end of a block, or of the list. @param {Summary} s @param {string} justSkipped @returns {{title: string, text: string}} */
 export function endText(s, justSkipped) {

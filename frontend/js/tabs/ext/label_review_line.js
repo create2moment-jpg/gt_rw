@@ -6,6 +6,18 @@ import { LABEL_RULES, goOnText, limitsOf, stateText, usageText } from './label_r
 
 const SOURCE = 'gt_quality';
 
+/** Judge in the player until the user goes to another tab, however that happens. A player that is only rebuilt (theme, layout) goes on. @param {import('../registry.js').AppContext} ctx @param {import('./label_review_api.js').Want} want */
+function startReview(ctx, want) {
+  const player = ctx.tabState('player');
+  player.labelReview = want;
+  ctx.navigate('player');
+  const stop = ctx.store.subscribe((s) => {
+    if (s.tab === 'player') return;
+    stop();
+    if (player.labelReview === want) player.labelReview = null;
+  }, (s) => [s.tab]);
+}
+
 /**
  * @param {import('../registry.js').AppContext} ctx @param {{rule: string, label_kind: string | null}} of @param {AbortSignal} signal @param {LabelReviewApi} [api]
  * @returns {HTMLElement} filled when the answer is there
@@ -13,7 +25,7 @@ const SOURCE = 'gt_quality';
 export function reviewLine(ctx, { rule, label_kind }, signal, api = new LabelReviewApi(ctx.client.base || '')) {
   const host = h('div', { class: 'gq-judge', hidden: true });
   if (!LABEL_RULES.has(rule)) return host;
-  const start = (/** @type {'random' | 'largest'} */ order) => { ctx.tabState('player').labelReview = { source: SOURCE, rule, label_kind, order }; ctx.navigate('player'); };
+  const start = (/** @type {'random' | 'largest'} */ order) => startReview(ctx, { source: SOURCE, rule, label_kind, order });
   const fill = async () => {
     try {
       const r = (await api.ask('summary', { source: SOURCE }, signal)).rules.find((/** @type {any} */ x) => x.rule === rule && x.label_kind === label_kind);

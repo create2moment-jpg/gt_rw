@@ -4,10 +4,10 @@
  * without that this module adds nothing. An answer is taken only when its case is drawn, and the next case comes only when the answer is saved.
  * Words: label_review_logic.js. Opening a case: player_case.js. Counting and storing: backend/gtdebug_backend/label_review.
  */
-import { h, clear, downloadBlob, isAbortError } from '../../core/util.js';
+import { h, clear, copyText, downloadBlob, isAbortError } from '../../core/util.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { LabelReviewApi } from './label_review_api.js';
-import { ANSWERS, caseNumber, endText, goOnText, likelyNext, limitsOf, objectText, reasonText, saidText, usageText } from './label_review_logic.js';
+import { ANSWERS, answerName, caseNumber, earlierText, endText, goOnText, likelyNext, limitsOf, objectText, reasonText, saidText, usageText } from './label_review_logic.js';
 import { injectLabelReviewStyles } from './label_review_style.js';
 
 const NOTE_MAX = 500;
@@ -17,11 +17,12 @@ const NOTE_MAX = 500;
  * @typedef {'list' | 'open' | 'ask' | 'save' | 'end' | 'stop'} Phase */
 
 /**
- * @param {{ctx: import('../registry.js').AppContext, ts: any, openCase: (c: any, signal: AbortSignal) => Promise<import('./player_case.js').Opened>, ahead?: (c: any) => void,
- *   showEveryBox: () => void, settings: () => void, api?: LabelReviewApi}} env `ts`: tab state of the player; `ahead`: load a case before it is asked for
+ * @param {{ctx: import('../registry.js').AppContext, ts: any, openCase: (c: any, signal: AbortSignal) => Promise<import('./player_case.js').Opened>, ahead?: (c: any) => Promise<any>, early?: (at: any) => void,
+ *   showEveryBox: () => void, settings: () => void, api?: LabelReviewApi}} env `ts`: tab state of the player; `ahead`: read the facts of a case before it is asked for and say where its frame is;
+ *   `early`: load that frame, never after the player was left
  * @returns {{bar: HTMLElement, destroy(): void} | null} null: nothing is judged
  */
-export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, settings, api = new LabelReviewApi(ctx.client.base || '') }) {
+export function createLabelReview({ ctx, ts, openCase, ahead, early, showEveryBox, settings, api = new LabelReviewApi(ctx.client.base || '') }) {
   /** @type {Want | null} */ const want = ts.labelReview || null;
   if (!want) return null;
   injectLabelReviewStyles();
@@ -31,13 +32,14 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
   /** @type {any} answer of the queue route */ let list = null;
   /** @type {any} */ let now = null;                                        // the case on screen or on its way
   /** @type {import('./player_case.js').Opened | null} */ let opened = null;  // how the opening of `now` ended
-  /** @type {string[]} */ const done = [];                                  // answered since the page was opened, for undo
+  /** @type {{id: string, before: any}[]} */ const done = [];               // answered since the page was opened, each with the answer it replaced, for undo
   let turn = 0;                                                             // a late answer of an earlier step is not ours
   let skipped = '', said = '', problem = '', note = '';
   /** @type {(() => void) | null} */ let again = null;
 
   // ---- the bar: its elements stay, so the focus of the keyboard stays too
   const line = h('p', { class: 'lr-case' }), more = h('p', { class: 'lr-more' }), last = h('p', { class: 'lr-said', role: 'status' }), why = h('p', { class: 'lr-why', role: 'alert' });
+  const file = h('code'), stored = h('p', { class: 'lr-file', hidden: true }, 'Your answers are stored in ', file, h('button', { type: 'button', class: 'btn', onclick: () => { void copyPath(); } }, 'Copy path'));
   const key = (/** @type {string} */ k, /** @type {string} */ name, /** @type {() => void} */ fn, cls = '') => h('button', { type: 'button', class: `btn ${cls}`, 'aria-keyshortcuts': k, onclick: (/** @type {Event} */ e) => { if (/** @type {HTMLElement} */ (e.currentTarget).getAttribute('aria-disabled') !== 'true') fn(); } }, h('kbd', null, k), h('span', null, name));
   const answers = ANSWERS.map((a) => ({ ...a, el: key(a.key, a.name, () => { void judge(a.verdict); }, 'lr-answer') }));
   const skip = key('s', 'Skip', () => { void judge('skipped'); }), undo = key('z', 'Undo', () => { void takeBack(); }), noteBtn = key('e', 'Note', () => openNote(true)), leave = key('x', 'Leave', () => close());
@@ -45,7 +47,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
   const noteRow = h('div', { class: 'lr-note', hidden: true }, h('span', null, 'Note'), field, h('button', { type: 'button', class: 'btn', onclick: () => openNote(false) }, h('kbd', null, 'Enter'), 'Keep'));
   const keys = h('div', { class: 'lr-keys' }, answers.map((a) => a.el), h('span', { class: 'lr-gap' }), skip, undo, noteBtn, leave), other = h('div', { class: 'lr-keys', hidden: true });
   const path = h('div', { class: 'lr-path', hidden: true });                // step 4 of the plan: the path of the object
-  const bar = h('section', { class: 'lr-bar', 'aria-label': 'Judge labels' }, h('div', { class: 'lr-text' }, line, more, last, why), noteRow, keys, path, other);
+  const bar = h('section', { class: 'lr-bar', 'aria-label': 'Judge labels' }, h('div', { class: 'lr-text' }, line, more, last, why), noteRow, keys, path, other, stored);
 
   /** The case was drawn and its sequence is on screen: looking at the frames beside it is part of judging. What cannot be looked at can only be skipped or "Unsure". @param {string} verdict */
   const may = (verdict) => phase === 'ask' && elsewhere() !== 'sequence' && (opened?.state === 'drawn' || verdict === 'unsure' || verdict === 'skipped');
@@ -71,7 +73,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
       if (done.length) offer.push(key('z', 'Undo', () => { void takeBack(); }));
     } else {
       line.textContent = `${caseNumber(now, s)} · ${reasonText(now, list)}`;
-      more.textContent = phase === 'open' ? 'Opening …' : phase === 'save' ? 'Saving …' : [list.answers[now.case_id]?.state === 'skipped' ? 'You skipped this case; Unsure is fine' : '', objectText(now, want?.rule || '')].filter(Boolean).join(' · ');
+      more.textContent = phase === 'open' ? 'Opening …' : phase === 'save' ? 'Saving …' : [earlierText(list.answers[now.case_id]), objectText(now, want?.rule || '')].filter(Boolean).join(' · ');
       if (phase === 'ask' && again) offer.push(button('Try again', again, true));
       if (phase === 'ask' && opened?.state === 'no_recording') offer.push(button('Open it again', () => { void show(now.case_id); }), button('Player settings', settings));
       if (phase === 'ask' && opened?.hidden) offer.push(button('Show every box', () => { showEveryBox(); void show(now.case_id); }, true));
@@ -91,6 +93,8 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
     if (!at) noteRow.hidden = true;
     clear(other).append(...offer);
     other.hidden = !offer.length;
+    stored.hidden = phase !== 'end' || !list.file || !Object.keys(list.answers).length;
+    file.textContent = list?.file || '';
   }
 
   // ---- steps
@@ -100,9 +104,11 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
     try {
       const got = await api.ask('queue', { ...want }, life.signal);
       if (my !== turn) return;
+      const id = got.summary.next_case_id;
+      if (id && !got.cases.some((/** @type {any} */ c) => c.case_id === id)) throw new Error('The next case is not in the list.');
       list = got;
       if (got.damaged_lines.length) said = `${got.damaged_lines.length} unreadable lines in the file of the answers were left out`;
-      if (got.summary.next_case_id) await show(got.summary.next_case_id); else finish('');
+      if (id) await show(id); else finish('');
     } catch (err) {
       if (my !== turn || isAbortError(err)) return;
       phase = 'stop';
@@ -113,10 +119,12 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
 
   /** @param {string} id */
   async function show(id) {
+    const c = list.cases.find((/** @type {any} */ x) => x.case_id === id);
+    if (!c) return readAgain();
     const my = ++turn;
     opening.abort();
     opening = new AbortController();
-    now = list.cases.find((/** @type {any} */ c) => c.case_id === id);
+    now = c;
     note = list.answers[id]?.note || '';
     openNote(false, false);
     phase = 'open'; opened = null; problem = ''; again = null; skipped = ''; render();
@@ -131,29 +139,38 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
     phase = 'ask';
     render();
     const next = ahead && likelyNext(list.cases, list.answers, id);
-    if (next) ahead?.(next);
+    if (next) ahead?.(next).then((at) => { if (at && !life.signal.aborted) early?.(at); }).catch(() => {});       // only a head start: the case is asked for again when its turn comes
+  }
+
+  /** The list on this page is not the one of the backend any more. */
+  function readAgain() {
+    said = 'The labels changed, so the cases were read again';
+    done.length = 0;
+    return load();
   }
 
   /** @param {string} verdict */
   async function judge(verdict) {
     if (!may(verdict)) return;
-    const c = now;
+    const c = now, before = list.answers[c.case_id] || null;
     openNote(false);
     if (!await save(c, verdict, note, () => { void judge(verdict); })) return;
-    done.push(c.case_id);
+    done.push({ id: c.case_id, before });
     said = saidText(c, verdict);
     const s = list.summary;
     if (!s.next_case_id || s.block_end || s.next_case_id === c.case_id) finish(s.next_case_id === c.case_id ? c.case_id : ''); else await show(s.next_case_id);
   }
 
   async function takeBack() {
-    const id = done[done.length - 1], c = id && list.cases.find((/** @type {any} */ x) => x.case_id === id);
-    if (!c || phase === 'save' || phase === 'list') return;
+    const step = done[done.length - 1];
+    if (!step || phase === 'save' || phase === 'list') return;
+    const { id } = step, c = list.cases.find((/** @type {any} */ x) => x.case_id === id);
+    const before = step.before?.state === 'changed' ? null : step.before;          // an answer to the label as it was must not count for the label as it is
     opening.abort();
     const text = list.answers[id]?.note || '';
-    if (!await save(c, 'withdrawn', '', () => { void takeBack(); })) return;
+    if (!await save(c, before?.verdict || 'withdrawn', before?.note || '', () => { void takeBack(); })) return;
     done.pop();
-    said = `Case ${c.position}: answer taken back`;
+    said = before ? `Case ${c.position}: back to ${answerName(before.verdict)}` : `Case ${c.position}: answer taken back`;
     const shown = show(id);
     note = text;
     render();
@@ -173,7 +190,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
     } catch (err) {
       if (my !== turn || isAbortError(err)) return false;
       now = was;
-      if (/** @type {any} */ (err).code === 'list_changed') { said = 'The labels changed, so the cases were read again'; done.length = 0; void load(); return false; }
+      if (/** @type {any} */ (err).code === 'list_changed') { void readAgain(); return false; }
       if (before === 'open') { void show(now.case_id); said = `Not taken back: ${message(err)}`; render(); return false; }       // its opening was stopped for the undo
       phase = before; problem = /** @type {any} */ (err).code === 'label_review_file' ? message(err) : `Not saved: ${message(err)}`; again = retry;
       render();
@@ -190,6 +207,11 @@ export function createLabelReview({ ctx, ts, openCase, ahead, showEveryBox, sett
 
   async function download() {
     try { downloadBlob(`wrong_labels_${list.usage}.csv`, await api.csv(list.usage, life.signal)); problem = ''; } catch (err) { if (isAbortError(err)) return; problem = `No file: ${message(err)}`; }
+    render();
+  }
+
+  async function copyPath() {
+    said = await copyText(list.file) ? 'Path copied' : 'The browser does not allow copying here: select the path instead';
     render();
   }
 

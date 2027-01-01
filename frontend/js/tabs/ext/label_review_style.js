@@ -23,6 +23,10 @@ export function injectLabelReviewStyles() {
 .lr-bar .lr-answer { min-width: 168px; font-weight: 600; justify-content: center; border-color: var(--border-strong); }
 .lr-bar .btn[aria-disabled=true] { opacity: 0.45; cursor: default; }
 .lr-bar .btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.lr-file { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; font-size: 15px; color: var(--text-dim); }
+.lr-file[hidden] { display: none; }
+.lr-bar .lr-file .btn { min-height: 36px; padding: 0 12px; font-size: 15px; }
+.lr-file code { overflow-wrap: anywhere; user-select: all; }
 .lr-gap { width: 12px; }
 .lr-note { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 17px; }
 .lr-note input { flex: 1; min-width: 0; height: 44px; font-size: 17px; }

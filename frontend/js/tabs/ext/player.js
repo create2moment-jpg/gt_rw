@@ -1349,7 +1349,7 @@ export function mount(root, ctx) {
   const caseView = createCaseOpener({ ctx, ss, rendered: () => (bundle && renderedKey === tab.dataset.renderedKey ? renderedKey : ''),
     views: () => ({ bev, orbit, camera: cams.find((c) => c.native && c.native.id === stage.camId) || null, draw: () => { if (bundle) drawNow(bundle); } }) });
   const review = createLabelReview({ ctx, ts, openCase: (c, signal) => { ss.open(); return caseView.openCase(c, signal); },
-    ahead: (c) => { ss.readAhead(c).then((/** @type {any} */ at) => { if (at && bundle) loadEarly(at); }).catch(() => {}); }, showEveryBox: ss.showEveryBox, settings: ss.settings });
+    ahead: ss.readAhead, early: (at) => { if (bundle) loadEarly(at); }, showEveryBox: ss.showEveryBox, settings: ss.settings });
   if (review) { tab.append(review.bar); tab.classList.add('judging'); }
 
   return {

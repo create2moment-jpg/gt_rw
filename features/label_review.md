@@ -5,7 +5,7 @@ A rule on the page [GT quality](gt_quality.md) says "this label may be wrong". H
 ## How to use it
 1. Sidebar > Data > **GT quality**. Click a rule under *Tracks* or *Boxes*.
 2. Press **Judge 30 random cases** (or **Continue, 12 of 30**). The Sensor Player opens the first case: the object is selected and in the middle of the camera, the 3D view and the bird's-eye view.
-3. Answer with one key. The next case opens by itself. Stop when you like: every answer is saved at once.
+3. Answer with one key. The next case opens by itself. Stop when you like: every answer is saved at once. Going to another tab ends the judging; *Continue* on GT quality takes it up again.
 
 | Key | What it does |
 |---|---|
@@ -13,7 +13,7 @@ A rule on the page [GT quality](gt_quality.md) says "this label may be wrong". H
 | `r` | **Label fine** |
 | `u` | **Unsure**: you looked and cannot say. It counts both ways in the range |
 | `s` | Skip. It comes back at the end of the block |
-| `z` | Undo the last answer, then the one before it |
+| `z` | Undo the last answer, then the one before it. A case that was skipped before is skipped again |
 | `e` | Note for the label team, at most 500 characters, saved with your answer. `Enter` keeps it |
 | `x` | Leave, back to GT quality |
 
@@ -31,9 +31,10 @@ The bar says what made the rule fire, with its value, the class and the distance
 - It is about **sequences with this suspicion**, not about all labels. Do not multiply it with the number of cases.
 - Fewer than 10 judged cases give no range. When fewer than 30 sequences have the case, the page says that this is all there is.
 - **Test sequences:** the rate may be used to correct labels, never to set a limit or to choose training data. The sentence stands beside the rate.
-- "25 of 30 judged, 5 new cases before this point": new data came in between. *Continue* shows the new cases first. A label that was corrected after your answer is asked again.
+- **Training sequences:** the scene facts hold the first ones by time, so this is not yet a rate for all training data.
+- "25 of 30 judged, 5 new cases before this point": new data came in between. *Continue* shows the new cases first. A label that was corrected after your answer is asked again, and the bar says so.
 
-**Download for the label team** at the end of a block: a CSV file with every label judged wrong for these data (test or training), with your notes.
+**Download for the label team** at the end of a block: a CSV file with every label judged wrong for these data (test or training), with your notes. The end of a block also shows the file with your answers and a button to copy its path: keep a copy of that file.
 
 ## When something is wrong
 | The bar says | What to do |

@@ -43,13 +43,14 @@ export async function register(base) {
         .toBe('Judge 30 random cases|Judge all 11 cases|Judge the only case|Continue, 12 of 30|Judge 20 more|');
     });
     it('test data, few cases and one dominant sequence are said beside the numbers', () => {
-      expect(L.usageText('train')).toBe('');
+      expect(L.usageText('train')).toBe('Training sequences, the first by time: not yet a rate for all training data.');
       expect(L.usageText('test')).toContain('never to set a limit');
       expect(L.limitsOf({ usage: 'test', sequences: 11, unclear: 2, largest_sequence_share: 0.35, summary: summary({ of: 11 }) }).join('|'))
         .toBe('Only 11 sequences have this case: 11 is all there is.|One sequence has 35 % of all cases; it counts once here.|2 cases left out: the track number is not unique in its frame.');
       expect(L.limitsOf({ usage: 'test', sequences: 1, unclear: 0, largest_sequence_share: 1, summary: summary({ of: 1 }) }).join()).toBe('Only 1 sequence has this case: 1 is all there is.');
     });
-    it('the largest cases never give a share', () => {
+    it('the largest cases never give a share, and their number is not the number of sequences', () => {
+      expect(L.limitsOf({ usage: 'test', sequences: 22, unclear: 0, largest_sequence_share: 0.1, summary: summary({ order: 'largest', of: 20 }) }).length).toBe(0);
       const t = L.endText(summary({ order: 'largest', of: 20, goal: 20, judged: 20, found_wrong: 14, block_end: true, next_case_id: null, no_range: 'largest_first' }), '');
       expect(t.text).toContain('Found 14 wrong labels');
       expect(t.text.includes('%')).toBe(false);
@@ -59,17 +60,17 @@ export async function register(base) {
   // ------------------------------------------------------------------ the bar
   /** The bar over a small backend in memory. @param {any} [o] */
   async function page(o = {}) {
-    const log = /** @type {string[]} */ ([]), asked = /** @type {any[]} */ ([]), ahead = /** @type {string[]} */ ([]);
+    const log = /** @type {string[]} */ ([]), asked = /** @type {any[]} */ ([]), ahead = /** @type {string[]} */ ([]), early = /** @type {any[]} */ ([]);
     const answers = /** @type {Record<string, any>} */ (o.answers || {}), order = o.order || 'random';
     const sum = () => {
-      const st = cases.map((c) => answers[c.case_id]?.state), open = cases.find((c, i) => !st[i]) || cases.find((c, i) => st[i] === 'skipped'), judged = st.filter((x) => x === 'counts').length;
-      return summary({ order, of: 4, goal: 4, judged, in_block: judged, block_end: judged === 4, next_case_id: open ? open.case_id : null, found_wrong: Object.values(answers).filter((a) => a.verdict === 'label_wrong').length,
+      const st = cases.map((c) => answers[c.case_id]?.state), open = cases.find((c, i) => !st[i] || st[i] === 'changed') || cases.find((c, i) => st[i] === 'skipped'), judged = st.filter((x) => x === 'counts').length;
+      return summary({ order, of: 4, goal: 4, judged, in_block: judged, block_end: judged === 4, next_case_id: open ? open.case_id : null, found_wrong: Object.values(answers).filter((a) => a.verdict === 'label_wrong').length, ...(o.summary || {}),
         range: judged === 4 && order === 'random' ? { ...range, judged: 4 } : null, no_range: order === 'largest' ? 'largest_first' : null });
     };
     const api = { ask: async (/** @type {string} */ path, /** @type {any} */ doc) => {
       asked.push([path, doc]);
       if (o.ask) { const r = await o.ask(path, doc, asked.length); if (r) return r; }
-      if (path === 'queue') return { rule: doc.rule, usage: 'test', unit: 'm', what: 'The box is beside the line', fired: 9, sequences: 4, unclear: 0, largest_sequence_share: 0.1, cases: o.cases || cases, answers, summary: o.cases ? summary({ of: 0, next_case_id: null, no_range: 'no_cases' }) : sum(), damaged_lines: [] };
+      if (path === 'queue') return { rule: doc.rule, usage: o.usage || 'test', file: '/made/up/judgements.jsonl', unit: 'm', what: 'The box is beside the line', fired: 9, sequences: 4, unclear: 0, largest_sequence_share: 0.1, cases: o.cases || cases, answers, summary: o.cases ? summary({ of: 0, next_case_id: null, no_range: 'no_cases' }) : sum(), damaged_lines: [] };
       if (doc.verdict === 'withdrawn') delete answers[doc.case_id]; else answers[doc.case_id] = { verdict: doc.verdict, note: doc.note, state: doc.verdict === 'skipped' ? 'skipped' : 'counts' };
       return { case_id: doc.case_id, answer: answers[doc.case_id] || null, summary: sum() };
     }, csv: o.csv || (async () => new Blob(['a'])) };
@@ -77,12 +78,12 @@ export async function register(base) {
     const ctx = /** @type {any} */ ({ client: { base: '' }, store, navigate: (/** @type {string} */ t) => log.push(`go ${t}`) });
     const ts = { labelReview: { source: 'gt_quality', rule: 'jump', label_kind: 'manual', order } };
     const openCase = o.openCase || (async (/** @type {any} */ c) => { const at = { run: 'r', seq: `s${c.position}`, index: 5 }; store.set({ run: at.run, seq: at.seq, frame: at.index }); return { state: 'drawn', why: '', at }; });
-    const view = R.createLabelReview({ ctx, ts, api, openCase, ahead: (/** @type {any} */ c) => ahead.push(c.case_id), showEveryBox: () => log.push('every box'), settings: () => log.push('settings') });
+    const view = R.createLabelReview({ ctx, ts, api, openCase, ahead: async (/** @type {any} */ c) => { ahead.push(c.case_id); return o.ahead ? o.ahead(c) : null; }, early: (/** @type {any} */ at) => early.push(at), showEveryBox: () => log.push('every box'), settings: () => log.push('settings') });
     document.body.append(view.bar);
     await tick();
     const key = async (/** @type {string} */ k, /** @type {any} */ more = {}, target = /** @type {EventTarget} */ (document.body)) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more }); target.dispatchEvent(e); await tick(); return e; };
     const button = (/** @type {string} */ t) => /** @type {HTMLButtonElement} */ ([...view.bar.querySelectorAll('button')].find((b) => (b.textContent || '').includes(t)));
-    return { view, store, ts, log, asked, ahead, answers, key, button, text: () => view.bar.innerText || view.bar.textContent || '', line: () => view.bar.querySelector('.lr-case').textContent,
+    return { view, store, ts, log, asked, ahead, early, answers, key, button, text: () => view.bar.innerText || view.bar.textContent || '', line: () => view.bar.querySelector('.lr-case').textContent,
       judged: () => asked.filter((a) => a[0] === 'judge').map((a) => `${a[1].case_id} ${a[1].verdict}`), off: (/** @type {string} */ t) => button(t).getAttribute('aria-disabled') === 'true', end: () => view.destroy() };
   }
 
@@ -253,6 +254,49 @@ export async function register(base) {
       expect(p.text()).toContain('No file: the sensor state is off');
       p.end();
     });
+    it('undo brings an earlier answer back: a skip with its note, never an answer to a label that changed since', async () => {
+      const p = await page({ answers: { c1: { verdict: 'skipped', note: 'far away', state: 'skipped' }, c2: { verdict: 'label_wrong', note: '', state: 'changed' }, c3: { verdict: 'unsure', note: '', state: 'counts' }, c4: { verdict: 'unsure', note: '', state: 'counts' } } });
+      expect(p.line()).toContain('Case 2');
+      expect(p.text()).toContain('The label has changed since your answer. Please judge again.');
+      await p.key('r');
+      expect(p.text()).toContain('You skipped this case');
+      await p.key('w'); await p.key('z');
+      expect(JSON.stringify(p.answers.c1)).toBe('{"verdict":"skipped","note":"far away","state":"skipped"}');
+      expect(p.text()).toContain('Case 1: back to skipped');
+      await p.key('z');
+      expect(p.judged().join()).toBe('c2 label_fine,c1 label_wrong,c1 skipped,c2 withdrawn');
+      p.end();
+    });
+    it('a next case that is not in the list: the list is read again; when it still does not fit, that is said', async () => {
+      const o = /** @type {any} */ ({ summary: null });
+      o.ask = async (/** @type {string} */ path) => { o.summary = path === 'judge' || o.stuck ? { next_case_id: 'gone' } : null; };
+      const p = await page(o);
+      await p.key('w');
+      expect([p.line().slice(0, 6), p.asked.filter((a) => a[0] === 'queue').length, p.text().includes('read again')].join()).toBe('Case 2,2,true');
+      o.stuck = true;
+      await p.key('w');
+      expect([p.line(), p.asked.filter((a) => a[0] === 'queue').length, !!p.button('Try again')].join()).toBe('The cases cannot be read,3,true');
+      p.end();
+    });
+    it('the end says what a training rate is worth and where the answers are stored', async () => {
+      const p = await page({ usage: 'train' }), stored = /** @type {HTMLElement} */ (p.view.bar.querySelector('.lr-file'));
+      expect(stored.hidden).toBe(true);
+      for (const k of 'wwww') await p.key(k);
+      expect(p.text()).toContain('Training sequences, the first by time: not yet a rate for all training data.');
+      expect([stored.hidden, stored.querySelector('code')?.textContent].join()).toBe('false,/made/up/judgements.jsonl');
+      p.button('Copy path').click(); await tick();
+      expect(/^(Path copied|The browser does not allow copying here)/.test(p.view.bar.querySelector('.lr-said')?.textContent || '')).toBe(true);
+      p.end();
+    });
+    it('the frame of the next case is loaded early, but not after the player was left', async () => {
+      const g = gate(), at = { run: 'r', seq: 's2', index: 5 };
+      const p = await page({ ahead: () => at });
+      expect(p.early.length).toBe(1);
+      p.end();
+      const q = await page({ ahead: () => g.p });
+      q.end(); g.open(at); await tick();
+      expect([q.ahead.length, q.early.length].join()).toBe('1,0');
+    });
     it('after leaving no key answers and a late answer is ignored', async () => {
       const g = gate();
       const p = await page({ ask: async (/** @type {string} */ path) => { if (path === 'judge') await g.p; } });
@@ -327,7 +371,7 @@ export async function register(base) {
     const line = async (/** @type {any} */ answer, rule = 'jump') => {
       const states = /** @type {any} */ ({}), log = /** @type {string[]} */ ([]);
       const api = { ask: async () => { log.push('asked'); if (answer instanceof Error) throw answer; return { rules: [{ rule: 'jump', label_kind: 'manual', usage: 'test', fired: 9, sequences: 50, unclear: 0, largest_sequence_share: 0.1, summary: answer }] }; } };
-      const el = N.reviewLine(/** @type {any} */ ({ client: { base: '' }, tabState: (/** @type {string} */ t) => (states[t] ||= {}), navigate: (/** @type {string} */ t) => log.push(t) }), { rule, label_kind: 'manual' }, new AbortController().signal, api);
+      const el = N.reviewLine(/** @type {any} */ ({ client: { base: '' }, store: S.createStore({ tab: 'gt_quality' }), tabState: (/** @type {string} */ t) => (states[t] ||= {}), navigate: (/** @type {string} */ t) => log.push(t) }), { rule, label_kind: 'manual' }, new AbortController().signal, api);
       await tick();
       return { el, states, log };
     };
@@ -338,6 +382,20 @@ export async function register(base) {
       expect(JSON.stringify(a.states.player.labelReview)).toBe('{"source":"gt_quality","rule":"jump","label_kind":"manual","order":"largest"}');
       expect(a.log.join()).toBe('asked,player');
       expect((await line(summary({ judged: 30, block_end: true, range }))).el.textContent).toContain('never to set a limit');
+    });
+    it('another tab ends the judging, also before the player was there; a rebuilt player goes on', async () => {
+      const store = S.createStore({ tab: 'gt_quality' }), player = /** @type {any} */ ({});
+      const ctx = /** @type {any} */ ({ client: { base: '' }, store, tabState: () => player, navigate: (/** @type {string} */ tab) => store.set({ tab }) });
+      const el = N.reviewLine(ctx, { rule: 'jump', label_kind: 'manual' }, new AbortController().signal, { ask: async () => ({ rules: [{ rule: 'jump', label_kind: 'manual', usage: 'test', fired: 9, sequences: 50, unclear: 0, largest_sequence_share: 0.1, summary: summary() }] }) });
+      await tick();
+      const [random, largest] = /** @type {any} */ (el.querySelectorAll('button'));
+      random.click();
+      store.set({ seq: 's', frame: 3 });
+      expect(player.labelReview?.order).toBe('random');
+      store.set({ tab: 'docs' });
+      expect(player.labelReview).toBeNull();
+      store.set({ tab: 'gt_quality' }); largest.click();
+      expect(player.labelReview?.order).toBe('largest');
     });
     it('the plug-in is off: nothing; another failure is said; other rules ask nothing', async () => {
       expect((await line(Object.assign(new Error('x'), { status: 404 }))).el.hidden).toBe(true);
