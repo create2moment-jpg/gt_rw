@@ -5,6 +5,7 @@
  * Box edges are sampled because straight 3D lines are curves under a cylindrical projection.
  */
 import { h, rafCoalesce } from '../core/util.js';
+import { keepDrawn } from '../core/redraw.js';
 import { projectBoxEdges, projectCylindrical } from '../core/geometry.js';
 import { palette, withAlpha } from '../core/colors.js';
 
@@ -80,6 +81,7 @@ export class CameraView {
     this.requestDraw = rafCoalesce(() => this.draw());
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.root);
+    this._undraw = keepDrawn(this.canvas, () => this.requestDraw());
     this.canvas.addEventListener('click', (e) => this._click(e));
     if (opts.onClickTitle) {
       this.title.classList.add('clickable');
@@ -148,6 +150,7 @@ export class CameraView {
 
   destroy() {
     this.ro.disconnect();
+    this._undraw();
     this.root.remove();
   }
 

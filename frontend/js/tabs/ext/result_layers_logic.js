@@ -459,9 +459,9 @@ const CODE_FALSE = 1 << BOX.FALSE, CODE_COUNTED = (1 << BOX.FALSE) | (1 << BOX.H
  * layer of a shared cluster, `shared` = count tag). solo (opts.solo = layer index): that layer alone, all its hit and false boxes. diff: only what
  * the selected layers do not agree on (labels found by some, false boxes not held by every covering layer). opts.showBelow adds boxes under the limit,
  * opts.showHits (normal) the box of every found label too. With one model 'diff' is the model against the labels: what it did not find and its false boxes.
- * opts.why: 'diff' shows only this kind of difference.
+ * opts.why: 'diff' shows only this kind of difference. opts.only: only these labels and clusters, with the boxes of every model on them.
  * @param {LayerSet} set @param {Evaluation} ev @param {number} sel visible layers @param {number} frame
- * @param {'normal' | 'solo' | 'diff'} [mode] @param {{solo?: number, showBelow?: boolean, showHits?: boolean, why?: Why | ''}} [opts]
+ * @param {'normal' | 'solo' | 'diff'} [mode] @param {{solo?: number, showBelow?: boolean, showHits?: boolean, why?: Why | '', only?: {labels: Set<number>, clusters: Set<number>} | null}} [opts]
  * @returns {FrameDraw}
  */
 export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
@@ -476,7 +476,7 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
   const states = new Map(), drawn = new Set(), wanted = popcount(s) === 1 && !set.labelFree ? 'none' : 'some';
   for (let k = lab.start[frame]; k < lab.start[frame + 1]; k++) {
     const l = lab.order[k], m = labelMask(ev, s, l);
-    if (lab.ignore[l]) continue;
+    if (lab.ignore[l] || (opts.only && !opts.only.labels.has(l))) continue;
     if (!m.evalMask) {                   // nobody could judge it: it stays on screen, but it is no miss
       if (mode !== 'diff') out.labels.push({ label: l, objectKey: lab.objectKey[l], cls: lab.cls[l], mask: 0, evalMask: 0, missLowMask: 0, state: 'open' });
       continue;
@@ -495,13 +495,14 @@ export function frameDraw(set, ev, sel, frame, mode = 'normal', opts = {}) {
     for (let k = ly.start[frame]; k < ly.start[frame + 1]; k++) {
       const b = ly.order[k], c = st[b], l = ly.box.label[b];
       if (c === BOX.HIT) {
-        if (solo || (states.get(l) === 'some' && drawn.has(l)) || (opts.showHits && mode === 'normal')) out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
+        if (solo || (states.get(l) === 'some' && drawn.has(l)) || (opts.showHits && mode === 'normal' && (!opts.only || drawn.has(l)))) out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
       } else if (c === BOX.BELOW && opts.showBelow) {
         out.boxes.push({ layer: ly.index, box: b, status: c, label: l, cluster: ly.box.cluster[b], mask: 1 << ly.index, shared: 1 });
       }
     }
   }
   for (const g of groupBoxes(set, ev, s, frame, CODE_FALSE)) {
+    if (opts.only && !opts.only.clusters.has(g.cluster) && !g.items.some((it) => drawn.has(ev.layers[it.layer].otherOf[it.box]))) continue;
     if (mode === 'diff' && several && g.mask === groupCover(set, em, g)) continue;
     if (mode === 'diff' && !set.labelFree && opts.why && !(g.items.some((it) => drawn.has(ev.layers[it.layer].otherOf[it.box])) || (opts.why === 'false' && !g.items.every((it) => ev.layers[it.layer].otherOf[it.box] >= 0)))) continue;
     const shared = popcount(g.mask);

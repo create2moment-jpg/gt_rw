@@ -7,6 +7,7 @@
  */
 import { toggleMaximize, releaseMaximize, isMaximized } from '../../core/maximize.js';
 import { h, rafCoalesce } from '../../core/util.js';
+import { keepDrawn } from '../../core/redraw.js';
 import { palette, withAlpha } from '../../core/colors.js';
 import { cameraUV, projectBoxEdges, projectCylindrical, projectPolyline, Z_MIN } from '../../core/geometry.js';
 import { nearestScreenPoint } from '../../tabs/ext/player_logic.js';
@@ -207,6 +208,7 @@ export class SensorCamera {
     this.requestDraw = rafCoalesce(() => this.draw());
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.viewport);
+    this._undraw = keepDrawn(this.canvas, () => this.requestDraw());
     this.canvas.addEventListener('click', (e) => this._click(e));
   }
 
@@ -292,6 +294,7 @@ export class SensorCamera {
 
   destroy() {
     this.ro.disconnect();
+    this._undraw();
     releaseMaximize(this.root);
     this.root.remove();
   }

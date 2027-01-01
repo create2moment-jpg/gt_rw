@@ -43,11 +43,12 @@ export function labelPips(ev, layers, label, color) {
  * @param {'normal' | 'solo' | 'diff'} o.mode @param {number} [o.solo] @param {Selection | null} o.sel
  * @param {(label: number) => {center: number[], size: number[], yaw: number}} o.labelBox
  * @param {import('./result_layers_logic.js').Why | ''} [o.why] 'diff': only this kind
+ * @param {{labels: Set<number>, clusters: Set<number>} | null} [o.only] only these objects, with the box of every model
  * @param {boolean} [o.gt] the labels and their marks @param {boolean} [o.pred] the boxes of the models and what they found
  * @param {boolean} [o.outside] the tag "out of range" @param {(label: number) => string} [o.counts] points of a label in words
  * @param {(i: number) => string} o.color @param {(i: number) => number[] | undefined} o.dash @param {'dark' | 'light'} o.theme
  */
-export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme, why = '', gt = true, pred = true, outside = false, counts = () => '' }) {
+export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme, why = '', only = null, gt = true, pred = true, outside = false, counts = () => '' }) {
   /** @type {any[]} */ const bev = [];
   /** @type {any[]} */ const boxes = [];
   /** @type {any[]} */ const cam = [];
@@ -55,7 +56,7 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
   const shown = mode === 'solo' && solo !== undefined ? 1 << solo : mask;
   const layers = bitsOf(shown), g = set.labels, ink = NEUTRAL[theme];
   // one model: its boxes beside the labels. Several: where all agree only the label is drawn, or their boxes when the labels are off
-  const draw = frameDraw(set, ev, mask, frame, mode, { solo, why, showHits: layers.length === 1 || !gt });
+  const draw = frameDraw(set, ev, mask, frame, mode, { solo, why, only, showHits: layers.length === 1 || !gt || !!only });
   if (!pred) draw.boxes = [];
   const away = (/** @type {boolean} */ mine) => (sel && !mine ? 0.3 : 1);
 

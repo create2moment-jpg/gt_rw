@@ -5,6 +5,7 @@
  * from hit regions returned by the draw functions. `histogram()` is pure and unit-tested.
  */
 import { h, rafCoalesce } from '../core/util.js';
+import { keepDrawn } from '../core/redraw.js';
 import { palette } from '../core/colors.js';
 
 /** @typedef {{x: number, y: number, w: number, h: number, text: string}} Hit */
@@ -433,6 +434,7 @@ export function createChart(parent, kind, spec, o = {}) {
     draw();
   });
   ro.observe(root);
+  const undraw = keepDrawn(canvas, draw);
   const onMove = (/** @type {MouseEvent} */ e) => {
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
@@ -453,6 +455,7 @@ export function createChart(parent, kind, spec, o = {}) {
     if (destroyed) return;
     destroyed = true;
     ro.disconnect();
+    undraw();
     canvas.removeEventListener('mousemove', onMove);
     canvas.removeEventListener('mouseleave', onLeave);
     wrap.remove();

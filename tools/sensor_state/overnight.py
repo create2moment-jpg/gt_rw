@@ -1843,6 +1843,7 @@ def finish_model(n: Night, mdl: dict[str, Any], multi: bool) -> dict[str, Any]:
         info["match"] = "failed"
         return info
     r = doc.get("result", {})
+    mdl["run_id"] = info["run_id"] = r.get("run_id") or mdl["run_id"]  # match continues a run from before the rule on subclasses with a corrected one
     info["evaluation_range"] = say_range(n, mdl, r, source)
     if r.get("status") == "nothing_to_do":  # a resume, or a model whose results were all kept: the match set is there, no counts are given
         info["match"] = "was already done"

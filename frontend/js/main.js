@@ -39,6 +39,7 @@ import { setEgoOptions } from './components/egoModel.js';
 import { setFilterDefaults, defaultFilters } from './core/filters.js';
 import { setEmoji, EMOJI } from './core/labels.js';
 import { monitor, installMonitor, p50p95 } from './core/monitor.js';
+import { redrawViews } from './core/redraw.js';
 import { frameBuffer } from './core/frameBuffer.js';
 import { netEvents } from './api/client.js';
 import { ProgressBar } from './components/ProgressBar.js';
@@ -141,6 +142,7 @@ async function boot() {
   bus.emit('mode', client.mode);
   // ---------------- W25 settings (before the router: settings give the defaults, the URL overrides them)
   installMonitor({ netEvents, bus });
+  bus.on('webgl-restored', redrawViews);
   await settings.init(client);
   client.requestTimeoutS = Number(settings.get('advanced.request_timeout_s', 30));
   applyAppearance();

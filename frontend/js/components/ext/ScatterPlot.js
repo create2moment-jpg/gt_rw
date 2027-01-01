@@ -5,6 +5,7 @@
  * click reports the point (index + frame) to the caller.
  */
 import { h, rafCoalesce } from '../../core/util.js';
+import { keepDrawn } from '../../core/redraw.js';
 import { palette, rampColor } from '../../core/colors.js';
 import { categoryRGB, legendTicks } from '../../tabs/ext/player_logic.js';
 
@@ -46,6 +47,7 @@ export class ScatterPlot {
     this.requestDraw = rafCoalesce(() => this.draw());
     this.ro = new ResizeObserver(() => this.requestDraw());
     this.ro.observe(this.box);
+    this._undraw = keepDrawn(this.canvas, () => this.requestDraw());
     this.canvas.addEventListener('mousemove', (e) => this._hover(e));
     this.canvas.addEventListener('mouseleave', () => { this.tip.hidden = true; });
     this.canvas.addEventListener('click', (e) => {
@@ -76,6 +78,7 @@ export class ScatterPlot {
 
   destroy() {
     this.ro.disconnect();
+    this._undraw();
     this.root.remove();
   }
 

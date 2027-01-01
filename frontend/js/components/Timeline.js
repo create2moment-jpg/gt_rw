@@ -7,6 +7,7 @@
  *    ctrl+wheel zooms the frame axis, shift+wheel pans it.
  */
 import { h, rafCoalesce, clamp } from '../core/util.js';
+import { keepDrawn } from '../core/redraw.js';
 import { palette } from '../core/colors.js';
 
 /**
@@ -65,6 +66,7 @@ export class Timeline {
     this.requestDraw = rafCoalesce(() => this.draw());
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.root);
+    this._undraw = keepDrawn(this.canvas, () => this.requestDraw());
     this._bind();
   }
 
@@ -112,6 +114,7 @@ export class Timeline {
 
   destroy() {
     this.ro.disconnect();
+    this._undraw();
     if (this._onMove) window.removeEventListener('mousemove', this._onMove);
     if (this._onUp) window.removeEventListener('mouseup', this._onUp);
     this.root.remove();

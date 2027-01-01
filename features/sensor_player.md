@@ -35,6 +35,12 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      models with each other, or a single model with the labels; the list beside the count shows and steps through one kind only. In the table *missed*,
      *class* and *false* are kept apart. P, R and F1 do not change: a wrong class still is one label not found and one false box. A box with the wrong class
      goes before "score too low" here; the Scorecard names the low score first, so its "wrong class" count can be smaller.
+   - **Who has the object?** (beside the views, under the models): one row per combination of label and ticked models that occurs in the recording, for example
+     labelled, found by A, not found by B, with the number of objects. Tick one or more: the views show only these objects, they are listed below the rows (a click
+     goes there), and the step arrows, `n` and the blue row of the strip follow them. The buttons *Labelled, but not found by* tick all rows of one model at once.
+     Not found = no box, a score under the limit, or the wrong class (own row). Rows where a model cannot judge (out of range, not evaluated) are folded.
+   - **Bicycles, motorbikes, trucks and buses of an older import:** they counted as wrong class. The note under the models has the button that corrects it,
+     without the GPU (also on the Scorecard); the old result stays in the store.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.
    - **Views:** BEV (wheel zoom after a click), 3D orbit (drag orbit, shift-drag pan, double-click reset; the ego is a shaded premium coupé-SUV model that shrinks to a dot when far away; it hides the points behind it (a depth pre-pass in the GL and the Canvas 2D point paths, with a 4 cm bias so returns on its skin stay visible), boxes are drawn over it), cameras with projected points and boxes. Frame scrubbing uses the normal timeline / arrow keys.
    - **Size of every pane (sensor state on):** drag the small bars between camera and bird's-eye view, between camera and 3D view, and between the views

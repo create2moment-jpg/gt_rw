@@ -6,6 +6,7 @@
  * redraws are coalesced to one per animation frame.
  */
 import { h, rafCoalesce, clamp } from '../core/util.js';
+import { keepDrawn } from '../core/redraw.js';
 import { boxCornersBev, pointInBox } from '../core/geometry.js';
 import { palette, withAlpha } from '../core/colors.js';
 import { drawEgoBev, egoOptions, onEgoOptions } from './egoModel.js';
@@ -129,6 +130,7 @@ export class BevCanvas {
     this._bindEvents();
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.root);
+    this._undraw = keepDrawn(this.canvas, () => this.requestDraw());
     this._resize();
   }
 
@@ -194,6 +196,7 @@ export class BevCanvas {
 
   destroy() {
     this.ro.disconnect();
+    this._undraw();
     this._unEgo();
     if (this._onWinMove) window.removeEventListener('mousemove', this._onWinMove);
     if (this._onWinUp) window.removeEventListener('mouseup', this._onWinUp);

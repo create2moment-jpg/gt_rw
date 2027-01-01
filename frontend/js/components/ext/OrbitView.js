@@ -5,6 +5,7 @@
  * Drag: orbit · Shift/right drag: pan · wheel (after a click, or with Ctrl): zoom · double-click: reset.
  */
 import { h, rafCoalesce } from '../../core/util.js';
+import { keepDrawn } from '../../core/redraw.js';
 import { palette, withAlpha } from '../../core/colors.js';
 import { boxCorners3d, BOX_EDGES } from '../../core/geometry.js';
 import { orbitProjector, nearestScreenPoint } from '../../tabs/ext/player_logic.js';
@@ -72,6 +73,7 @@ export class OrbitView {
     this._bind();
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(this.root);
+    this._undraw = keepDrawn(this.canvas, () => this.requestDraw());
     this._resize();
   }
 
@@ -100,6 +102,7 @@ export class OrbitView {
 
   destroy() {
     this.ro.disconnect();
+    this._undraw();
     this._unEgo();
     window.removeEventListener('mousemove', this._move);
     window.removeEventListener('mouseup', this._up);

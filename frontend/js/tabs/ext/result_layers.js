@@ -10,6 +10,7 @@
  * Off (the button "Models" in the toolbar) only the list of the models is asked for, nothing is drawn and the player is as before.
  */
 import { h, isAbortError, rafCoalesce } from '../../core/util.js';
+import { keepDrawn } from '../../core/redraw.js';
 import { palette, withAlpha } from '../../core/colors.js';
 import { settings } from '../../core/settings.js';
 import { isTypingTarget } from '../../core/keyboard.js';
@@ -17,7 +18,9 @@ import { SensorStateApi } from './sensor_state_api.js';
 import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
 import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, notJudgedWords, onlyWhy, pairFacts, popcount, rangeOutline, rangeWords, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
-import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks } from './result_layers_draw.js';
+import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks, gtInk } from './result_layers_draw.js';
+import { combosOf, createCombos, eventOf, onlyOf, pickCombos } from './result_layers_combos.js';
+import { createSubclassFix, isSubclass } from './subclass_fix.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { attachStripEvents, drawStrip, stripInfo } from './result_layers_strip.js';
@@ -37,7 +40,7 @@ class LayersApi extends SensorStateApi {
 export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }) {
   injectResultLayersStyles();
   /** kept while the page lives; results by their run family, which stays when a run grows or the recording changes (the model key is only for the look)
-   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own', gt?: boolean, pred?: boolean, why?: import('./result_layers_logic.js').Why | ''}}  gt, pred: false = not drawn */
+   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own', gt?: boolean, pred?: boolean, why?: import('./result_layers_logic.js').Why | '', picks?: string[]}}  gt, pred: false = not drawn; picks: the ticked combinations (result_layers_combos.js) */
   const st = (ts.resultLayers = ts.resultLayers ?? { on: false, shown: {}, limits: {}, diff: false, solo: '', distance: 2, scope: 'common' });
   const api = new LayersApi(ctx.client.base || '');
   const life = new AbortController();
@@ -58,6 +61,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   let dis = null;                                                // the differences of the chosen kind (st.why)
   /** @type {import('./result_layers_logic.js').Disagreements | null} */
   let everything = null;
+  /** who has which object, under the limits and for the models of `of` @type {{of: string, ev: any, combos: import('./result_layers_combos.js').Combos, picks: string, picked: import('./result_layers_combos.js').Picked} | null} */
+  let found = null;
   /** @type {any} */
   let strip = null;
   let key = '', state = 'idle', message = '';
@@ -87,6 +92,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   const at = () => { const p = ss.place(); return p && p.frameKey !== null ? frameAt.get(p.frameKey) ?? -1 : -1; };
   const mask = () => (set ? maskOf(set.layers.filter((l) => st.shown[famOf(l.info)]).map((l) => l.index)) : 0);
   const solo = () => (set ? set.layers.findIndex((l) => famOf(l.info) === st.solo) : -1);
+  const picks = () => st.picks || [];
   const mode = () => (solo() >= 0 ? 'solo' : st.diff ? 'diff' : 'normal');
 
   // ------------------------------------------------------------------ elements
@@ -102,7 +108,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     st, color, line: lineOf, base: ctx.client.base || '',
     env: () => ({ infos, all, absent, set, ev, mask: mask(), frame: at(), solo: solo(), state, message, sel: selection(), rec, labelBox }),
     show: (k, on) => { st.shown[k] = on; if (!on && st.solo === k) st.solo = ''; changed(); },
-    solo: (k) => { st.solo = st.solo === k ? '' : k; changed(); },
+    solo: (k) => { st.solo = st.solo === k ? '' : k; if (st.solo) st.picks = []; changed(); },
     limit: (k, v) => { st.limits[k] = v; judge(); },
     look: (models) => keepLook(models),
     gtShown: () => st.gt !== false,
@@ -116,6 +122,13 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     together: () => ctx.tabState('scorecard').nights || [],
     addRuns: async (o) => { (await import('./compare_nights.js')).addRunsToPlayer(ctx, key, { frame: frameNow(), ...o }); },
   });
+
+  const combos = createCombos({ color, ink: () => gtInk(theme()),
+    pick: (keys) => { st.picks = keys; if (keys.length) { st.diff = false; st.solo = ''; st.why = ''; } changed(); },
+    go: (n) => { const f = tally(); if (f) goTo(eventOf(f.picked, f.picked.objects[n], at())); } });
+  panel.root.insertBefore(combos.el, panel.card);
+  const fix = createSubclassFix({ api: new SensorStateApi(ctx.client.base || ''), signal: life.signal, done: () => { stale = true; load(true); } });
+  panel.note.after(fix.el);
 
   // ------------------------------------------------------------------ loading
   function toggle() {
@@ -168,6 +181,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       frameAt = new Map(got.frames.map((/** @type {any} */ f, /** @type {number} */ i) => [f.frame_key, i]));
       labelAt = new Map(got.labels.object_key.map((/** @type {string} */ o, /** @type {number} */ i) => [o, i]));
       state = 'ready';
+      fix.show(set.layers.filter((l) => l.box.cls.some(isSubclass)).map((l) => ({ id: l.id, name: l.name })));
       message = got.truncated ? 'This recording has more boxes than the player can load: its later frames show no model.' : '';
       changed();
     } catch (err) {
@@ -182,7 +196,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   }
 
   function clearData() {
-    rec = null; set = null; ev = null; dis = null; everything = null; strip = null; cluster = null; drawn = null; event = -1; state = 'idle'; message = '';
+    rec = null; set = null; ev = null; dis = null; everything = null; found = null; strip = null; cluster = null; drawn = null; event = -1; state = 'idle'; message = ''; fix.show([]);
   }
 
   /** The look of the models that was only proposed is kept from the first time they are shown. */
@@ -223,8 +237,21 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const l = set && set.layers.find((x) => st.shown[famOf(x.info)]), v = l && st.limits[famOf(l.info)];
     st.judged = l ? { family: famOf(l.info), name: l.name, distance: st.distance, score: typeof v === 'number' ? v : null } : null;
   }
-  /** The differences under the limits of now. */
+  /** Who has which object under the limits of now, counted once per limit and choice of models. */
+  function tally() {
+    if (!set || !ev) return null;
+    const of = bitsOf(mask()).map((i) => famOf(/** @type {any} */ (set).layers[i].info)).join('|');
+    if (picks().length && !picks().every((k) => k.split('|').slice(1).map((x) => x.slice(0, x.lastIndexOf('='))).join('|') === of)) st.picks = [];      // other models are shown: the ticks were about those before
+    const now = picks().join('\n');
+    if (found && found.ev === ev && found.of === of && found.picks === now) return found;
+    const all2 = found && found.ev === ev && found.of === of ? found.combos : combosOf(set, ev, mask(), famOf);
+    return (found = { of, ev, combos: all2, picks: now, picked: pickCombos(all2, picks()) });
+  }
+  const renderCombos = () => { const f = tally(); combos.render({ set, combos: f && f.combos, picks: picks(), picked: f && f.picked, event, look: `${looks}|${theme()}|${gtInk(theme())}` }); };
+  /** What the steps go through: the differences under the limits of now, or the ticked objects. */
   function compare() {
+    const f = tally();
+    if (f && picks().length) { everything = null; return (dis = f.picked); }
     everything = disagreements(/** @type {any} */ (set), /** @type {any} */ (ev), mask());
     if (st.why && !everything.events.some((e) => e.why === st.why)) st.why = '';       // none of this kind here: the choice would hide everything
     return (dis = onlyWhy(everything, st.why || ''));
@@ -236,9 +263,10 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     event = keepEvent(before, event, dis);                        // the limit moved: the same difference, or none
     const sum = frameSummary(set, ev, mask(), dis);
     const layers = set.layers;
-    strip = { nFrames: set.nFrames, disagree: sum.disagree, rows: sum.rows.map((r) => ({ ...r, name: layers[r.layer].name, color: color(r.layer), line: lineOf(r.layer) })) };
+    strip = { nFrames: set.nFrames, disagree: sum.disagree, ...(picks().length ? { disagreeLabel: 'ticked' } : {}), rows: sum.rows.map((r) => ({ ...r, name: layers[r.layer].name, color: color(r.layer), line: lineOf(r.layer) })) };
     renderBar();
     renderStrip();
+    renderCombos();
     panel.renderTable();
     panel.renderCard();
   });
@@ -274,7 +302,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (!base || !ready() || !set || !ev) return base;
     const f = at();
     if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
-    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false, outside: st.outside !== false,
+    const f2 = tally();
+    drawn = buildScene({ set, only: f2 && picks().length && mode() === 'normal' ? onlyOf(f2.picked, f) : null, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false, outside: st.outside !== false,
       counts: (l) => (ss.counts().on ? ss.pointsOf(/** @type {any} */ (set).labels.objectKey[l]) : ''),
       dash: (i) => DASHES[lineOf(i)] });
     renderFrame();
@@ -370,12 +399,21 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   /** @param {1 | -1} dir */
   function step(dir) {
     if (set && ev && !dis) compare();                              // something was switched a moment ago and is not counted yet
+    const ticked = !!picks().length, one = ticked ? 'ticked object' : 'difference';
+    if (ticked && dis && !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: 'No ticked object in this recording.' }); return; }
     if (!set || !dis || !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: popcount(mask()) === 1 ? 'The model agrees with the labels everywhere in this recording.' : 'The shown models agree everywhere in this recording.' }); return; }
     const f = at(), here = event >= 0 && dis.events[event]?.frame === f;
     const next = here ? stepDisagreement(dis, f, dir, event) : stepDisagreement(dis, dir > 0 ? f - 1 : f + 1, dir);
-    if (next < 0) { ctx.bus.emit('toast', { kind: 'info', message: dir > 0 ? 'This was the last difference of the recording.' : 'This was the first difference of the recording.' }); return; }
-    event = next;
-    const e = dis.events[next];
+    if (next < 0) { ctx.bus.emit('toast', { kind: 'info', message: dir > 0 ? `This was the last ${one} of the recording.` : `This was the first ${one} of the recording.` }); return; }
+    goTo(next);
+  }
+
+  /** Show one event of the list: its frame, and the object selected. @param {number} n */
+  function goTo(n) {
+    if (set && ev && !dis) compare();                              // clicked before the next frame counted them
+    if (!set || !dis || !dis.events[n]) return;
+    event = n;
+    const e = dis.events[n];
     if (e.kind === 'label') goToLabel(e.ref); else {
       choose(e.frame, e.ref);
       ss.seekFrame(set.frames[e.frame].frame_key);
@@ -383,6 +421,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       if (m && !(m.x > v.xmin && m.x < v.xmax && m.y > v.ymin && m.y < v.ymax)) bev.centerOn(m.x, m.y);
     }
     renderBar();
+    renderCombos();
   }
 
   /** @param {KeyboardEvent} e */
@@ -391,7 +430,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (!ready() || e.ctrlKey || e.metaKey || isTypingTarget(e.target) || e.defaultPrevented) return;
     const digit = e.altKey && /^Digit([1-8])$/.exec(e.code);
     if (digit) { const i = infos[Number(digit[1]) - 1]; if (!i) return; st.shown[famOf(i)] = !st.shown[famOf(i)]; changed(); } else if (e.altKey) return;
-    else if (e.key === 'd') { st.diff = !st.diff; st.solo = ''; changed(); } else if (e.key === 'n' || e.key === 'N') step(e.shiftKey ? -1 : 1);
+    else if (e.key === 'd') { st.diff = !st.diff; st.picks = []; st.solo = ''; changed(); } else if (e.key === 'n' || e.key === 'N') step(e.shiftKey ? -1 : 1);
     else return;
     e.preventDefault();
   };
@@ -409,7 +448,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const within = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Match distance', onchange: () => { st.distance = Number(within.value); load(true); } },
       known ? null : h('option', { value: String(st.distance), disabled: true }, `${st.distance} m (not matched)`), have.map((d) => h('option', { value: String(d) }, `${d} m`))));
     within.value = String(st.distance);
-    const count = !set ? '' : n ? `${event >= 0 ? `${event + 1} of ` : ''}${n} ${n === 1 ? 'difference' : 'differences'}` : 'no difference';
+    const ticked = m === 'normal' && !!picks().length, noun = ticked ? 'ticked' : 'difference';
+    const count = !set ? '' : n ? `${event >= 0 ? `${event + 1} of ` : ''}${n} ${ticked || n === 1 ? noun : 'differences'}` : ticked ? 'none ticked here' : 'no difference';
     const have2 = whyCounts(everything), KINDS = /** @type {[import('./result_layers_logic.js').Why, string][]} */ ([['missed', 'not detected'], ['class', 'wrong class'], ['false', 'false box']]);
     const kinds = free || !everything || !everything.events.length ? null : /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Kind of difference', title: 'Step through and show only this kind of difference',
       onchange: (/** @type {Event} */ x) => { st.why = /** @type {any} */ (/** @type {HTMLSelectElement} */ (x.target).value); event = -1; if (st.why) { st.diff = true; st.solo = ''; } changed(); } },
@@ -426,18 +466,18 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
         h('button', { class: `chip${ringOn ? ' on' : ''}`, type: 'button', 'aria-pressed': String(ringOn), disabled: !anyRange, title: `The area each ticked model is judged in, in its colour. What lies outside is neither found nor missed\n${said}`, onclick: () => { st.range = st.range === false; changed(); } }, 'Range'),
         free ? null : h('button', { class: `chip${st.outside !== false ? ' on' : ''}`, type: 'button', 'aria-pressed': String(st.outside !== false), title: `The tag "out of range" under a labelled object, with a dot in the colour of each model that is not judged there. Click to ${st.outside !== false ? 'hide' : 'show'} it`, onclick: () => { st.outside = st.outside === false; changed(); } }, 'Out of range'),
         h('button', { class: `chip${counts.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(counts.on), title: 'Lidar (L) and radar (R) points inside every labelled box. Without it: point at a box, or click it', onclick: () => { ss.counts().toggle(); changed(); } }, 'Point counts')),
-      h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
-        class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
-        onclick: () => { st.diff = v === 'diff'; st.solo = ''; changed(); } }, t))),
-      h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: 'Previous difference (Shift n)', 'aria-label': 'Previous difference', onclick: () => step(-1) }, '‹'),
+      h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences'], ...(ticked ? [['ticked', 'Ticked']] : [])].map(([v, t]) => h('button', {
+        class: `seg-btn${(ticked ? 'ticked' : m) === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String((ticked ? 'ticked' : m) === v), title: v === 'ticked' ? 'Only the objects ticked under "Who has the object?" in the column beside the views' : v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
+        onclick: () => { if (v === 'ticked') return; st.diff = v === 'diff'; st.picks = []; st.solo = ''; changed(); } }, t))),
+      h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: `Previous ${ticked ? 'ticked object' : 'difference'} (Shift n)`, 'aria-label': `Previous ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(-1) }, '‹'),
         h('span', { role: 'status' }, count),
         kinds,
-        h('button', { class: 'btn btn-icon', type: 'button', title: 'Next difference (key n)', 'aria-label': 'Next difference', onclick: () => step(1) }, '›')),
+        h('button', { class: 'btn btn-icon', type: 'button', title: `Next ${ticked ? 'ticked object' : 'difference'} (key n)`, 'aria-label': `Next ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(1) }, '›')),
       h('label', { class: 'field', title: 'A box finds a label when its centre is nearer than this (on the ground, same class)' }, h('span', { class: 'rl-hint' }, 'match within'), within),
       h('span', { class: 'spacer' }),
       ss.back(),
       h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
-      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
+      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${ticked}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */
@@ -458,6 +498,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     panel.renderFrame();
   }
   const detach = attachStripEvents(canvas, () => strip, { seek: (f) => { if (set) ss.seekFrame(set.frames[f].frame_key); }, hover: (f) => { hover = f; renderStrip(); } });
+  const undraw = keepDrawn(canvas, () => { stripNow = []; renderStrip(); });
   const ro = new ResizeObserver(rafCoalesce(() => renderStrip()));
   ro.observe(stripHost);
 
@@ -472,7 +513,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     panel.root.closest('.tab')?.classList.toggle('layers-on', on);
     renderBar();
     renderStrip();
-    if (on) panel.render();
+    if (on) { renderCombos(); panel.render(); }
   }
 
   let synced = '';
@@ -488,6 +529,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       life.abort();
       window.removeEventListener('keydown', onKey);
       detach();
+      undraw();
       ro.disconnect();
       panel.destroy();
     },

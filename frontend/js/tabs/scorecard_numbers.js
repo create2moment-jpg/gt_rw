@@ -18,6 +18,7 @@ import { followMatch, runningMatch } from './ext/metrics_match.js';
 import { barShare, changeText, clickStep, costScale, costText, mark, messagesOf, noRowsText, summaryText } from './ext/metrics_weak_logic.js';
 import { classCondition, classRows, labelKinds, topWeak } from './scorecard_logic.js';
 import { openCohorts } from './scorecard_go.js';
+import { SUBCLASS_BUTTON, SUBCLASS_TEXT, isSubclass } from './ext/subclass_fix.js';
 
 /** @typedef {import('./registry.js').AppContext} AppContext */
 
@@ -178,7 +179,9 @@ export function createNumbers(o) {
       list: (/** @type {string} */ list) => go({ list }), match: () => go({}), again: (/** @type {number} */ i) => { match({ match_set_id: runs[i] }); }, text: (/** @type {string} */ text) => go({ text }),
       distance() {}, near() {}, by() {}, open() {} } };
     const switchKind = kinds.length > 1 ? segmented(kinds.map((k) => ({ value: k, label: k === 'auto' ? 'automatic' : k })), kind, o.setKind, 'Which labels') : null;
+    const wrong = runs.map((id, i) => ({ id, i })).filter(({ i }) => classRows(doc.answers[i]).some((r) => isSubclass(r.name)));
     clear(el).append(
+      ...wrong.map(({ id, i }) => note(`${o.names && o.names.length === 2 ? `${o.names[i]}: ` : ''}${SUBCLASS_TEXT}`, act(SUBCLASS_BUTTON, () => { match({ match_set_id: id }); }, true))),
       h('section', { class: 'ov-card mx-out-ov' }, h('div', { class: 'ov-head-row' }, h('h3', null, 'How good is it?'), h('span', { class: 'spacer' }), switchKind),
         o.reference && doc.comparison ? comparisonTable(view) : headline(view)),
       h('div', { class: 'ov-two' }, weak, h('div', { class: 'ov-col' }, classCard(doc.answers[sel] || doc.answers[0], go), why)));
