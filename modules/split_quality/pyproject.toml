@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling", "hatch-requirements-txt"]
+build-backend = "hatchling.build"
+
+[project]
+name = "split-quality"
+description = "Decides from stored measurements which splits of a dataset meet a quality policy"
+readme = "README.md"
+dynamic = ["version", "dependencies", "optional-dependencies"]
+requires-python = "==3.12.*"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/split_quality"]
+
+[tool.hatch.metadata.hooks.requirements_txt]
+files = ["requirements.txt", "requirements_internal.txt"]
+
+[tool.hatch.metadata.hooks.requirements_txt.optional-dependencies]
+test = ["requirements_test.txt"]
+
+[tool.hatch.metadata.hooks.custom]
+path = "../hatch_build.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = ["--import-mode=importlib"]

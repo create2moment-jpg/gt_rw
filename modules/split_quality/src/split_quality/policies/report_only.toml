@@ -1,0 +1,4 @@
+# The default: shows what the measurements say. Nothing is left out and no list is written.
+schema = "split_quality.policy/1"
+name = "report_only"
+mode = "report"
