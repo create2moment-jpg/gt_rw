@@ -35,6 +35,33 @@ export async function register(base) {
     });
   });
 
+  describe('player panes: swap', () => {
+    it('either button swaps the two views, the choice is kept and the next page starts with it', async () => {
+      const { createSwap } = await import(base + 'js/tabs/ext/player_panes.js');
+      const KEY = 'gtwb.player.swapped', before = localStorage.getItem(KEY);
+      localStorage.removeItem(KEY);
+      const make = (/** @type {() => void} */ changed) => {
+        const main = document.createElement('div'), hosts = [document.createElement('div'), document.createElement('div')];
+        createSwap({ main, hosts, changed });
+        return { main, press: hosts.map((x) => /** @type {HTMLButtonElement} */ (x.querySelector('.view-swap-btn'))) };
+      };
+      try {
+        let n = 0;
+        const a = make(() => { n += 1; });
+        expect(a.main.classList.contains('swapped')).toBe(false);
+        a.press[0].click();
+        expect(a.main.classList.contains('swapped')).toBe(true);
+        expect(a.press[1].getAttribute('aria-pressed')).toBe('true');
+        expect(make(() => {}).main.classList.contains('swapped')).toBe(true);
+        a.press[1].click();
+        expect(a.main.classList.contains('swapped')).toBe(false);
+        expect(n).toBe(2);
+      } finally {
+        if (before === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, before);
+      }
+    });
+  });
+
   describe('player panes: a divider', () => {
     it('drag sets the share and keeps it, a double-click forgets it', () => {
       const KEY = 'gtwb.player.panes', before = localStorage.getItem(KEY);

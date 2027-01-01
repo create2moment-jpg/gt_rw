@@ -52,6 +52,7 @@ import { createSplit } from '../../components/SplitPane.js';
 import { createSensorState } from './sensor_state_layer.js';
 import { createResultLayers } from './result_layers.js';
 import { createStage } from './player_stage.js';
+import { createSwap } from './player_panes.js';
 import { layoutCams } from './player_camlayout.js';
 import { aheadOf, createPlayBuffer, isOriginal } from './player_buffer.js';
 import { createRefLidar, REF_LIDAR } from './player_ref_lidar.js';
@@ -203,6 +204,7 @@ export function mount(root, ctx) {
   body.insertBefore(fp.fpBar, main);
   stage.wire({ ss, rl, bev, orbit, tab, body, main, views: viewsHost, bundle: () => bundle, bevExtent, loadSide: () => loadSide(), showBelow: () => showBelow(), renderAll, refreshViews, primaryCam: primaryCamId, syncFocus: () => fp.sync() });
   disposers.push(() => rl.destroy(), () => ss.destroy(), () => stage.destroy());
+  createSwap({ main, hosts: [bevHost, orbitHost], changed: (on) => stage.swapped(on) });
   stage.apply();                                             // with stored facts on their way the arrangement is there from the first frame
 
   function showBelow() {

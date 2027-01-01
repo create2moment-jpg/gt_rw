@@ -10,6 +10,8 @@ import { FC1_VIEWS, isFc1View } from '../../components/cameraDock_logic.js';
 import { hasSurround, ringShape, surroundLayout, tvRole } from '../surround_logic.js';
 
 const AROUND_KEY = 'gtwb.player.around';
+/** The 3D view in the tall, narrow pane looks from further away, so that our car stays in the picture. */
+const TALL = 1.6;
 
 /**
  * @typedef {Object} StageEnv set once the views exist (`wire`)
@@ -79,6 +81,9 @@ export function createStage({ ctx, ts, inspector, below }) {
     put('--stage-image', px.image);
   }
 
+  /** Two frames: the view takes over the size of its pane at the end of the first. */
+  const fitBev = () => requestAnimationFrame(() => requestAnimationFrame(() => { env.bev.fit(env.bevExtent()); stage.showSelected(); }));
+
   const stage = {
     on: false,
     /** camera on the stage @type {string | null} */
@@ -122,8 +127,8 @@ export function createStage({ ctx, ts, inspector, below }) {
         /** @type {HTMLElement} */ (more.firstChild).hidden = !on;
         more.open = on ? !!ts.moreOpen : true;
         if (!on) main.style.height = ts.mainH ? `${ts.mainH}px` : '';
-        if (on && !ts.stageSeen) { ts.stageSeen = true; Object.assign(orbit.cam, { yaw: Math.PI + 0.22, pitch: 0.34, dist: 36, target: [18, -1, 0] }); }
-        requestAnimationFrame(() => { env.bev.fit(env.bevExtent()); stage.showSelected(); });      // a selected object far away stays in view (also after a new mount, e.g. a theme switch)
+        if (on && !ts.stageSeen) { ts.stageSeen = true; Object.assign(orbit.cam, { yaw: Math.PI + 0.22, pitch: 0.34, dist: 36 * (main.classList.contains('swapped') ? TALL : 1), target: [18, -1, 0] }); }
+        fitBev();      // a selected object far away stays in view (also after a new mount, e.g. a theme switch)
         if (env.bundle()) { env.renderAll(); env.showBelow(); env.loadSide(); }
       }
       if (env.rl) env.rl.sync();
@@ -139,6 +144,14 @@ export function createStage({ ctx, ts, inspector, below }) {
 
     /** The focus button of a camera: out of the ring to this camera alone, and back. @param {string} id */
     focus(id) { pick(ringNow() || !hasSurround(frameCams()) ? id : 'around'); },
+
+    /** The bird's-eye view and the 3D view changed places: fit both to their new panes, once these have their size. @param {boolean} on */
+    swapped(on) {
+      size();
+      if (stage.on) env.orbit.cam.dist *= on ? TALL : 1 / TALL;
+      fitBev();
+      env.refreshViews();
+    },
 
     /** Range of the bird's-eye view: tall and narrow, the road ahead and what is right behind. */
     extent() {

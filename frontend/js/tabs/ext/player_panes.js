@@ -6,7 +6,7 @@
 import { h } from '../../core/util.js';
 import { clamp, keyAction } from '../../components/SplitPane.js';
 
-const KEY = 'gtwb.player.panes';
+const KEY = 'gtwb.player.panes', SWAP_KEY = 'gtwb.player.swapped';
 export const GAP = 8;
 /** Limits of the shares. @type {Record<PaneName, [number, number]>} */
 export const LIMITS = { cam: [0.15, 0.85], row: [0.15, 0.85], side: [0.12, 0.6] };
@@ -38,6 +38,27 @@ function read() {
     const x = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
     return Object.fromEntries(Object.entries(x).filter(([k, v]) => k in LIMITS && Number.isFinite(v)));
   } catch { return {}; }
+}
+
+/**
+ * The bird's-eye view and the 3D view change places; the choice is kept in this browser. The class `swapped` on `main` does the rest (styles).
+ * @param {{main: HTMLElement, hosts: HTMLElement[], changed: (on: boolean) => void}} o hosts: the two views, each gets a button; changed: fit what is drawn to its new pane
+ */
+export function createSwap({ main, hosts, changed }) {
+  let on = false;
+  try { on = localStorage.getItem(SWAP_KEY) === 'on'; } catch { /* private window */ }
+  const buttons = hosts.map((host) => {
+    const b = h('button', { class: 'view-fs-btn view-swap-btn', type: 'button', title: 'Swap the bird\'s-eye view and the 3D view', 'aria-label': 'Swap the bird\'s-eye view and the 3D view', onclick: () => {
+      on = !on;
+      try { localStorage.setItem(SWAP_KEY, on ? 'on' : 'off'); } catch { /* kept while the tab is open */ }
+      show();
+      changed(on);
+    } }, '⇄');
+    host.append(b);
+    return b;
+  });
+  const show = () => { main.classList.toggle('swapped', on); buttons.forEach((b) => b.setAttribute('aria-pressed', String(on))); };
+  show();
 }
 
 /** @param {{changed: () => void}} o changed: lay the panes out again */
@@ -87,8 +108,8 @@ export function createPanes({ changed }) {
   };
   return {
     shares,
-    cam: grip('cam', 'Camera and bird\'s-eye view', (e, g) => (e.clientX - rect(g).left - GAP / 2) / viewsWidth(g), (g) => camOf(g).width / viewsWidth(g)),
-    row: grip('row', 'Camera and 3D view', (e, g) => (e.clientY - rect(g).top - GAP / 2) / rect(g).height, (g) => camOf(g).height / rect(g).height),
+    cam: grip('cam', 'Left and right views', (e, g) => (e.clientX - rect(g).left - GAP / 2) / viewsWidth(g), (g) => camOf(g).width / viewsWidth(g)),
+    row: grip('row', 'Camera and the view below it', (e, g) => (e.clientY - rect(g).top - GAP / 2) / rect(g).height, (g) => camOf(g).height / rect(g).height),
     side: grip('side', 'Views and facts', (e, g) => (rect(g).right - e.clientX - GAP / 2) / rect(g).width,
       (g) => (/** @type {HTMLElement} */ (/** @type {HTMLElement} */ (g.parentElement).querySelector('.player-side')).offsetWidth) / rect(g).width),
   };

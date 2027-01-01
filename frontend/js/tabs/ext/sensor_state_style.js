@@ -38,6 +38,8 @@ export function injectSensorStateStyles() {
 .player-stage .stage-bev { grid-area: bev; }
 .player-stage .stage-orbit { grid-area: orbit; }
 .player-stage .player-side { grid-area: side; }
+.player-stage.swapped:not(.one-view) .stage-bev { grid-area: orbit; }
+.player-stage.swapped:not(.one-view) .stage-orbit { grid-area: bev; }
 .player-stage .player-view.panel, .player-stage .stage-cam .cam-viewport { border-radius: 10px; overflow: hidden; }
 .player-stage .bev-hud { opacity: 0; transition: opacity .15s; }
 .player-stage .player-view:hover .bev-hud { opacity: 1; }

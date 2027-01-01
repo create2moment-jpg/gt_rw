@@ -25,6 +25,11 @@ export function injectStyles() {
   border: 0.5px solid var(--border-strong); color: var(--text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .player-view { position: relative; min-width: 0; min-height: 0; }
 .player-view[hidden] { display: none; }
+.player-main.swapped .stage-orbit { order: 1; }
+.player-main.swapped .stage-bev { order: 2; }
+.player-main.swapped .player-side { order: 3; }
+.view-fs-btn.view-swap-btn { right: 38px; }
+.player-main.one-view .view-swap-btn, .is-maximized > .view-swap-btn { display: none; }
 .player-view > .bev { height: 100%; }
 .player-side { overflow-y: auto; min-width: 0; }
 .player-side .kv { font-size: var(--fs-xs); }
