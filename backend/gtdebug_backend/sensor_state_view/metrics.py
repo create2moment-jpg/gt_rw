@@ -223,6 +223,10 @@ class Metrics:
         from . import metrics_turning
         return metrics_turning.run(self, doc)
 
+    def gt_quality(self, doc: dict[str, Any]) -> dict[str, Any]:
+        from . import metrics_gt_quality
+        return metrics_gt_quality.run(self, doc)
+
     def report(self, doc: dict[str, Any]) -> dict[str, Any]:
         from . import metrics_report
         return metrics_report.run(self, doc)

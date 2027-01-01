@@ -10,11 +10,12 @@ Suspicions about the **data itself**, each with a finished check that runs over 
 | [DC-1 Lidar point time](DC-1_lidar_point_time.md) | Do points and labels of moving objects belong to the same moment? | **ready to run** | open |
 | DC-2 Near and far | Does a parked car keep its place in the world between near and far frames? ([prompt FP-04](../improvement_plans/gt_full_power/prompts/FP-04_pose_and_counts.md)) | prompt ready, not built | - |
 | DC-3 Training and test apart | Does any test sequence share a drive with training? ([prompt FP-01](../improvement_plans/gt_full_power/prompts/FP-01_facts.md)) | prompt ready, not built | - |
-| [DC-4 Label quality](DC-4_label_quality.md) | Which labels contradict themselves over time? | prompt ready, not built | - |
+| [DC-4 Label quality](DC-4_label_quality.md) | Which labels contradict themselves over time? | **ready to run** | open |
 | [DC-5 Counts](DC-5_basic_counts.md) | What does training lose or misread: box limit, unknown classes, gaps, labels without points? | **ready to run** | open |
+| [DC-6 Lidar in turns](DC-6_lidar_in_turns.md) | Do lidar points, labels and our position fit while we turn, and who is late? | **ready to run** | open |
 
 ## Run a check
-Workbench: **Run Control > "Check the dataset"**. Choose the check, set the data folder and a report folder, start with *Try* (5 recordings, prints how long all take), then *Run*. Or in a terminal:
+Workbench: **GT quality > Training data > Try** (the result stands there too), or **Run Control > "Check the dataset"**. Choose the check, set the data folder and a report folder, start with *Try* (5 recordings, prints how long all take), then *Run*. Or in a terminal:
 ```sh
 DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh                    # try; DCHECK_NAME=basic_counts for the counts
 DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh    # all, both kinds of labels

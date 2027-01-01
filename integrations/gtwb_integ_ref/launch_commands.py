@@ -281,7 +281,7 @@ CATALOG: tuple[Command, ...] = (
             "read. Starting it again continues; stopping it is safe. What each check means and decides: docs/dataset_checks/README.md.",
             (Param("DCHECK_MODE", "What to do", "choice", "try", role="mode", choices=("try", "run"),
                    labels=("Try (5 recordings, with a time estimate)", "Run (all, or the number below)")),
-             Param("DCHECK_NAME", "Check", "choice", "lidar_clock", choices=("lidar_clock", "basic_counts"), labels=("Lidar point time", "Counts: lost labels, gaps, empty boxes")),
+             Param("DCHECK_NAME", "Check", "choice", "lidar_clock", choices=("lidar_turn", "label_quality", "lidar_clock", "basic_counts"), labels=("Lidar, labels and our position in turns", "Labels that contradict themselves", "Lidar point time of moving objects", "Counts: lost labels, gaps, empty boxes")),
              Param("DCHECK_DATA", "Original data folder", "dir", "", required=True, role="data_root",
                    help="the local Loomy folder (the one with the split folders); read only"),
              Param("DCHECK_OUT", "Report folder", "path", "", required=True, browse="dirs",
@@ -806,6 +806,7 @@ RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data
                              "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION", "labels": "FACTS_LABELS"},
              "overnight": {"mode": "NIGHT_MODE", "store": "NIGHT_STORE", "data": "NIGHT_DATA", "split": "NIGHT_SPLIT",
                            "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME", "base": "NIGHT_BASE", "runs": "NIGHT_RUNS", "config": "NIGHT_CONFIG"},
+             "dataset_check": {"mode": "DCHECK_MODE", "check": "DCHECK_NAME", "split": "DCHECK_SPLIT"},
              "take_run": {"mode": "TAKE_MODE", "from": "TAKE_FROM", "store": "TAKE_STORE", "run": "TAKE_RUN", "base": "TAKE_BASE"}}
 # the same names from command.txt of a run started in a terminal: the command line of 64_scene_facts.sh (in its order), and the
 # "# NIGHT_..." lines 63_overnight.sh writes there (its settings are environment variables, not arguments)
@@ -814,6 +815,7 @@ RUN_FACTS_LINE = {
         r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
         r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) (?:--labels (?P<labels>\S+) )?--sequences (?P<sequences>.*?) ?--groups "),
     "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g in ("labels", "base", "runs", "config") else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
+    "dataset_check": re.compile(r"dataset_checks/run\.py --check (?P<check>\S+) --mode (?P<mode>\S+) --data .+? --split (?P<split>\S+) "),
     "take_run": re.compile(r"take_run\.py --mode (?P<mode>take|match) --run (?P<run>\S+) --store (?P<store>.+?) --base (?P<base>.+?) --from (?P<from>.*?) ?--python "),
 }
 

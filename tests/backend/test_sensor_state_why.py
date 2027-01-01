@@ -14,6 +14,7 @@ def env(tmp_path, monkeypatch):
     e = Env(tmp_path, monkeypatch)
     monkeypatch.setattr(CLI, "WHY", (str(tmp_path / "fake.py"),))
     monkeypatch.setattr(CLI, "TURNING", (str(tmp_path / "fake.py"),))
+    monkeypatch.setattr(CLI, "GT_QUALITY", (str(tmp_path / "fake.py"),))
     yield e
     REG.set_registry(e.prev)
 
@@ -41,6 +42,13 @@ def test_the_same_question_is_answered_once(env):
     assert not first["cached"] and again["cached"] and env.starts() == 1
     env.post("why", runs=["m1"], text="distance_m < 40", list="never_found_both")
     assert env.starts() == 2
+
+
+def test_the_ground_truth_check_needs_no_run_and_is_kept(env):
+    assert env.post("gt_quality")["answer"]["args"] == [f"--store={env.store}", "--json"]
+    assert env.post("gt_quality")["cached"] and env.starts() == 1
+    with pytest.raises(BadRequest):
+        env.post("gt_quality", runs=["m1"])
 
 
 def test_the_turn_error_check_is_asked_for_one_run_and_kept(env):

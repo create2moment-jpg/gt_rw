@@ -1,7 +1,7 @@
 """Run one dataset check over many recordings, or all of them (``commands/66_dataset_check.sh``, docs/dataset_checks/README.md).
 
 A check is one file in this folder with ``TITLE``, ``VERSION``, ``measure(reader, key) -> dict`` (one recording; ``{"why": ...}`` when it cannot be
-measured), ``summary(results) -> dict``, ``lines(summary) -> list[str]`` (the table for the log) and ``verdict(summary) -> str``. This runner adds: parallel work, progress, stop and continue, the report.
+measured), ``summary(results) -> dict``, ``lines(summary) -> list[str]`` (the table for the log) and ``verdict(summary) -> str``; if it can, ``worst(result) -> float``. This runner adds: parallel work, progress, stop and continue, the report.
 
 The dataset is only read. In ``<out>/<check>``: ``results.jsonl`` (one line per recording, written at once, so a stop loses nothing),
 ``settings.json``, ``report.json``. Calling it again continues; recordings that failed to read are tried again.
@@ -130,6 +130,25 @@ def report(check: Any, results: list[dict[str, Any]], chosen: int, params: dict[
     return doc
 
 
+def write_for_page(name: str, mode: str, doc: dict[str, Any], table: list[str]) -> None:
+    """The report once more in the folder of this run (``RUN_DIR``), where the page "GT quality" of the workbench reads it. Without such a folder: nothing."""
+    run = os.environ.get("RUN_DIR", "")
+    if run and Path(run).is_dir():
+        (Path(run) / "report").mkdir(exist_ok=True)
+        page = {"schema": "gtwb.dataset_check/1", "name": name, "mode": mode, "lines": table, **{k: v for k, v in doc.items() if k != "summary"}}
+        (Path(run) / "report" / "dataset_check.json").write_text(json.dumps(page, indent=1), encoding="utf-8")
+
+
+def write_worst(check: Any, folder: Path, rows: list[tuple[str, str]], have: dict[str, dict[str, Any]]) -> Path | None:
+    """``worst.csv``: the recordings by name, the worst first, for checks with ``worst(result) -> float | None``. It stays beside the results; the report has no names."""
+    if not hasattr(check, "worst"):
+        return None
+    got = [(v, key, kind) for key, kind in rows if (r := have.get(tag(key))) and "failed" not in r and (v := check.worst(r))]
+    path = folder / "worst.csv"
+    path.write_text("\n".join(["recording,labels,share", *(f"{key},{kind},{v:.5f}" for v, key, kind in sorted(got, key=lambda g: (-g[0], g[1])))]) + "\n", encoding="utf-8")
+    return path if got else None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", required=True, choices=checks())
@@ -228,12 +247,17 @@ def main(argv: list[str] | None = None) -> int:
         for s, h in old.items():
             signal.signal(s, h)
     doc = report(check, [have[t] for k, _ in rows if (t := tag(k)) in have], len(rows), params)
+    table = check.lines(doc["summary"])
     (folder / "report.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
-    for line in check.lines(doc["summary"]):
+    write_for_page(a.check, a.mode, doc, table)
+    worst = write_worst(check, folder, rows, have)
+    for line in table:
         print(line)
     if doc["failed_to_read"]:
         print(f"failed to read: {doc['failed_to_read']}")
     print(f"RESULT: {doc['verdict']}\nreport: {folder / 'report.json'} (no recording names, places or paths inside)")
+    if worst:
+        print(f"worst recordings by name, only for this machine: {worst}")
     if died:
         print("CHECK FAILED: a process was killed, most likely the memory was full. Start it again with fewer workers; it continues.")
         return 1

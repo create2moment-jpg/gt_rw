@@ -59,7 +59,17 @@ Header line in words ("3 findings, 2 checks open"). A table per group: rule in p
 
 Not in this version: filters for training lists (FP-23), correcting labels, checks that need training job logs (D10, D11, D14), test against training (D2).
 
+## Review of the plan (accepted: "build with changes")
+- Cut: rule `drift` (says the same as `label_time`), the fixed 30 ms limit of the lidar (now metres at 25 m: turn rate x offset).
+- Added: who is late (table on the page), labels "fixed" in the world cannot be measured, cars beside each other, the state "too few" with the count that is needed.
+- The page calculates when it opens; no button *Check*.
+- DC-6 on real points: the first filters kept 1 of 33 vehicles (search range too short, neighbour test refused cars parked in a row). Changed to the real sweep of the box: 28 of 55 kept; the others leave too much play in the box (0.7 m and more) or show too little of it.
+- Open doubt, no check: labels calculated between two hand-made frames.
+
 ## State
 | Step | State | Evidence |
 |---|---|---|
-| Plan | in review | |
+| Rules, label time, command | done | module tests passed; +50 and -30 ms found within 3 ms; 340 made-up recordings in 3.5 s |
+| DC-4, DC-6 | done | tests passed; +-50 ms found within 6 ms; both ran on the 2 local recordings (no turns there) |
+| Tab, backend | done | 63 browser tests, page looked at with the local sample |
+| The 340 sequences, the training data, real turns | **open** | only on the A6000 |

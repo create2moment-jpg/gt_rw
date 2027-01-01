@@ -27,12 +27,13 @@ flowchart TD
 |---|---|---|---|---|
 | 1 | Run Control > *Check the dataset* > **Counts** ([DC-5](../dataset_checks/DC-5_basic_counts.md)) | owner | D3, D4, D6, D9, D12, D13, D17, D18, D19 | **ready to run** |
 | 2 | The same form > **Lidar point time** ([DC-1](../dataset_checks/DC-1_lidar_point_time.md)) | owner | D1, D16 | **ready to run** |
+| 2b | The same form > **Lidar, labels and our position in turns** ([DC-6](../dataset_checks/DC-6_lidar_in_turns.md)) | owner | D19, part of D15 | **ready to run** |
 | 3 | [FP-01](gt_full_power/prompts/FP-01_facts.md) P1, P2 | Copilot | D2, D8, part of E2 | prompt ready |
 | 4 | [C1](cards/C1_gt_runtime_checks.md) P1, P2 | Copilot | M1, M2 | prompt ready |
 | 5 | [Facts of a training job](#prompt-facts-of-a-training-job) | Copilot | D10, D11, D14, M5 | prompt ready |
 | 6 | [FP-04](gt_full_power/prompts/FP-04_pose_and_counts.md) | Copilot | D15 | prompt ready |
 | 7 | [FP-05](gt_full_power/prompts/FP-05_label_team.md) | owner asks the label team | D7, E3 | questions ready |
-| 8 | [DC-4](../dataset_checks/DC-4_label_quality.md), after 6: a wrong pose looks like a wrong label | Copilot builds, owner runs | D5 | prompt ready |
+| 8 | [DC-4](../dataset_checks/DC-4_label_quality.md), after 6: a wrong pose looks like a wrong label | owner | D5 | **ready to run** |
 | 9 | Score table of today's model ([G-2](configs/gt_lidar_camera/G-2_manual_labels_score.md)) | after 3 and 4 | M6, M7, M9, E1, E2, E5, E6 | waits for a checkpoint |
 
 **Settings for 1 and 2:** leave the defaults: split TRAIN, both kinds of labels, dataset version empty (the training reads version 13; validation and test are version 14). 1000 recordings of each kind are a good first run. Rows 1 to 4 do not wait for each other, but **3 and 4 must be finished before row 9 and before any training.**
@@ -73,7 +74,7 @@ Send each report to Claude. The result goes into this page, and the fix gets its
 - **State:** open
 - **Why:** jumping, turning or growing boxes teach wrong positions, and also limit the score.
 - **Basis:** doubt.
-- **Check:** [DC-4](../dataset_checks/DC-4_label_quality.md), after FP-04
+- **Check:** tab **GT quality** for the evaluated sequences (seconds), [DC-4](../dataset_checks/DC-4_label_quality.md) for the training data, best after FP-04
 - **If true:** whole sequences out ([FP-23](gt_full_power/prompts/FP-23_cleaner_training_data.md)) or single boxes to ignore.
 
 ### D6 Labels that no sensor can see
@@ -120,7 +121,7 @@ Send each report to Claude. The result goes into this page, and the fix gets its
 ### D12 Gaps in time
 - **State:** open
 - **Why:** the tracker counts frames, not seconds. After a gap, speed and identity are wrong.
-- **Check:** [DC-5](../dataset_checks/DC-5_basic_counts.md)
+- **Check:** [DC-5](../dataset_checks/DC-5_basic_counts.md); evaluated sequences: tab **GT quality**
 - **If true:** split or drop these sequences.
 
 ### D13 A large part of the lidar points lies at the sensor itself
@@ -169,7 +170,7 @@ Send each report to Claude. The result goes into this page, and the fix gets its
 - **State:** open
 - **Why:** up to 50 ms are accepted. At 30 m/s of our own speed that is 1.5 m, if the points are not corrected to the frame time. In a turn everything far away is off, also parked cars: at 40 degrees per second, 50 ms turn the scene by 2 degrees, 0.9 m at 25 m. Labels beside the points cost the model hits it deserves: a miss and a false box at once.
 - **Basis:** the window is read in code; the correction is not verified. 0 and 4 ms in the sample. Seen by the owner on 2027-01-01 in one sequence of the test data: in a sharp turn the lidar points of parked cars lie inside the boxes of the model and beside the labels, by more with distance, and a car 25 m behind was counted as missed for one frame with its box next to it; after the turn they fit again. One look at a picture, cause open.
-- **Check:** [DC-5](../dataset_checks/DC-5_basic_counts.md)
+- **Check:** [DC-6](../dataset_checks/DC-6_lidar_in_turns.md): says who is late, lidar or labels. Offsets alone: [DC-5](../dataset_checks/DC-5_basic_counts.md)
 - **Also look at:** the error of parked cars against our turning speed, over all sequences of a night: Scorecard, card **Error while we turn**, button *Check*. A straight line through zero is a time error, and its slope is the time. The card does not say which side is late: when models with different sensors show the same time, suspect the labels or the lidar time; when only one shows it, suspect that model.
 - **If true:** a smaller window, or correct the points.
 
@@ -277,7 +278,7 @@ A finding is only safe when a gate catches it next time. **Today no gate runs by
 
 | Gate | Question | Covers | Tool today |
 |---|---|---|---|
-| **1 New dataset version** | complete, on time, consistent, test apart? | D1 to D6, D9, D12 to D19 | DC-1 and DC-5 are ready. **No tool yet:** D2 (FP-01), D5 (DC-4), D14 (job facts), D15 (FP-04) |
+| **1 New dataset version** | complete, on time, consistent, test apart? | D1 to D6, D9, D12 to D19 | DC-1, DC-4, DC-5 and DC-6 are ready. **No tool yet:** D2 (FP-01), D14 (job facts), D15 (FP-04) |
 | **2 Selection for training** | which sequences and boxes teach, with which weight? | D5, D6, D8, D9, D16 | [FP-23](gt_full_power/prompts/FP-23_cleaner_training_data.md), to be built |
 | **3 Start of a training** | right start weights, data, one change only? | M1, M2, M8, D10 | C1, config diff in every training prompt |
 | **4 During training** | errors, cut steps, loss balance? | D11, M4, M5 | Training & Loss tab; the job facts below |

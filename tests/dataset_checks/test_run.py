@@ -57,6 +57,17 @@ def test_it_continues_and_tries_failed_recordings_again(world: NS) -> None:
     assert world.report()["verdict"] == "n=10"
 
 
+def test_the_page_gets_its_report_and_the_worst_stay_here_by_name(world: NS, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RUN_DIR", str(tmp_path))
+    world.bad.clear()
+    world.check.worst = lambda r: 0.5
+    assert world.go() == 0
+    page = (tmp_path / "report" / "dataset_check.json").read_text()
+    doc = json.loads(page)
+    assert (doc["name"], doc["mode"], doc["lines"], doc["verdict"], doc["recordings_done"]) == ("lidar_clock", "run", ["table"], "n=8", 8) and "r3" not in page
+    assert (world.out / "lidar_clock" / "worst.csv").read_text().splitlines()[:2] == ["recording,labels,share", "r0,manual,0.50000"]
+
+
 def test_a_line_cut_off_by_a_stop_is_measured_again(world: NS) -> None:
     world.bad.clear()
     world.go()

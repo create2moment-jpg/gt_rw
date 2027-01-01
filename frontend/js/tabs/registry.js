@@ -92,7 +92,7 @@ export const NAV_ORDER = [
   'scorecard', 'cohorts', 'overview', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
-  'player', 'radar_attrs',
+  'player', 'gt_quality', 'radar_attrs',
   'training', 'trainprobe', 'mf_bridge',
   'docs', 'settings', 'solution', 'resources', 'storage', 'diagnostics', 'sessions',
 ];
@@ -120,6 +120,7 @@ export const TABS = [
   { id: 'performance', daily: true, frames: false, section: 'run', label: 'Performance', short: 'PF', key: '', title: 'Where the time of a night, a rehearsal or a Tune goes: what holds it up, which code it is, and what to change next', load: () => import('./ext/performance.js') },
   { id: 'debug_runs', daily: true, frames: false, section: 'run', label: 'Debug', short: 'DB', key: '', title: 'One click finds out why a run failed or what it is doing now; the answer stands beside the button', load: () => import('./ext/debug_runs.js') },
   { id: 'player', daily: true, section: 'data', label: 'Sensor Player', short: 'SP', key: '', title: 'Sensor data player: radar/lidar points, properties, 3D labels, interpretation hints', load: () => import('./ext/player.js') },
+  { id: 'gt_quality', daily: true, frames: false, section: 'data', label: 'GT quality', short: 'GQ', key: '', title: 'Is the ground truth itself right: labels that jump or change, frames and lidar from another moment, and the checks over the training data', load: () => import('./ext/gt_quality.js') },
   { id: 'radar_attrs', section: 'data', label: 'Radar attributes', short: 'RA', key: '', title: 'Which radar attributes separate water spray and vegetation false positives from real objects: ranking, distributions, scatter, per-track series, hypothesis presets (capture-only debug fields included)', load: () => import('./ext/radar_attrs.js') },
   { id: 'cohorts', daily: true, frames: false, section: 'results', label: 'Weak spots & queries', short: 'QC', key: '', title: 'Where the models are weak, metrics for any selection, SQL and cohorts', load: () => import('./ext/cohorts.js') },
   { id: 'insights', section: 'debug', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },

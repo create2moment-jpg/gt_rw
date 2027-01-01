@@ -129,7 +129,7 @@ below).
   end the evaluation; a progress line inside a part; failures red and first in Run Control; no estimate from a rehearsal that evaluated nothing.
   Plan, review and what was left out: `worklog/evaluator_failures.md`. *Done when:* the next failure on the A6000 is understood from one photo of the log.
 
-### W65. GT quality tab: is the ground truth itself right? 🔵 (owner request 2027-01-01: lidar timing, track consistency and the other doubts, in one tab; next feature)
+### W65. GT quality tab: is the ground truth itself right? 🟡 (owner request 2027-01-01; built, real data pending on the A6000)
 Plan and state: [worklog/gt_quality_tab.md](../worklog/gt_quality_tab.md). The doubts behind it: [CONCERNS.md](../docs/improvement_plans/CONCERNS.md).
 
 **Accept when:** the tab answers on the 340 evaluated sequences without a new night; every finding opens the player at its frame; the checks over the training data start from the tab and show their result there; a doubt without a check is listed as open, never as fine.
