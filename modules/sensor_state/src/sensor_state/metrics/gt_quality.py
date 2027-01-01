@@ -22,6 +22,7 @@ from sensor_state.core.errors import UsageError
 from sensor_state.metrics import label_rules as R
 from sensor_state.metrics import label_time as LT
 from sensor_state.metrics.rows import open_facts
+from sensor_state.store.duckdb_compat import arrow_table
 from sensor_state.store.location import Location
 
 SCHEMA_VERSION = "1"
@@ -39,22 +40,37 @@ def _s(a: Any) -> np.ndarray:
     return np.ma.filled(np.ma.asarray(a, dtype=object), "").astype(str)
 
 
-def read(con: duckdb.DuckDBPyConnection, kind: str | None) -> tuple[R.Labels, R.Frames, dict[str, np.ndarray]]:
+class Texts:
+    """A text column that stays in Arrow: only the few labels that are shown become Python text. As text arrays, two names of every label cost 0.4 GB per million labels."""
+
+    def __init__(self, column: Any, rows: np.ndarray | None = None) -> None:
+        self._column, self._rows = column, rows
+
+    def sorted_by(self, rows: np.ndarray) -> Texts:
+        return Texts(self._column, rows)
+
+    def __getitem__(self, i: int) -> str:
+        return str(self._column[int(i if self._rows is None else self._rows[i])].as_py() or "")
+
+
+def read(con: duckdb.DuckDBPyConnection, kind: str | None) -> tuple[R.Labels, R.Frames, dict[str, Any]]:
     """(labels, labelled frames, {speed, pose_ms, heading and what names a label: object_key, track_id, time_ns, yaw, clear} per label and ``stored``: the stored index per frame).
     ``clear``: no other label of the recording has the same track number at the same time."""
     f = con.execute("SELECT recording_key AS rec, frame_index AS stored, frame_time_ns / 1e9 AS t, ego_yaw_rate_deg_s AS turn, lidar_offset_ms AS lidar, ego_offset_ms AS pose, "
                     "row_number() OVER (PARTITION BY recording_key ORDER BY frame_time_ns) - 1 AS nr FROM frame_v WHERE labelled AND label_kind IS NOT DISTINCT FROM ? "
                     "ORDER BY recording_key, frame_time_ns", [kind]).fetchnumpy()
-    o = con.execute("WITH f AS (SELECT frame_key, row_number() OVER (PARTITION BY recording_key ORDER BY frame_time_ns) - 1 AS nr FROM frame_v WHERE labelled AND label_kind IS NOT DISTINCT FROM $1) "
+    frames = "WITH f AS (SELECT frame_key, row_number() OVER (PARTITION BY recording_key ORDER BY frame_time_ns) - 1 AS nr FROM frame_v WHERE labelled AND label_kind IS NOT DISTINCT FROM $1) "
+    of_labels = "FROM label_v JOIN f USING (frame_key) WHERE kind = 'object' ORDER BY recording_key, track_key, nr, object_key"
+    named = arrow_table(con.sql(f"{frames}SELECT object_key, track_id {of_labels}", params=[kind]))  # the same rows in the same order
+    o = con.execute(frames +
                     "SELECT recording_key AS rec, nr, frame_time_ns / 1e9 AS t, track_key AS track, class AS cls, x_m AS x, y_m AS y, length_m AS len, yaw_deg AS yaw, "
                     "ego_x_m + x_m * cos(radians(ego_yaw_deg)) - y_m * sin(radians(ego_yaw_deg)) AS wx, ego_y_m + x_m * sin(radians(ego_yaw_deg)) + y_m * cos(radians(ego_yaw_deg)) AS wy, "
-                    "ego_yaw_deg AS heading, ego_yaw_rate_deg_s AS turn, ego_speed_m_s AS speed, ego_offset_ms AS pose, lidar_points AS pts, lidar_blocked_share AS hid, object_key, track_id, frame_time_ns AS time_ns, "
-                    "coalesce(track_id <> '' AND count(*) OVER (PARTITION BY recording_key, track_id, frame_time_ns) = 1, FALSE) AS clear "
-                    "FROM label_v JOIN f USING (frame_key) WHERE kind = 'object' ORDER BY recording_key, track_key, nr, object_key", [kind]).fetchnumpy()
+                    "ego_yaw_deg AS heading, ego_yaw_rate_deg_s AS turn, ego_speed_m_s AS speed, ego_offset_ms AS pose, lidar_points AS pts, lidar_blocked_share AS hid, frame_time_ns AS time_ns, "
+                    "coalesce(track_id <> '' AND count(*) OVER (PARTITION BY recording_key, track_id, frame_time_ns) = 1, FALSE) AS clear " + of_labels, [kind]).fetchnumpy()
     a = R.Labels(recording=_s(o["rec"]), frame=np.asarray(o["nr"]).astype(int), time_s=_f(o["t"]), track=_s(o["track"]), cls=_s(o["cls"]), x=_f(o["x"]), y=_f(o["y"]), length=_f(o["len"]),
                  wx=_f(o["wx"]), wy=_f(o["wy"]), wyaw=_f(o["yaw"]) + _f(o["heading"]), turn=_f(o["turn"]), points=_f(o["pts"]), hidden=_f(o["hid"]))
     fr = R.Frames(recording=_s(f["rec"]), frame=np.asarray(f["nr"]).astype(int), time_s=_f(f["t"]), turn=_f(f["turn"]), lidar_ms=_f(f["lidar"]), pose_ms=_f(f["pose"]))
-    return a, fr, {"speed": _f(o["speed"]), "pose_ms": _f(o["pose"]), "heading": _f(o["heading"]), "object_key": _s(o["object_key"]), "track_id": _s(o["track_id"]), "time_ns": np.asarray(o["time_ns"]).astype(np.int64),
+    return a, fr, {"speed": _f(o["speed"]), "pose_ms": _f(o["pose"]), "heading": _f(o["heading"]), "object_key": Texts(named["object_key"]), "track_id": Texts(named["track_id"]), "time_ns": np.asarray(o["time_ns"]).astype(np.int64),
                    "yaw": _f(o["yaw"]), "clear": np.asarray(o["clear"]).astype(bool), "stored": np.asarray(f["stored"]).astype(int)}
 
 
@@ -67,7 +83,7 @@ def _hash(*parts: object) -> str:
     return hashlib.sha256("|".join(map(str, ("draw/1", *parts))).encode("utf-8")).hexdigest()
 
 
-def _draw(name: str, rows: R.Labels, hit: np.ndarray, names: Mapping[str, np.ndarray]) -> tuple[list[int], int]:
+def _draw(name: str, rows: R.Labels, hit: np.ndarray, names: Mapping[str, Any]) -> tuple[list[int], int]:
     """(rows of the fair draw, recordings it could choose from). The order of the recordings comes from their key only, so one with many cases is not earlier than others."""
     of: dict[str, list[int]] = {}
     for i in hit[names["clear"][hit]]:
@@ -76,7 +92,7 @@ def _draw(name: str, rows: R.Labels, hit: np.ndarray, names: Mapping[str, np.nda
     return [min(of[rec], key=lambda i: _hash(name, rec, names["track_id"][i], names["time_ns"][i])) for rec in first], len(of)
 
 
-def summarise(name: str, rows: R.Labels | R.Frames, found: R.Found, stored: dict[tuple[str, int], int] | None = None, names: Mapping[str, np.ndarray] | None = None) -> dict[str, Any]:
+def summarise(name: str, rows: R.Labels | R.Frames, found: R.Found, stored: dict[tuple[str, int], int] | None = None, names: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Counts of one rule, and with ``stored`` (recording, frame -> stored index) the cases to look at: the largest first, at most two per recording.
     With ``names`` (what names a label, see :func:`read`, in the order of ``rows``) also the fair draw."""
     hit = np.flatnonzero(found.fired)
@@ -139,7 +155,7 @@ def one_kind(con: duckdb.DuckDBPyConnection, kind: str | None) -> dict[str, Any]
     stored = {(str(r), int(n)): int(s) for r, n, s in zip(fr.recording, fr.frame, more["stored"], strict=True)}
     judged = R.judge(a, fr)
     by_rules = np.lexsort((a.frame, a.track, a.recording))        # the order of label_rules.order, in which the rules answer
-    names = {k: more[k][by_rules] for k in ("object_key", "track_id", "time_ns", "yaw", "clear")}
+    names = {k: more[k].sorted_by(by_rules) if isinstance(more[k], Texts) else more[k][by_rules] for k in ("object_key", "track_id", "time_ns", "yaw", "clear")}
     t, seen = LT.rows(a, more["speed"], more["pose_ms"], more["heading"])
     parked = {(r, k) for r, k in zip(t["recording"], t["track"], strict=True)}
     is_parked = np.array([(r, k) in parked for r, k in zip(a.recording, a.track, strict=True)], dtype=bool)
