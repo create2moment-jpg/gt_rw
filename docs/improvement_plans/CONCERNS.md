@@ -64,7 +64,8 @@ Send each report to Claude. The result goes into this page, and the fix gets its
 ### D4 Objects of unknown classes are trained as background
 - **State:** open
 - **Why:** the model is punished for seeing a real object.
-- **Basis:** read in code (F-121). How often: unknown.
+- **Basis:** read in code (F-121). How often: unknown. Seen by the owner on 2027-01-01 in the test data: a parked motorbike whose label is named "Motorbike" instead of "RidableVehicle". The loader takes only the four main names, because the ground truth config does not use the list that turns "Motorbike" into a ridable vehicle; such a label is neither trained nor counted.
+- **Another way:** turn such names into their main class with the project's own list (`SOURCE_LABEL_TO_CLASS`, then the parent class). That gives more examples of a rare class, but changes the test numbers too, so count first.
 - **Check:** [DC-5](../dataset_checks/DC-5_basic_counts.md)
 - **If true:** turn them into ignore boxes, same change as D3.
 

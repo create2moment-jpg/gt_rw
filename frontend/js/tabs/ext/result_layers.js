@@ -311,6 +311,12 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     return true;
   }
 
+  /** Is this box the selected one? @param {any} p */
+  function holds(p) {
+    const s = selection();
+    return !!s && (p.label !== undefined ? s.kind === 'label' && s.ref === p.label : s.kind === 'cluster' && s.ref === p.cluster);
+  }
+
   /** Go to the frame of a label and select its object there. @param {number} l */
   function goToLabel(l) {
     const s = /** @type {import('./result_layers_logic.js').LayerSet} */ (set);
@@ -462,7 +468,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
 
   let synced = '';
   return {
-    chip, bar, stripHost, panel: panel.root, scene, drawBev, drawView, pointColors, pick, tooltip, stageCamera,
+    chip, bar, stripHost, panel: panel.root, scene, drawBev, drawView, pointColors, pick, holds, tooltip, stageCamera,
     /** A new frame, another recording, or the sensor state was switched. A frame alone changes no control: `scene` follows it. */
     sync() {
       load();

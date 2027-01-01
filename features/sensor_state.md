@@ -64,7 +64,7 @@ boxes are in the store but not connected with the labels (**Prepare** does that)
 | cross at the corner | false box (no label within the match distance). Pips on it: these models have it too, so the label is worth a look |
 
 **Differences** (`d`) hides what the models agree on, `n` / `Shift n` goes to the next / previous difference, `Alt 1` ... `Alt 8` shows or hides a model. A click on an
-object opens its card: a close-up from above, score, distance and heading error of every model, and the distance between the models. *Score from* is the
+object opens its card, also when no model found it (a second click on it takes the lidar or radar point under the mouse): a close-up from above, score, distance and heading error of every model, and the distance between the models. *Score from* is the
 limit of one model; it changes only what counts, the pairs stay as the store matched them. **This sequence** counts on common ground (frames and labels
 that every shown model covers) and says what was left out; an offline model is marked, because it sees more than an online one. A recording without
 labels has *agree* and *differ*, never found or missed.

@@ -771,6 +771,12 @@ export function mount(root, ctx) {
     return best;
   }
 
+  /** Is this a box that is not selected yet? @param {any} pick */
+  function boxFirst(pick) {
+    const p = pick && ss.resolvePick(pick), s = ctx.store.getState();
+    return !!p && (p.type === 'layer' ? !rl.holds(p) : p.type === 'gt' ? s.selectedGt !== p.id : p.type === 'det' && s.selectedDet !== p.id);
+  }
+
   /** @param {any} pick @param {MouseEvent} ev */
   function onBevPick(pick, ev) {
     const r = bev.canvas.getBoundingClientRect();
@@ -787,7 +793,8 @@ export function mount(root, ctx) {
         if (d <= bd) { bd = d; best = { sensor: sid, i }; }
       }
     }
-    if (best) selectPoint(best.sensor, best.i);
+    // a dense cloud has a point under every click: the box the mouse is on comes first, a second click on it takes the point
+    if (best && !boxFirst(pick)) selectPoint(best.sensor, best.i);
     else onViewPick(pick);
   }
 
