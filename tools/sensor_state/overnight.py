@@ -42,6 +42,7 @@ import lean_run as LR  # pyrefly: ignore[missing-import]
 import left_out as LO  # pyrefly: ignore[missing-import]
 import load_meter as LM  # pyrefly: ignore[missing-import]
 import log_follow as LF  # pyrefly: ignore[missing-import]
+import night_progress as NP  # pyrefly: ignore[missing-import]
 import night_tuning as NT  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
 import performance as PF  # pyrefly: ignore[missing-import]
@@ -69,6 +70,7 @@ SPLIT_FOLDERS = {"TEST": "test", "VALIDATION": "val", "TRAINING": "train", "TINY
 START_CHECK_S = 600  # the check of the evaluator's options may take so long (its imports take half a minute)
 SAME_FAILURES = 3  # so many parts in a row that fail for the same reason, none ever gave a frame: the rest would fail too
 TERM_WAIT_S = 8  # a child gets so long to end by itself
+FACTS_LOOK_S = 10.0  # so often the finished recordings of the scene facts are counted for the progress bar
 ENOUGH_S = 2.0  # so often a look at a running evaluator: are the predictions complete, how busy is it
 QUIET_S = 900  # no new facts for so long: the progress line says so
 STOP = threading.Event()
@@ -337,6 +339,7 @@ class Night:
         self.looked_at = ""  # the part this start looked into with the profiler
         self.temporary = False  # the work folder is removed at the end of the checks
         self.checked: tuple[list[str], list[str]] | None = None  # result of ``run_check``, when ``own_folder`` did it
+        self.progress = NP.Progress(Path(_env("RUN_DIR")) if _env("RUN_DIR") else None)
         self.version = ""  # the version of the scene facts to use, when it is known already
         self.shas: dict[str, str] = {}
         self.same_name = ""  # another checkpoint with the same training run id and file name has results
@@ -1302,7 +1305,7 @@ def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Ite
         n.say(f"facts: {max(counts, default=0)} recordings to compute, {total} files; one line per finished recording in {log}")
 
     def finished() -> tuple[str, str]:
-        """(``12 of 340 recordings``, ``; most time: object_lidar 61%``) from the lines of this build."""
+        """Also tells the progress bar. (``12 of 340 recordings``, ``; most time: object_lidar 61%``) from the lines of this build."""
         of, seen, spent = 0, 0, dict[str, float]()
         with contextlib.suppress(OSError), log.open("rb") as fh:
             fh.seek(offset)
@@ -1313,6 +1316,8 @@ def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Ite
                         seen, of = max(seen, int(e["index"])), int(e["of"])
                         for k, v in e.get("seconds", {}).items():
                             spent[k] = spent.get(k, 0.0) + float(v)
+        if of:
+            n.progress.facts(seen, of)
         top = max(spent, key=lambda k: spent[k], default="")
         return (f"{seen} of {of} recordings done, " if of else "no recording finished yet, ",
                 f"; most time: {top} {100 * spent[top] / sum(spent.values()):.0f}%" if top and spent[top] > 0 else "")
@@ -1323,9 +1328,13 @@ def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Ite
     before, t0, stop = files(), time.time(), threading.Event()
 
     def watch() -> None:
-        last, grown = 0, t0
-        while not stop.wait(every_s):
+        last, grown, said = 0, t0, t0
+        while not stop.wait(min(every_s, FACTS_LOOK_S)):
             now = time.time()
+            if now - said < 0.9 * every_s:
+                finished()
+                continue
+            said = now
             done = max(0, files() - before)
             if done > last:
                 last, grown = done, now
@@ -1344,6 +1353,7 @@ def facts_progress(n: Night, plan: dict[str, Any] | None, every_s: float) -> Ite
     finally:
         stop.set()
         watcher.join(timeout=10)
+        finished()  # the last recordings, for the progress bar
 
 
 def build_facts(n: Night, hashes: list[str], workers: str) -> int:
@@ -1400,6 +1410,7 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
     cmd = evaluate_command(s, hashes, str(out), str(dump), ckpt, batch, workers or loader_workers(s), fill)
     env = eval_env(s)
     cmd = lean(s, cmd, env)
+    env[LR.ENV_LIVE] = str(cdir / NP.LIVE)
     if profiled:
         cmd = [*cmd[:2], str(Path(PR.__file__).resolve()), *cmd[2:]]
         env[PR.ENV_OUT] = str(cdir / "profile.json")
@@ -1420,6 +1431,7 @@ def run_chunk(n: Night, mi: int, name: str, ckpt: str, cid: str, hashes: list[st
 
     def watch(pid: int) -> None:
         timing.tick(pid)
+        n.progress.look(timing, cdir, last[0][1])
         if meter is not None:
             meter.tick(pid)
 
@@ -2179,6 +2191,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
                         *([f"note: {n.same_name}"] if n.same_name else [])]
     n.state.setdefault("chunks", {})
     n.state.setdefault("models", {})
+    n.progress.begin(len(hashes) * len(s.checkpoints))
     plan = plan_chunks(hashes, s.batch, s.chunk)
     n.save()
     if args.export:
@@ -2207,6 +2220,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
 
     def facts_now() -> int:
         n.status("facts: building")
+        if not s.parallel:
+            n.progress.step("facts")
         n.say(f"facts: {fw} processes on the CPU, the GPU is not used yet; looking for what the store already has")
         t = time.time()
         with facts_progress(n, facts_plan(n, hashes), s.progress_s):
@@ -2221,6 +2236,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.solve("facts failed: ", "facts: the last try")
         return rc
 
+    kept_n = sum(len(k) for k in n.state["kept"].values())
+    n.progress.counted(n.state["chunks"], kept_n)
     jobs: list[tuple[int, str, str, str, list[str]]] = []
     for mi, (name, path) in enumerate(s.checkpoints):
         kept_now = set(n.state["kept"].get(name, []))
@@ -2299,8 +2316,10 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             number = next((i for i, j in enumerate(jobs, 1) if j[3] == cid), 0)
             n.debug(part_block(s, f"PART {number} of {len(jobs)}: {cid}" if number else f"PART {cid}", len(hs), size, (0 if fill_ok[0] else workers) or loader_workers(s), fill_ok[0]))
             follower = LF.Follower(n.work / "chunks" / cid / "log.txt", "evaluator", n.pass_on)
+            n.progress.part(number, len(jobs), len(hs), second="_catch" in cid)
             with part_progress(n, cid, number, len(jobs), s.progress_s), LF.following(follower):
                 got = run_chunk(n, mi, name, path, cid, hs, size, 0 if fill_ok[0] else workers, fill_ok[0], prof)
+            n.progress.ended()
             same_checkpoint(s, path, shas[name], cid)  # replaced meanwhile: which of the two files was read is not known
             return got
 
@@ -2329,6 +2348,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         rec.update(model=name, ingested=False, attempts=old.get("attempts", 0) + 1, hashes=hs)
         n.state["chunks"][cid] = rec
         n.save()
+        n.progress.counted(n.state["chunks"], kept_n)
         if rec["status"] != "stopped":
             n.debug(part_result(f"RESULT {cid}", rec, [c["seconds"] for c in n.state["chunks"].values() if c.get("status") == "done" and c.get("frames")],
                                 sum(n.state["chunks"].get(j[3], {}).get("status") not in ("done", "incomplete") for j in jobs)))
@@ -2357,6 +2377,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     bad_now: set[str] = set()  # parts that failed since this start: an earlier start's failures are only work to do
     alike: list[str] = []  # the reasons of the last failures in a row, of one model
     ahead = read_ahead_of(n, len(open_jobs))
+    n.progress.step("evaluate")
     try:
         while open_jobs:
             if STOP.is_set():
@@ -2396,6 +2417,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         if job[1] not in dead and c.get("status") in ("failed", "incomplete", "timeout") and c.get("attempts", 1) < 2 and not c.get("mixed") and not STOP.is_set():
             miss = [h for h in c.get("missing") or job[4] if h not in explained]
             n.status(f"retry of {job[3]} ({len(miss)} recordings)")
+            n.progress.step("again")
             if c.get("status") == "incomplete":  # keep the first part: the retry gets its own chunk id
                 rid = job[3] + "_retry"
                 do_job((job[0], job[1], job[2], rid, miss), miss, retry=True)
@@ -2427,6 +2449,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         n.status(f"stopped: NOTHING WAS EVALUATED: {why}.{kept} Correct the cause, then start it again")
         return 1
     ingest_pending()
+    if open_ends := sum(v["status"] == "pending_catchup" for m in n.state.get("recs", {}).values() for v in m.values()):
+        n.progress.again(open_ends)
     for name, path in s.checkpoints:
         pend = [h for h, v in n.state.get("recs", {}).get(name, {}).items() if v["status"] == "pending_catchup"]
         # a start after a stop finds only the recordings still open: their parts get new numbers, never those of parts that already have a result
@@ -2453,6 +2477,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         if fewer := [v["missing"] for v in recs_m.values() if v["status"] == "fewer" and "_catch" in v["chunk"]]:
             n.say(f"{name}: {len(fewer)} recording(s) lack {sum(fewer)} labelled frames, also after the second try with batch 1: these frames count in no number", warn=True)
     n.status("matching")
+    n.progress.step("match")
     extra: dict[str, Any] = {}
     for mdl in n.state["models"].values():
         label_model(n, mdl)
@@ -2461,10 +2486,12 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if s.ap_check:
         return ap_check_step(n, list(n.state["models"].values()), extra, len(hashes))
     n.status("export" if s.base else "compact and export")
+    n.progress.step("export")
     extra["export"] = compact_and_export(n, list(n.state["models"].values()))
     if s.rehearse and any(c.get("frames") for c in n.state["chunks"].values()):
         write_measure(n, hashes)
     write_summary(n, extra)
+    n.progress.step("report")
     why_step(n, list(n.state["models"].values()))
     budget_step(n, list(n.state["models"].values()))
     report_step(n, list(n.state["models"].values()))
@@ -2578,6 +2605,8 @@ def shared_facts(n: Night, hashes: list[str], facts: str) -> int:
         return 0
     b = Night(replace(n.s, store=facts, base=""))
     b.warnings = n.warnings
+    n.progress.begin(len(hashes) * len(n.s.checkpoints))
+    b.progress = n.progress
     n.status("facts: building")
     workers = facts_workers(n.s)
     n.say(f"facts: shared by all runs, in {facts}; {workers} processes on the CPU, the GPU is not used yet; looking for what is there already")

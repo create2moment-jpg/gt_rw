@@ -22,6 +22,7 @@ import { TAKE_COMMAND } from './take_run_logic.js';
 import { createNextSteps } from './next_steps.js';
 import { createTrainingRun } from './training_run.js';
 import { createLogLevels, oneTime } from './log_levels.js';
+import { createNightProgress } from './night_progress.js';
 import { createLogSearch } from './log_search.js';
 import { openBrowser } from './launcher_browse.js';
 import {
@@ -112,6 +113,7 @@ export function mount(root, ctx) {
   const logLevels = createLogLevels({ pre: logPre, state: ts, onChange: () => { logSearch.refresh(); toEnd(); } });
   const logSearch = createLogSearch({ pre: logPre, state: ts, cut: () => logCut, onClear: () => toEnd(), hides: logLevels.hides });
   const logNext = h('div', { class: 'lc-lognext', role: 'status', hidden: true });   // at the end of the log: what came out and the next step
+  const nightBar = createNightProgress();   // stays under the log, whatever the log shows (owner request 2027-01-01)
   const followBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: ts.follow, onchange: () => { ts.follow = followBox.checked; toEnd(); } }));
   const procPre = h('pre', { class: 'lc-proc' }, 'open to list the processes');
   const procDetails = /** @type {HTMLDetailsElement} */ (h('details', { class: 'lc-procbox', ontoggle: () => { if (procDetails.open) loadProcesses(); } },
@@ -140,7 +142,7 @@ export function mount(root, ctx) {
     first: card('Start a command', h('div', null, cmdHost, formHost), {
       actions: [h('button', { type: 'button', class: 'lc-more', title: 'Open the Sensor Player tab', onclick: () => ctx.navigate('player') }, 'Sensor Player')] }),
     second: h('div', { class: 'lc-right' },
-      card('Log', h('div', null, logHead, logLevels.el, logPre, logNext), { kind: 'observation',
+      card('Log', h('div', null, logHead, logLevels.el, logPre, nightBar.el, logNext), { kind: 'observation',
         actions: [logSearch.el, h('label', { class: 'lc-check', title: 'keep scrolled to the newest line' }, followBox, ' follow')] })),
     direction: 'row', label: 'Start a command and log: resize', ...kept(FORM_SHARE),
   });
@@ -1513,6 +1515,7 @@ export function mount(root, ctx) {
   const renderLogHead = () => {
     const r = currentRow();
     logPre.hidden = !r;
+    nightBar.show(r && statusInfo(r.status).live ? r.progress : null);
     // rebuilt only when it changes: the 2 s poll must not close the report menu or move a button under the mouse
     const next = steps.of(r, () => logPre.textContent || '', allRows());   // what a scene facts run or a night leads to
     const sig = r ? [r.name, r.status, r.group, r.export_run, r.plan, next ? `${next.sig}${!!(cat && cat.can_launch)}` : '', (r.report_files || []).join('|'), r.performance, JSON.stringify(r.capture_info || r.captures || [])].join(';') : '';

@@ -1037,6 +1037,12 @@ class NightForm(unittest.TestCase):
             with open(os.path.join(d, "results_folder.json"), "w", encoding="utf-8") as f:
                 f.write(text)
             self.assertEqual(lc.runs()["runs"][0]["facts"], {**want, **more})
+        # where it stands: only while it runs, and never from a file that is damaged or of another version
+        for text, out in (('{"version": 1, "steps": [], "done": 3}', {"version": 1, "steps": [], "done": 3}), ('{"ver', None), ('{"version": 2, "steps": []}', None), ("[1]", None)):
+            with open(os.path.join(d, "progress.json"), "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(lc._progress(d), out)
+        self.assertIsNone(lc.runs()["runs"][0]["progress"])
         # how it ended, in its own words
         with open(os.path.join(d, "exit_code"), "w", encoding="utf-8") as f:
             f.write("1")

@@ -61,6 +61,9 @@ night: `overnight_{logic,open}.js`).
   files), and names that run. Other stores can run side by side; a scene facts check writes nothing and is always allowed.
 - **The end of the log** says what came out ("5 of 5 sequences · 5849 labelled objects") with the next step as a button beside it; the ▶ of the row in the
   Runs table does the same.
+- **Progress of a night** stays under the log: sequences with results out of all (the running part counts live), the time to go for the step, the steps of the run, and where the running
+  part is (start-up, read, inference, write) with its times. Point at the part for the shares of the whole run. The run writes `progress.json` in its run folder
+  (`tools/sensor_state/night_progress.py`; the live count comes from `lean_run.py`), drawn by `night_progress.js`. A run started before an update has no bar.
 - **Levels of the log**: *Debug*, *Info*, *Warnings*, *Errors* above the log, each with its number of lines, are switched on and off one by one, in any mix; *All* shows everything, a
   double-click only that level.
   A line that names its level keeps it (`DEBUG ...`), the others follow the rules of the colours; a traceback stays with its error. The search looks

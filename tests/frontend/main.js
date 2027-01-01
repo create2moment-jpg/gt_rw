@@ -48,6 +48,7 @@ SUITES.push('./test_launcher_calm.js');
 SUITES.push('./test_full_text.js');
 SUITES.push('./test_log_search.js');
 SUITES.push('./test_log_levels.js');
+SUITES.push('./test_night_progress.js');
 SUITES.push('./test_queries.js');
 SUITES.push('./test_reference_metrics.js');
 SUITES.push('./test_jobs.js');

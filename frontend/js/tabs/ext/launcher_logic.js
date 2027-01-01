@@ -365,8 +365,10 @@ export function relTime(t, now) {
   return `${Math.round(d / 86400)} d ago`;
 }
 
-/** Fraction done from the capture's "frame k/N" line, else null. @param {any} row */
+/** Fraction done from the progress of a night or the capture's "frame k/N" line, else null. @param {any} row */
 export function progressFrac(row) {
+  const p = row && row.progress;
+  if (p && p.total > 0 && p.step !== 'facts') return Math.min(1, (p.done + (p.part && !p.part.second ? p.part.done : 0)) / p.total);
   const m = /frame (\d+)\/(\d+)/.exec(String((row && row.progress_line) || ''));
   if (!m) return null;
   const k = Number(m[1]), n = Number(m[2]);

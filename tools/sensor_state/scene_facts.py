@@ -316,6 +316,7 @@ def _run(a: argparse.Namespace, s: ov.Settings, base_store: str) -> int:
     if free < 5:
         n.say(f"only {free:.1f} GB free at the store: the build may stop for lack of space", warn=True)
     n.status(f"building the facts of {todo} sequences")
+    n.progress.begin(todo, (("facts", "Scene facts"),))
     t0 = time.time()
     with ov.facts_progress(n, plan, a.progress_every):
         rc = ov.build_facts(n, hashes, ov.facts_workers(s))

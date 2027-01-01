@@ -8,19 +8,25 @@
 * ``metrics``: the project's metrics are not updated in every batch, and the files of each frame that only these metrics read are not written. Only for runs that
   do not want them. The saver of our boxes has written them before the project looks for these files (``on_predict_epoch_end`` comes before ``on_predict_end``).
 
+And it counts (``GTWB_LIVE``: a file): how many sequences have left the batch, for the progress bar of Run Control. It reads only their names.
+
 Whatever does not fit switches that change off with one line; the evaluator goes on as always."""
 
 from __future__ import annotations
 
 import builtins
 import functools
+import json
 import os
 import runpy
 import sys
+import time
 from collections.abc import Callable
 from typing import Any
 
 ENV = "GTWB_LEAN"
+ENV_LIVE = "GTWB_LIVE"
+LIVE_S = 2.0  # seconds between two writes of the count
 BOXES, METRICS = "boxes", "metrics"
 FILE_WRITERS = ("NumpyBevBox3DSaver",)  # two .npz files per frame, for the project's metrics (tasks/sparse_detection/task.py)
 
@@ -136,7 +142,70 @@ def no_frame_files(trainer: Any) -> None:
     trainer.predict = predict
 
 
-def install(wanted: str) -> None:
+class Count:
+    """Sequences that left the batch: a place of the batch takes the next one when its sequence is through."""
+
+    def __init__(self, path: str, clock: Callable[[], float] = time.time) -> None:
+        self.path, self.clock = path, clock
+        self.now, self.done = set[str](), set[str]()
+        self.batches, self.first, self.wrote = 0, 0.0, 0.0
+
+    def batch(self, names: Any) -> None:
+        here = {str(n)[:64] for n in names}  # the hash of the recording; more than one piece of it counts once
+        self.done |= self.now - here
+        self.now = here
+        self.batches += 1
+        t = self.clock()
+        self.first = self.first or t
+        if t - self.wrote >= LIVE_S:
+            self.wrote = t
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"done": len(self.done), "now": len(here), "batches": self.batches, "first": round(self.first, 1)}, fh)
+            os.replace(tmp, self.path)
+
+
+def count_sequences(trainer: Any, path: str) -> None:
+    """After each batch of the project's saver, which knows where the names of the sequences are."""
+    real = trainer.predict
+
+    def counted(saver: Any, count: Count) -> None:
+        after = saver.on_predict_batch_end
+        broken = False
+
+        @functools.wraps(after)
+        def on_predict_batch_end(tr: Any, module: Any, outputs: Any, batch: Any, *args: Any, **kwargs: Any) -> Any:
+            nonlocal broken
+            out = after(tr, module, outputs, batch, *args, **kwargs)
+            if not broken:
+                try:
+                    count.batch(saver._extract_batch_metadata(batch)["video_names"])
+                except Exception as e:
+                    broken = True
+                    say(f"the finished sequences are not counted ({type(e).__name__}); the results are not touched")
+            return out
+
+        saver.on_predict_batch_end = on_predict_batch_end
+
+    @functools.wraps(real)
+    def predict(self: Any, *args: Any, **kwargs: Any) -> Any:
+        saver = next((c for c in self.callbacks if hasattr(c, "_extract_batch_metadata")), None)
+        if saver is not None:
+            counted(saver, Count(path))
+        return real(self, *args, **kwargs)
+
+    trainer.predict = predict
+
+
+def install(wanted: str, live: str = "") -> None:
+    if live:
+        try:
+            import pytorch_lightning as pl  # pyrefly: ignore[missing-import]
+
+            count_sequences(pl.Trainer, live)
+        except Exception as e:
+            say(f"the finished sequences are not counted ({type(e).__name__}); the results are not touched")
+
     def boxes() -> None:
         from xtorch_extensions.callbacks.savers.bbox3d_prediction_saver import (  # pyrefly: ignore[missing-import]
             BBox3DPredictionAndGroundtruthSaver,
@@ -168,7 +237,7 @@ def main() -> None:
     script = os.path.abspath(sys.argv[1])
     sys.argv = [script, *sys.argv[2:]]
     sys.path[0] = os.path.dirname(script)  # as python itself does it for a script
-    install(os.environ.get(ENV, ""))
+    install(os.environ.get(ENV, ""), os.environ.get(ENV_LIVE, ""))
     runpy.run_path(script, run_name="__main__")
 
 

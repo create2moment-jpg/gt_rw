@@ -1067,6 +1067,7 @@ class Launcher:
             status = "unknown"     # a run folder from before pid files existed
         row["status"] = status
         row["outcome"] = self._outcome(d) if rc is not None else None
+        row["progress"] = self._progress(d) if status == "running" else None
         row["is_workbench"] = bool(pgid and pgid == self.own_pgid and alive)
         tail = _tail(log, 16384)
         lines = [ln for ln in tail.splitlines() if ln.strip()]
@@ -1180,6 +1181,15 @@ class Launcher:
             return None
         kind, head = (doc.get("kind"), doc.get("headline")) if isinstance(doc, dict) else (None, None)
         return {"kind": kind, "headline": head[:200]} if isinstance(kind, str) and isinstance(head, str) and head else None
+
+    @staticmethod
+    def _progress(d: str) -> dict[str, Any] | None:
+        """Where a running night stands (``progress.json``, tools/sensor_state/night_progress.py); None when the run writes none."""
+        try:
+            doc = json.loads(_read_head(os.path.join(d, "progress.json"), 16384) or "null")
+        except ValueError:
+            return None
+        return doc if isinstance(doc, dict) and doc.get("version") == 1 and isinstance(doc.get("steps"), list) else None
 
     @staticmethod
     def _own_folder(d: str) -> dict[str, str]:
