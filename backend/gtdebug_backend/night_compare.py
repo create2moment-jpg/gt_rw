@@ -9,13 +9,13 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from . import procrun
-from .night_results import STAMP
 from .sensor_state_view import linked as LK
 from .sensor_state_view import metrics_cli as CLI
 from .sensor_state_view import metrics_run as RUN
@@ -28,25 +28,51 @@ _lock = threading.Lock()    # one copy at a time: two would only slow each other
 Call = Callable[..., Any]
 
 
-def refusal(folder: str, base: str, named: bool = True) -> str:
-    """Why the results of this night cannot be put beside others; "" = they can. named: its folder must have the name of a night (one added by hand may have any)."""
+def refusal(folder: str) -> str:
+    """Why the results of this night cannot be put beside others; "" = they can. Every layout will do: a results folder that is linked to its scene facts,
+    or an older store that holds both. Scene facts that are missing or different are no reason: the boxes are matched again with those of the others."""
     if not folder or not os.path.isdir(folder):
         return "its results folder is not there"
-    if os.path.islink(folder) or (named and not STAMP.fullmatch(os.path.basename(os.path.normpath(folder)))) or not LK.is_linked(Path(folder)):
-        return "its results are not in a folder of their own"
-    if not base or not LK.belongs(Path(folder), Path(base)):
-        return "its scene facts are not there any more"
-    if not facts_id(folder):
-        return "the note in its folder that names its scene facts (link.json) cannot be read"
     return "" if any(Path(folder).glob("runs/*/manifest.json")) else "it has no results"
 
 
-def facts_id(folder: str) -> str:
-    """Which scene facts a night was judged with: only nights with the same can be compared. "" = not known."""
-    try:
-        return LK.pinned(Path(folder)) or ""
-    except BadRequest:
-        return ""
+@dataclass(frozen=True)
+class Facts:
+    """The scene facts a night was judged with: the version, and the store that has it ("" = not on this computer)."""
+
+    version: str
+    base: str
+
+
+def facts_of(folder: str, bases: Iterable[str] = (), run_ids: Collection[str] = ()) -> Facts:
+    """bases: where they can be when the folder is only linked to them; run_ids: the runs of this night, for an older store that holds many."""
+    root = Path(folder)
+    if LK.is_linked(root):
+        try:
+            pin = LK.pinned(root) or ""
+        except BadRequest:
+            return Facts("", "")
+        return Facts(pin, next((b for b in bases if b and LK.belongs(root, Path(b))), ""))
+    for entry in _catalog(root, "match"):
+        if entry.get("run_id") in run_ids and _has(root, entry.get("dataset_version")):
+            return Facts(str(entry["dataset_version"]), folder)
+    newest = next((str(e["id"]) for e in _catalog(root, "dataset") if _has(root, e.get("id"))), "")
+    return Facts(newest, folder if newest else "")
+
+
+def _has(root: Path, version: object) -> bool:
+    return isinstance(version, str) and version.isalnum() and (root / "datasets" / version / "manifest.json").is_file()
+
+
+def _catalog(root: Path, kind: str) -> Iterator[dict[str, Any]]:
+    """The entries of one kind, newest first (their file names begin with the time)."""
+    for f in sorted((root / "catalog").glob(f"*-{kind}-*.json"), reverse=True):
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict):
+            yield doc
 
 
 @lru_cache(maxsize=256)
@@ -78,9 +104,16 @@ def runs_of(folder: Path) -> list[dict[str, Any]]:
     return sorted(({"id": i, **m} for i, m in runs.items() if i not in older), key=lambda m: m["created_utc"])
 
 
-def heads(folder: Path) -> list[str]:
-    """Ids of the model runs of a night, oldest first."""
-    return [m["id"] for m in runs_of(folder)]
+def night_runs(folder: str, names: Collection[str] = ()) -> list[dict[str, Any]]:
+    """The model runs of this night. A linked folder holds only them; an older store holds those of every night that was written into it: then the newest one of
+    each of ``names`` (how the night called its runs), and the newest of all when none is known. An id among ``names`` means exactly that run."""
+    runs = runs_of(Path(folder))
+    if exact := [r for r in runs if r["id"] in names]:
+        return exact
+    if LK.is_linked(Path(folder)) or not runs:
+        return runs
+    named = {r["name"]: r for r in runs if r["name"] in names}
+    return list(named.values()) or runs[-1:]
 
 
 def _module(what: str, *args: str) -> dict[str, Any]:
@@ -100,20 +133,21 @@ def _module(what: str, *args: str) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
-def collect(folder: str, base: str, module: Call = _module, *, beside: str = "", named: bool = True) -> dict[str, Any]:
+def collect(folder: str, names: Collection[str], target: str, facts: Facts, module: Call = _module) -> dict[str, Any]:
     """Copy the model runs of one night. -> ``{"store", "base", "run_ids"}``: the settings that show them, and which runs are of this night.
-    beside: the folder of another night; the copy goes next to that one, so that nights of several places end in one folder."""
-    if why := refusal(folder, base, named):
+    target: the folder of the night all are compared with, the copies go beside it; facts: what they are judged with."""
+    if why := refusal(folder):
         raise BadRequest(f"This night cannot be compared: {why}")
-    night = Path(os.path.normpath(folder))
-    pin = facts_id(folder)
-    bin_ = Path(os.path.normpath(beside or folder)).parent / FOLDER
-    store = bin_ / pin[:12]
+    if not facts.version or not facts.base:
+        raise BadRequest("The scene facts of these nights are not on this computer. Tick a night that has them too: the others are matched with its labels")
+    beside = Path(os.path.normpath(target)).parent
+    bin_ = beside if beside.name == FOLDER else beside / FOLDER     # what is open can be copies already
+    store = bin_ / facts.version[:12]
     if bin_.is_symlink() or store.is_symlink():
         raise BadRequest(f"{bin_} is a link: nothing was copied")
-    ids = heads(night)
+    ids = [r["id"] for r in night_runs(folder, names)]
     with _lock:
-        module("link", f"--store={store}", f"--base={base}", f"--dataset-version={pin}")
-        for run_id in ids:
-            module("take-run", f"--from={night}", f"--run={run_id}", f"--store={store}", f"--base={base}")
-    return {"store": str(store), "base": base, "run_ids": ids}
+        module("link", f"--store={store}", f"--base={facts.base}", f"--dataset-version={facts.version}")
+        for run_id in ids if Path(os.path.normpath(folder)) != store else []:
+            module("take-run", f"--from={os.path.normpath(folder)}", f"--run={run_id}", f"--store={store}", f"--base={facts.base}")
+    return {"store": str(store), "base": facts.base, "run_ids": ids}

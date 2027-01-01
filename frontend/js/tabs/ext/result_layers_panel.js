@@ -37,7 +37,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, /** @type {s
 export class LayersPanel {
   /**
    * @param {{st: any, color: (i: number) => string, line: (i: number) => string, base: string, env: () => PanelEnv, show: (k: string, on: boolean) => void, solo: (k: string) => void,
-   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void, together: () => string[], addRuns: (o?: {ticked: string[], start: string}) => void, jump: (label: number) => void}} o
+   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void, together: () => string[], addRuns: (o: {ticked: string[], start: string, screen: {run_id: string, name: string}[]}) => void, jump: (label: number) => void}} o
    */
   constructor(o) {
     this.o = o;
@@ -45,8 +45,8 @@ export class LayersPanel {
     this.list = h('div', { class: 'rl-list' });
     this.note = h('div', { class: 'rl-note', role: 'status', hidden: true });
     // every run has a results folder of its own and the list shows the open one: the way to the others stands right below it
-    this.more = h('button', { class: 'btn btn-sm rl-more', type: 'button', title: 'This list shows the run that is open. Tick more of your runs to see them together on this recording', onclick: () => this.o.addRuns() }, '+ Add other runs …');
-    this.others = createOtherRuns({ base: o.base, together: () => this.o.together(), add: (names, last) => this.o.addRuns({ ticked: names, start: last }) });
+    this.more = h('button', { class: 'btn btn-sm rl-more', type: 'button', title: 'This list shows the run that is open. Tick more of your runs to see them together on this recording', onclick: () => this.o.addRuns(this.others.onScreen()) }, '+ Add other runs …');
+    this.others = createOtherRuns({ base: o.base, together: () => this.o.together(), add: (x) => this.o.addRuns(x) });
     this.table = h('div', { class: 'rl-table-host' });
     this.closeup = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'rl-closeup', role: 'img', 'aria-label': 'The boxes of the models and the label from above' }));
     this.card = h('div', { class: 'rl-card', hidden: true });
@@ -100,7 +100,7 @@ export class LayersPanel {
     const { openPicker } = await import('./result_layers_picker.js');
     const e = this.o.env(), th = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     this.close = openPicker({ base: this.o.base, current: this.o.recording(), selected: e.infos.filter((i) => this.o.st.shown[fam(i)]).map((i) => i.id), colorOf: (s) => SLOT_COLORS[th][s],
-      onCompare: (key, ids) => this.o.compare(key, ids), onLook: () => this.o.reload(), onMore: () => this.o.addRuns(), onClose: () => { this.close = null; } });
+      onCompare: (key, ids) => this.o.compare(key, ids), onLook: () => this.o.reload(), onMore: () => this.o.addRuns(this.others.onScreen()), onClose: () => { this.close = null; } });
   }
 
   renderList() {

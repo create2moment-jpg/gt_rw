@@ -72,7 +72,7 @@ def places(root: str, base: str) -> Places:
     own = r / FACTS
     if not (own / "store.json").is_file():
         for x in _entries(r):
-            if x.name == FACTS or x.name.startswith("."):
+            if x.name == FACTS or x.name.startswith((".", "_")):  # _trash, _compare: made by the workbench
                 continue
             there = str((read_json(x / "link.json").get("base") or {}).get("path") or "")
             if there:

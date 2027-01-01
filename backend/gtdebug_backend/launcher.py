@@ -895,7 +895,7 @@ class Launcher:
         """A results folder that was copied from another computer joins the nights (``added_results.py``)."""
         if not folder.strip():
             raise BadRequest("choose the folder of the results")
-        return {"added": AR.add(self._added_path(), B.expand_user_path(folder.strip(), self.ws), self._fact_stores(self._night_rows()))}
+        return {"added": AR.add(self._added_path(), B.expand_user_path(folder.strip(), self.ws))}
 
     def night_forget(self, item: str) -> dict[str, Any]:
         """Takes an added folder off the list; its files stay."""
@@ -914,32 +914,60 @@ class Launcher:
             own = str(facts.get("folder") or "")
             folder = own or commands_data().written_store("overnight", facts)
             why = self._night_refusal(folder, live, facts) if self._results_of(facts) else "it has no results folder of its own: delete it by hand"
-            no = "it is running" if own and _real(own) in live else NC.refusal(own, str(facts.get("folder_base") or ""))
-            out[str(r["name"])] = {**NR.summary(folder, facts), "shared": not self._results_of(facts), "can_delete": not why, "why": why,
-                                   "compare": {"facts": "" if no else NC.facts_id(own), "why": no}}
+            sums = NR.summary(folder, facts)
+            no = "it is running" if folder and _real(folder) in live else NC.refusal(folder)
+            ids = [] if no else [x["id"] for x in NC.night_runs(folder, self._names_of(facts, sums))]
+            judged = NC.Facts("", "") if no else NC.facts_of(folder, self._fact_stores([r, *rows]), ids)
+            out[str(r["name"])] = {**sums, "shared": not self._results_of(facts), "can_delete": not why, "why": why,
+                                   "compare": {"facts": judged.version if judged.base else "", "why": no}}
         added = AR.rows(self._added_path(), self._fact_stores(rows), {os.path.normcase(_real(x["folder"])) for x in out.values() if x["folder"]})
         if recording:
-            for x in (*out.values(), *added.values()):
-                runs = [] if x["compare"]["why"] else NC.runs_of(Path(x["folder"]))
+            facts_by_run = {str(r["name"]): r["facts"] for r in rows}
+            for name, x in (*out.items(), *added.items()):
+                runs = [] if x["compare"]["why"] else NC.night_runs(x["folder"], self._names_of(facts_by_run.get(name, {}), x))
                 x.update(has=any(recording in r["recordings"] for r in runs), runs=[r["id"] for r in runs])
-        opened = setting_text("sensor_state.results_folder").strip()
-        return {"nights": out, "added": added, "open_facts": NC.facts_id(opened) if opened else ""}   # the results on screen were judged with these
+        opened = self._open_results()
+        judged = NC.facts_of(opened, self._fact_stores(rows)) if opened and os.path.isdir(opened) else NC.Facts("", "")
+        return {"nights": out, "added": added, "open": {"folder": opened, "facts": judged.version if judged.base else ""}}
 
-    def night_compare(self, run: str, beside: str = "") -> dict[str, Any]:
-        """The results of this night, copied beside those of other nights (``night_compare.py``). beside: another night, when they are in several places."""
-        place = str(self._night_facts(beside).get("folder") or "") if beside else ""
+    @staticmethod
+    def _open_results() -> str:
+        """The store whose results are on screen: the results folder of the settings, else the store that holds the scene facts too."""
+        return setting_text("sensor_state.results_folder").strip() or setting_text("sensor_state.store_folder").strip()
+
+    @staticmethod
+    def _names_of(facts: dict[str, str], summary: dict[str, Any]) -> set[str]:
+        """How a night called its model runs in the store: what its state says, and the name typed in the form."""
+        return {*summary["models"], *(n for n in (str(facts.get("run") or ""),) if n)}
+
+    def _night_place(self, run: str) -> tuple[str, set[str]]:
+        """(results folder, names of its model runs) of a night, an added folder, or ``open:<run id>``, a model on screen that is of neither; refused while it is running."""
+        if run.startswith("open:"):
+            folder = self._open_results()
+            if run[5:] not in {r["id"] for r in (NC.runs_of(Path(folder)) if folder else [])}:
+                raise NotFound("this model is not in the results that are open")
+            return folder, {run[5:]}
         if run.startswith(AR.PREFIX):
             folder = AR.load(self._added_path()).get(run, "")
             if not folder:
                 raise NotFound("this folder is not on the list")
-            return NC.collect(folder, AR.base_of(folder, self._fact_stores(self._night_rows())), beside=place, named=False)
+            return folder, self._names_of({}, NR.summary(folder))
         facts = next((r["facts"] for r in self._night_rows() if str(r["name"]) == run), None)
         if facts is None:
             raise NotFound(f"no overnight run {run!r}")
-        folder = str(facts.get("folder") or "")
+        folder = str(facts.get("folder") or "") or commands_data().written_store("overnight", facts)
         if folder and _real(folder) in self._live_nights():
             raise BadRequest("This night cannot be compared: it is running")
-        return NC.collect(folder, str(facts.get("folder_base") or ""), beside=place)
+        return folder, self._names_of(facts, NR.summary(folder, facts))
+
+    def night_compare(self, run: str, beside: str = "") -> dict[str, Any]:
+        """The results of this night, copied beside those of other nights (``night_compare.py``). beside: the night they are compared with, whose scene
+        facts judge them all."""
+        folder, names = self._night_place(run)
+        target, its_names = self._night_place(beside) if beside and beside != run else (folder, names)
+        rows = self._night_rows()
+        known = NC.Facts("", "") if NC.refusal(target) else NC.facts_of(target, self._fact_stores([*(r for r in rows if str(r["name"]) == beside), *rows]), [x["id"] for x in NC.night_runs(target, its_names)])
+        return NC.collect(folder, names, target, known)
 
     def night_trash(self, run: str, dry_run: bool = True) -> dict[str, Any]:
         folder = self._night_folder(run)

@@ -55,6 +55,9 @@ tick the ones to see together, and the player draws them on the same recording a
 **Also computed for this sequence**, below the list of models: your other runs that have the sequence on screen. **+ Add** draws one beside the models shown now. The first time its results are copied into one folder
 with the others, which takes a few minutes for a large night.
 
+What is ticked in the list stays drawn when you add a run; an unticked model is offered below again. Older nights that hold the scene facts and the results in one folder can be added too.
+A run that was judged with other scene facts is matched with the labels of the first ticked run first (CPU only, once); its own folder is not changed.
+
 **A night that ran on another computer:** copy its whole results folder (named by date and time) to this one, then **+ Add other runs …**, **Add a results folder …**, and choose it, or a folder that holds
 several. It is only read, can be anywhere, and stays on the list until you click ✕, which deletes no file. It must have been judged with the same scene facts; if this computer does not have them, copy that folder too.
 

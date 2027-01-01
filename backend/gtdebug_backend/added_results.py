@@ -49,26 +49,26 @@ def _save(path: str, folders: Iterable[str]) -> None:
     atomic_write_bytes(path, json.dumps({"version": 1, "folders": list(folders)}, indent=1, ensure_ascii=False).encode("utf-8"))
 
 
+def _is_results(folder: Path) -> bool:
+    """A results folder, or an older store with the results and the scene facts in one."""
+    return LK.is_linked(folder) or ((folder / "store.json").is_file() and (folder / "runs").is_dir())
+
+
 def _results(folder: str) -> list[str]:
     """The folder itself, or the results folders right below it: someone may choose the folder that all nights were copied into."""
-    if LK.is_linked(Path(folder)):
+    if _is_results(Path(folder)):
         return [folder]
     found = []
     with os.scandir(folder) as it:
         for n, e in enumerate(it):
             if n >= SCAN_MAX:
                 break
-            if not e.name.startswith(("_", ".")) and e.is_dir(follow_symlinks=False) and LK.is_linked(Path(e.path)):
+            if not e.name.startswith(("_", ".")) and e.is_dir(follow_symlinks=False) and _is_results(Path(e.path)):
                 found.append(e.path)
     return sorted(found)
 
 
-def base_of(folder: str, bases: Iterable[str]) -> str:
-    """The scene facts on this computer that the folder was judged with; "" = they are not here."""
-    return next((b for b in bases if b and LK.belongs(Path(folder), Path(b))), "")
-
-
-def add(path: str, folder: str, bases: list[str]) -> list[str]:
+def add(path: str, folder: str) -> list[str]:
     """Remember a folder. -> the ids of the results in it; a folder that cannot be used is refused with what to do."""
     folder = os.path.realpath(folder)
     if not os.path.isdir(folder):
@@ -78,14 +78,12 @@ def add(path: str, folder: str, bases: list[str]) -> list[str]:
     except OSError as e:
         raise BadRequest(f"The folder {folder} cannot be read: {e.strerror or e}") from None
     if not found:
-        raise BadRequest("This is no results folder: it has no link.json. Choose the folder of one night (named by date and time), or the folder that holds several of them. "
+        raise BadRequest("This is no results folder: there is no store.json with runs in it. Choose the folder of one night (named by date and time), or the folder that holds several of them. "
                          "Copy the whole folder of the night, not only a part of it.")
-    bad = {f: why for f in found if (why := NC.refusal(f, base_of(f, bases), named=False))}
+    bad = {f: why for f in found if (why := NC.refusal(f))}
     good = [f for f in found if f not in bad]
     if not good:
-        why = next(iter(bad.values()))
-        fix = " These results were judged with scene facts that this computer does not have: copy the scene facts folder too and choose it in the Sensor state settings of the player." if "scene facts are not" in why else ""
-        raise BadRequest(f"This folder cannot be added: {why}.{fix}")
+        raise BadRequest(f"This folder cannot be added: {next(iter(bad.values()))}.")
     with _lock:
         have = load(path)
         new = {**have, **{_id(f): f for f in good}}
@@ -110,15 +108,14 @@ def rows(path: str, bases: list[str], taken: set[str]) -> dict[str, dict[str, An
     for item, folder in load(path).items():
         if os.path.normcase(folder) in taken:
             continue
-        base = base_of(folder, bases)
-        why = NC.refusal(folder, base, named=False)
-        runs = [] if why else NC.runs_of(Path(folder))
+        why, sums = NC.refusal(folder), NR.summary(folder)
+        runs = [] if why else NC.night_runs(folder, sums["models"])
+        facts = NC.Facts("", "") if why else NC.facts_of(folder, bases, [r["id"] for r in runs])
         created = [t for r in runs if (t := _seconds(r["created_utc"])) is not None]
         names = list(dict.fromkeys(r["config"] or r["name"] for r in runs))
-        sums = NR.summary(folder)
         out[item] = {**sums, "evaluated": sums["evaluated"] if sums["evaluated"] is not None else max((len(r["recordings"]) for r in runs), default=None),
                      "title": ", ".join(n for n in names if n) or os.path.basename(folder), "started": max(created, default=None),
-                     "base": base, "can_delete": False, "why": "it was added by hand", "compare": {"facts": "" if why else NC.facts_id(folder), "why": why}}
+                     "can_delete": False, "why": "it was added by hand", "compare": {"facts": facts.version if facts.base else "", "why": why}}
     return out
 
 

@@ -38,23 +38,42 @@ export function allRows(nights, got, trashed = []) {
 
 /**
  * For the recording on screen: the rows that have it and are not in the list of models yet, and the names of those that are drawn now.
- * @param {Row[]} rows @param {Record<string, any>} infos with `has` and `runs` (GET launcher/nights?recording=) @param {string} facts the scene facts of the open results, '' = not known
- * @param {{listed: string[], shown: string[], together?: string[]}} now run ids; together: names of the rows that were put together last @returns {{rows: Row[], open: string[]}}
+ * @param {Row[]} rows @param {Record<string, any>} infos with `has` and `runs` (GET launcher/nights?recording=)
+ * @param {{listed: string[], shown: string[], together?: string[]}} now run ids; together: names of the rows that were put together last @returns {{rows: Row[], open: string[], alone: string[]}} alone: shown runs that are of none of the rows
  */
-export function otherRows(rows, infos, facts, now) {
+export function otherRows(rows, infos, now) {
   const runs = (/** @type {Row} */ r) => /** @type {string[]} */ ((infos[r.name] && infos[r.name].runs) || []);
   const open = rows.filter((r) => runs(r).some((i) => now.shown.includes(i))).map((r) => r.name);
   const more = rows.filter((r) => infos[r.name] && infos[r.name].has && !runs(r).every((i) => now.listed.includes(i)));
+  const alone = now.shown.filter((i) => i && !rows.some((r) => !r.why && runs(r).includes(i)));
   const beside = (/** @type {Row} */ r) => open.length > 0 && (now.together || []).includes(r.name);             // it is in the open folder and still not listed
-  return { open, rows: more.map((r) => (r.why ? r : facts && r.group !== facts ? { ...r, why: 'it was judged with other scene facts' } : beside(r) ? { ...r, why: 'the same checkpoint with the same settings is in the list above' } : r)) };
+  return { open, alone, rows: more.map((r) => (!r.why && beside(r) ? { ...r, why: 'the same checkpoint with the same settings is in the list above' } : r)) };
 }
 
 /** Why this row cannot be ticked now; '' = it can (a ticked one can always be taken off). @param {Row} row @param {Row[]} ticked */
 export function blocked(row, ticked) {
   if (row.why) return row.why;
   if (ticked.includes(row)) return '';
-  if (ticked.length && ticked[0].group !== row.group) return 'it was judged with other scene facts';
   return ticked.length >= MAX_NIGHTS ? `at most ${MAX_NIGHTS} nights` : '';
+}
+
+/**
+ * Rows for the models on screen that belong to no night and no added folder: whatever is added, what is on screen stays.
+ * @param {{run_id: string, name: string}[]} models @param {any} got GET launcher/nights @returns {Row[]}
+ */
+export function screenRows(models, got) {
+  const open = (got && got.open) || {};
+  return models.map((m) => ({ name: `open:${m.run_id}`, title: m.name, when: 'on screen', facts: String(open.folder || '').split(/[\\/]/).pop() || '', group: String(open.facts || ''), why: '',
+    night: /** @type {any} */ ({ name: `open:${m.run_id}`, started: 0, config: m.name, rehearsal: false, run: null, use: null }) }));
+}
+
+/** The night whose scene facts judge all that are ticked: the first ticked one that has them here, null = none has. @param {Row[]} ticked in the order they were ticked @returns {Row | null} */
+export const judgeOf = (ticked) => ticked.find((r) => r.group) || null;
+
+/** What happens to a row with other scene facts than the rest, '' = nothing. @param {Row} row @param {Row[]} ticked */
+export function rematchLine(row, ticked) {
+  const judge = judgeOf(ticked);
+  return judge && !row.why && row.group !== judge.group ? 'is matched with the labels of the others first (CPU only)' : '';
 }
 
 /** The night whose results folder is open. @param {Row[]} rows @param {Record<string, any> | null} infos @param {string} folder the setting @returns {string[]} */
