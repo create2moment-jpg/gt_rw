@@ -61,6 +61,21 @@ export function injectResultLayersStyles() {
 .rl-row.off .rl-name span, .rl-row.off .rl-limit-value, .rl-row.gone .rl-name span { color: var(--text-dim); }
 .rl-row.off .rl-swatch, .rl-row.gone .rl-swatch { opacity: .45; }
 .rl-note { color: var(--text-dim); padding: 8px 0 2px; line-height: 1.45; }
+.rl-tracks { margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--border); }
+.rl-track-title { color: var(--text-dim); font-size: var(--fs-xs); }
+.rl-track { margin-top: 6px; }
+.rl-track-say { line-height: 1.4; }
+.rl-track-say b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-track-say.none { color: var(--text-dim); }
+.rl-track-bar { position: relative; display: flex; gap: 1px; height: 12px; margin-top: 4px; border-radius: 4px; overflow: hidden; background: var(--bg-3, rgba(128, 128, 128, .18)); }
+.rl-track-part { flex: 1 1 0; min-width: 2px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.rl-track-part.track { background: var(--rl); }
+.rl-track-part.far { background: repeating-linear-gradient(90deg, var(--rl) 0 2px, transparent 2px 4px); }
+.rl-track-part.odd { opacity: .5; }
+.rl-track-part.new { box-shadow: inset 0 0 0 1.5px var(--rl); }
+.rl-track-part.gap { background: repeating-linear-gradient(135deg, transparent 0 3px, var(--text-faint) 3px 4px); }
+.rl-track-part:hover, .rl-track-part:focus-visible { filter: brightness(1.25); outline: 1px solid var(--text); outline-offset: -1px; }
+.rl-track-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
 .rl-more { width: 100%; margin-top: 8px; }
 .rl-edit { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px 21px; }
 .rl-edit .input { width: 100%; box-sizing: border-box; }

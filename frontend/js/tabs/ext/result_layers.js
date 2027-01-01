@@ -110,6 +110,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     recording: () => key,
     compare: (k, ids) => { wanted = ids; stale = true; if (k === key) load(true); else ss.openRecording(k); },
     reload: () => { stale = true; load(true); },
+    jump: (l) => { if (set) goToLabel(l); },
     addRuns: async () => { (await import('./compare_nights.js')).addRunsToPlayer(ctx, key); },
   });
 
@@ -310,6 +311,14 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     return true;
   }
 
+  /** Go to the frame of a label and select its object there. @param {number} l */
+  function goToLabel(l) {
+    const s = /** @type {import('./result_layers_logic.js').LayerSet} */ (set);
+    cluster = null;
+    if (s.labels.frame[l] !== at()) ctx.store.set({ selectedGt: null, selectedTrack: null });
+    ss.seekFrame(s.frames[s.labels.frame[l]].frame_key, s.labels.objectKey[l]);
+  }
+
   /** @param {number} frame @param {number} c */
   function choose(frame, c) {
     cluster = { frame, cluster: c };
@@ -352,7 +361,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (next < 0) { ctx.bus.emit('toast', { kind: 'info', message: dir > 0 ? 'This was the last difference of the recording.' : 'This was the first difference of the recording.' }); return; }
     event = next;
     const e = dis.events[next];
-    if (e.kind === 'label') { cluster = null; if (e.frame !== f) ctx.store.set({ selectedGt: null, selectedTrack: null }); ss.seekFrame(set.frames[e.frame].frame_key, set.labels.objectKey[e.ref]); } else {
+    if (e.kind === 'label') goToLabel(e.ref); else {
       choose(e.frame, e.ref);
       ss.seekFrame(set.frames[e.frame].frame_key);
       const m = pairFacts(set, /** @type {any} */ (ev), e.frame, { cluster: e.ref }).members[0], v = bev.bounds();

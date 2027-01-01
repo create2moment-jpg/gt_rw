@@ -9,6 +9,7 @@ import { segmented } from '../../components/ui.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { BOX, LABEL, bitsOf, clusterFacts, classesOf, labelFreeSummary, limitFor, modelBeside, notJudgedWords, pairFacts, popcount, rangeWords, sequenceCounts } from './result_layers_logic.js';
 import { DASHES, NEUTRAL, SLOT_COLORS, drawCloseup, gtInk } from './result_layers_draw.js';
+import { trackSection } from './result_layers_tracks.js';
 import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
 
 const ROLES = [['', 'no role'], ['online', 'online'], ['offline', 'offline'], ['reference', 'reference']];
@@ -35,7 +36,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, /** @type {s
 export class LayersPanel {
   /**
    * @param {{st: any, color: (i: number) => string, line: (i: number) => string, base: string, env: () => PanelEnv, show: (k: string, on: boolean) => void, solo: (k: string) => void,
-   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void, addRuns: () => void}} o
+   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void, addRuns: () => void, jump: (label: number) => void}} o
    */
   constructor(o) {
     this.o = o;
@@ -271,11 +272,13 @@ export class LayersPanel {
     const named = isLabel ? undefined : facts.members.find((m) => shown.includes(m.layer) && ev.layers[m.layer].otherOf[m.box] >= 0);
     const wrong = named ? `. It stands on a ${g.cls[ev.layers[named.layer].otherOf[named.box]]}: detected, wrong class` : '';
     const next = !wrong && nearest < 20 ? nearest <= set.distance ? `. A label of this class is ${nearest.toFixed(1)} m away, but it already has another box: one box counts per label` : `. The nearest label of this class is ${nearest.toFixed(1)} m away, over the ${set.distance} m a box may be off` : !wrong && box && box.falses && !free ? '. No label of this class is near' : '';
+    const tracks = isLabel ? trackSection({ set, ev, label: sel.ref, layers: shown, color, jump: (l) => this.o.jump(l) }) : null;
     this.card.replaceChildren(
       h('div', { class: 'rl-card-title' }, h('b', null, box && !free && box.falses ? `False box, ${cls}` : cls), h('span', null, `${Math.hypot(near[0], near[1]).toFixed(0)} m away`)),
       h('div', { class: 'rl-card-lead' }, lead, box && box.hits && !free ? `. ${plural(box.hits, 'model')} found the label next to it` : box && box.shared ? '. Worth a look at the label' : '', wrong, next),
       this.closeup,
       h('table', { class: 'rl-table rl-facts' }, h('thead', null, h('tr', null, h('th', null, ''), h('th', null, 'score'), isLabel ? h('th', { title: 'Distance of the centre to the label, on the ground' }, 'off by') : null, isLabel ? h('th', { title: 'Heading against the label' }, 'turned') : null)), h('tbody', null, rows)),
+      ...(tracks ? [tracks] : []),
       ...(pairs.length ? [h('div', { class: 'rl-between' }, h('span', null, 'Between the models'), pairs.map((p) => h('div', null, lineSwatch(color(p.a), line(p.a)), lineSwatch(color(p.b), line(p.b)),
         h('b', null, `${p.dist.toFixed(2)} m`), h('b', null, `${Math.abs(p.dyaw * RAD).toFixed(0)}°`))))] : []));
     const pal = palette(), near2 = /** @type {any[]} */ ([]);

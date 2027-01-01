@@ -166,9 +166,10 @@ Send each report to Claude. The result goes into this page, and the fix gets its
 
 ### D19 The lidar scan is not from the frame time
 - **State:** open
-- **Why:** up to 50 ms are accepted. At 30 m/s of our own speed that is 1.5 m, if the points are not corrected to the frame time.
-- **Basis:** the window is read in code; the correction is not verified. 0 and 4 ms in the sample.
+- **Why:** up to 50 ms are accepted. At 30 m/s of our own speed that is 1.5 m, if the points are not corrected to the frame time. In a turn everything far away is off, also parked cars: at 40 degrees per second, 50 ms turn the scene by 2 degrees, 0.9 m at 25 m. Labels beside the points cost the model hits it deserves: a miss and a false box at once.
+- **Basis:** the window is read in code; the correction is not verified. 0 and 4 ms in the sample. Seen by the owner on 2027-01-01 in one sequence of the test data: in a sharp turn the lidar points of parked cars lie inside the boxes of the model and beside the labels, by more with distance, and a car 25 m behind was counted as missed for one frame with its box next to it; after the turn they fit again. One look at a picture, cause open.
 - **Check:** [DC-5](../dataset_checks/DC-5_basic_counts.md)
+- **Also look at:** the error of parked cars against our turning speed, over all sequences of a night (no tool yet). A straight line through zero is a time error, and its slope is the time.
 - **If true:** a smaller window, or correct the points.
 
 ## Model and training

@@ -67,7 +67,11 @@ boxes are in the store but not connected with the labels (**Prepare** does that)
 object opens its card: a close-up from above, score, distance and heading error of every model, and the distance between the models. *Score from* is the
 limit of one model; it changes only what counts, the pairs stay as the store matched them. **This sequence** counts on common ground (frames and labels
 that every shown model covers) and says what was left out; an offline model is marked, because it sees more than an online one. A recording without
-labels has *agree* and *differ*, never found or missed. **Choose** lists the recordings with the models computed for them, **Add results** imports a saver folder.
+labels has *agree* and *differ*, never found or missed.
+**Same track or new detection**, in the card of a labelled object: for every shown model, whether its box still belongs to the track it had before. The bar is the whole time the object is
+labelled; another shade is another track, a striped part is the same track with its box too far from the label to count, an empty part has no box, a frame around a part is a box without a track yet. Click a part to go there. A model keeps the number of a
+track while the same memory query follows the object, so a new number means the old track was lost and the object was detected afresh.
+ **Choose** lists the recordings with the models computed for them, **Add results** imports a saver folder.
 Under the name of a model stand its config and checkpoint, the range it was judged in and its number of classes (point at it for their names). The name is the
 one of its latest run, unless you typed one. **Colours**: every model gets its own, and the first row, *Ground truth*, has one too. Click **⋯** to change either; the
 colour of the ground truth holds in every view (setting `appearance.gt_color`). Green is not given by itself, as the ego lane is green.
