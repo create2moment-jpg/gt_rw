@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Result layers, the column beside the player: the models of the recording (look, role, shown, solo, score limit), their scores on this sequence and
+ * Result layers, the column beside the player: one table with a line per model (shown or not, its scores on this sequence; the rest opens with "⋯") and
  * the card of the selected object. Elements only; the state and what follows from it belong to result_layers.js.
  */
 import { h } from '../../core/util.js';
@@ -9,6 +9,7 @@ import { segmented } from '../../components/ui.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { BOX, LABEL, bitsOf, clusterFacts, classesOf, labelFreeSummary, limitFor, modelBeside, notJudgedWords, pairFacts, popcount, rangeWords, sequenceCounts } from './result_layers_logic.js';
 import { DASHES, NEUTRAL, SLOT_COLORS, drawCloseup, gtInk } from './result_layers_draw.js';
+import { shortNames } from './result_layers_filter.js';
 import { createOtherRuns } from './other_runs.js';
 import { trackSection } from './result_layers_tracks.js';
 import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
@@ -22,7 +23,8 @@ export const CLUSTER_WORDS = { hit: 'found the label', false: 'false box', box: 
 const CLUSTER_PIPS = /** @type {Record<string, string>} */ ({ hit: 'full', false: 'full', low: 'half', out: 'none', none: 'empty', range: 'none', gap: 'none' });
 const GT_ROW = 'gt';
 const fam = (/** @type {any} */ i) => i.family || i.id;
-const GONE = 'not evaluated here', NBSP = '\u00a0';        // never empty: the row keeps its elements when the text comes and goes
+const GONE = 'not evaluated here';
+const NAME_MAX = 24, PAIRS_MAX = 3;         // characters of a name in the table; from more models on the card leaves out every pair of models
 const RAD = 180 / Math.PI;
 const num = (/** @type {number | null} */ v) => (v === null ? '–' : v.toFixed(2));
 const plural = (/** @type {number} */ n, /** @type {string} */ one, /** @type {string} */ many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -50,7 +52,9 @@ export class LayersPanel {
     this.table = h('div', { class: 'rl-table-host' });
     this.closeup = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'rl-closeup', role: 'img', 'aria-label': 'The boxes of the models and the label from above' }));
     this.card = h('div', { class: 'rl-card', hidden: true });
-    this.root = h('div', { class: 'rl-panel', hidden: true }, h('section', null, this.head, this.list, this.note, this.others.el, this.more), this.card, h('section', null, this.table));
+    this.root = h('div', { class: 'rl-panel', hidden: true }, h('section', null, this.head, this.list, this.table, this.note, this.others.el, this.more), this.card);
+    /** the cells of every model as counted last: result id -> three numbers, and the rest in words @type {Map<string, {cells: string[], more: string}>} */ this.scores = new Map();
+    this.why = false;                       // whether the notes about the numbers are open
     /** what the card and the table show now @type {any[]} */ this.cardNow = [];
     /** @type {any[]} */ this.tableNow = [];
     /** run family whose details are open */
@@ -103,34 +107,33 @@ export class LayersPanel {
       onCompare: (key, ids) => this.o.compare(key, ids), onLook: () => this.o.reload(), onMore: () => this.o.addRuns(this.others.onScreen()), onClose: () => { this.close = null; } });
   }
 
+  /** The line over the numbers. @param {boolean} free without labels */
+  columns(free) {
+    const cols = free ? [['boxes', 'Boxes from the score limit on'], ['agreed', 'Every shown model has a box there'], ['alone', 'Only this model has a box there']]
+      : [['F1', 'Precision and recall in one number'], ['missed', 'Labels without a box: not detected, or the score is too low'], ['false', 'Boxes with no object there. Boxes of the wrong class on an object are counted apart (⋯)']];
+    return h('div', { class: 'rl-line rl-cols' }, h('span', { class: 'rl-cols-name' }, ''), cols.map(([text, title]) => h('span', { class: 'rl-n', title }, text)), h('span', null, ''));
+  }
+
+  /** The limit when it was moved: a changed score must not be a surprise. @param {string} k @param {number} v */
+  limitTag(k, v) { return this.o.st.limits[k] === undefined ? '' : `≥ ${v.toFixed(2)}`; }
+
   renderList() {
-    const { st, color } = this.o, e = this.o.env();
-    const rows = e.infos.map((i) => {
-      const k = fam(i), ly = e.set ? e.set.layers.find((l) => l.id === i.id) : undefined;
-      const c = ly ? color(ly.index) : 'var(--text-faint)', on = !!st.shown[k] && !!ly;
-      const now = ly && e.ev ? e.ev.limits[ly.index] : 0, perClass = typeof now !== 'number', limit = limitFor(now, ''), title = i.title || i.name, gone = !!ly && e.frame >= 0 && !ly.evaluated[e.frame];
-      const val = h('output', { class: 'rl-limit-value' }, perClass ? 'per class' : limit.toFixed(2));
-      const range = /** @type {HTMLInputElement} */ (h('input', { type: 'range', min: String(i.score_floor), max: '0.95', step: '0.01', value: String(limit), disabled: !ly, 'aria-label': `Score limit of ${title}`,
-        style: `--rl:${c}`, title: `Boxes under this score do not count. The run stored boxes from ${i.score_floor} on. Double-click: back to the ${typeof i.release_score === 'object' ? 'limits per class' : 'limit'} the run was matched with.`,
-        oninput: () => { val.textContent = Number(range.value).toFixed(2); this.o.limit(k, Number(range.value)); },
-        ondblclick: () => { delete st.limits[k]; this.o.show(k, !!st.shown[k]); } }));
+    const { st, color } = this.o, e = this.o.env(), titles = e.infos.map((i) => i.title || i.name), short = shortNames(titles, NAME_MAX);
+    const rows = e.infos.map((i, n) => {
+      const k = fam(i), ly = e.set ? e.set.layers.find((l) => l.id === i.id) : undefined, open = this.editing === k, title = titles[n];
+      const c = ly ? color(ly.index) : 'var(--text-faint)', on = !!st.shown[k] && !!ly, got = on && this.scores.get(i.id);
+      const now = ly && e.ev ? e.ev.limits[ly.index] : 0, limit = limitFor(now, ''), gone = !!ly && e.frame >= 0 && !ly.evaluated[e.frame];
       return h('div', { class: `rl-row${gone ? ' gone' : ''}${on ? '' : ' off'}${st.solo === k ? ' solo' : ''}`, dataset: { id: i.id } },
-        h('div', { class: 'rl-row-top' },
+        h('div', { class: 'rl-line' },
           h('label', { class: 'rl-name', title: this.metaText(i) }, h('input', { type: 'checkbox', checked: on, disabled: !ly, 'aria-label': `Show ${title}`, onchange: (/** @type {Event} */ x) => this.o.show(k, /** @type {HTMLInputElement} */ (x.target).checked) }),
-            lineSwatch(c, i.draw || i.line), h('span', null, title)),
-          i.role ? h('span', { class: `rl-role ${i.role}` }, i.role) : null,
-          h('span', { class: 'spacer' }),
-          h('button', { class: `btn btn-sm rl-solo${st.solo === k ? ' active' : ''}`, type: 'button', disabled: !ly, 'aria-pressed': String(st.solo === k), title: 'Only this model, with all its boxes', onclick: () => this.o.solo(k) }, 'Solo'),
-          h('button', { class: 'btn btn-icon', type: 'button', title: 'Name, colour, line and role; what is known about the model', 'aria-label': `Details of ${title}`, 'aria-expanded': String(this.editing === k), onclick: () => { this.editing = this.editing === k ? '' : k; this.renderList(); } }, '⋯')),
-        modelBeside(i) ? h('div', { class: 'rl-row-config', title: 'The config and the checkpoint this model was evaluated with' }, modelBeside(i)) : null,
-        rangeWords(i) || classesOf(i).length ? h('div', { class: 'rl-row-config', title: `Judged within: ${rangeWords(i) || 'not recorded'}\nClasses: ${classesOf(i).join(', ') || 'not recorded'}` },
-          [rangeWords(i), classesOf(i).length ? plural(classesOf(i).length, 'class', 'classes') : ''].filter(Boolean).join(' · ')) : null,
-        ly ? h('div', { class: 'rl-row-limit' }, h('span', null, 'score from'), range, val, h('span', { class: 'rl-here' }, gone ? GONE : NBSP), i.synthetic ? h('span', { class: 'rl-synthetic', title: 'Made from the labels with known noise, not by a model' }, 'synthetic') : null)
-          : h('div', { class: 'rl-row-limit' }, e.set ? `not matched within ${st.distance} m` : ''),
-        ly && i.release_score && typeof i.release_score === 'object' ? h('div', { class: 'rl-row-limit', title: 'The run was matched with a limit per class. Moving the slider sets one limit for all of them.' }, `${perClass ? '' : 'one limit for all; matched with '}${Object.entries(i.release_score).map(([c, v]) => `${c} ${v}`).join(', ')}, others ${i.release_base}`) : null,
-        this.editing === k ? this.editor(i) : null);
+            h('span', { class: 'rl-no' }, String(n + 1)), lineSwatch(c, i.draw || i.line), h('b', null, h('bdi', null, short[n])), h('small', { class: 'rl-tag' }, e.set && !ly ? `not at ${st.distance} m` : ly && typeof now === 'number' ? this.limitTag(k, limit) : ''),
+            h('i', { class: 'rl-pip none rl-gone', hidden: !gone, title: GONE, role: 'img', 'aria-label': GONE })),
+          [0, 1, 2].map((x) => h('span', { class: 'rl-n', dataset: { cell: String(x) } }, got ? got.cells[x] : '–')),
+          h('button', { class: 'btn btn-icon', type: 'button', title: 'Score limit, more numbers, range, name, colour and what is known about the model', 'aria-label': `Details of ${title}`, 'aria-expanded': String(open), onclick: () => { this.editing = this.editing === k ? '' : k; this.renderList(); } }, '⋯')),
+        open ? this.details(i, ly, { limit, perClass: typeof now !== 'number', color: c, more: got ? got.more : '' }) : null);
     });
     if (e.set && !e.set.labelFree) rows.unshift(this.gtRow());
+    if (rows.length) rows.unshift(this.columns(!!e.set && e.set.labelFree));
     patchRegion(this.list, rows, `${gtInk(this.theme())}|${this.o.gtShown()}|${e.infos.map((i) => i.id)}|${!!e.set}|${e.set ? e.set.layers.map((l) => l.id) : ''}|${this.editing}|${e.infos.map((i) => [i.title, i.slot, i.line, i.role])}`);
     const more = e.all.length - e.infos.length, notes = [more > 0 ? `${plural(more, 'more model')} of this recording ${more === 1 ? 'is' : 'are'} not listed: at most 8 are shown at once. Use Choose to pick others.` : '',
       e.absent > 0 ? `${plural(e.absent, 'chosen model')} ${e.absent === 1 ? 'is' : 'are'} not available on this recording.` : ''];
@@ -142,19 +145,42 @@ export class LayersPanel {
     this.renderFrame();
   }
 
+  /**
+   * What opens below the line of a model: score limit, the other numbers, range and checkpoint, then name and look.
+   * @param {any} i @param {any} ly undefined: not matched at this distance @param {{limit: number, perClass: boolean, color: string, more: string}} v
+   */
+  details(i, ly, v) {
+    const { st } = this.o, k = fam(i), title = i.title || i.name, val = h('output', { class: 'rl-limit-value' }, v.perClass ? 'per class' : v.limit.toFixed(2));
+    const range = /** @type {HTMLInputElement} */ (h('input', { type: 'range', min: String(i.score_floor), max: '0.95', step: '0.01', value: String(v.limit), disabled: !ly, 'aria-label': `Score limit of ${title}`,
+      style: `--rl:${v.color}`, title: `Boxes under this score do not count. The run stored boxes from ${i.score_floor} on. Double-click: back to the ${typeof i.release_score === 'object' ? 'limits per class' : 'limit'} the run was matched with.`,
+      oninput: () => { const x = Number(range.value), tag = range.closest('.rl-row')?.querySelector('.rl-tag'); val.textContent = x.toFixed(2); this.o.limit(k, x); if (tag) tag.textContent = this.limitTag(k, x); },
+      ondblclick: () => { delete st.limits[k]; this.o.show(k, !!st.shown[k]); } }));
+    const area = [rangeWords(i), classesOf(i).length ? plural(classesOf(i).length, 'class', 'classes') : ''].filter(Boolean).join(' · ');
+    return h('div', { class: 'rl-details' }, h('b', { class: 'rl-full' }, title),
+      h('div', { class: 'rl-row-limit' }, h('span', null, 'score from'), range, val, h('span', { class: 'spacer' }), h('button', { class: `btn btn-sm${st.solo === k ? ' active' : ''}`, type: 'button', disabled: !ly, 'aria-pressed': String(st.solo === k), title: 'Only this model, with all its boxes', onclick: () => this.o.solo(k) }, 'Solo')),
+      ly && i.release_score && typeof i.release_score === 'object' ? h('div', { class: 'rl-row-config', title: 'The run was matched with a limit per class. Moving the slider sets one limit for all of them.' }, `${v.perClass ? '' : 'one limit for all; matched with '}${Object.entries(i.release_score).map(([x, n]) => `${x} ${n}`).join(', ')}, others ${i.release_base}`) : null,
+      h('div', { class: 'rl-row-config', dataset: { cell: 'more' } }, v.more),
+      modelBeside(i) ? h('div', { class: 'rl-row-config', title: 'The config and the checkpoint this model was evaluated with' }, modelBeside(i)) : null,
+      area ? h('div', { class: 'rl-row-config', title: `Judged within: ${rangeWords(i) || 'not recorded'}\nClasses: ${classesOf(i).join(', ') || 'not recorded'}` }, area) : null,
+      i.synthetic ? h('div', { class: 'rl-row-config' }, 'synthetic: made from the labels with known noise, not by a model') : null,
+      this.editor(i));
+  }
+
   /** What changes with every frame: whether a model evaluated it, and the card. */
   renderFrame() {
     const e = this.o.env();
     for (const ly of e.set ? e.set.layers : []) {
-      const row = /** @type {HTMLElement | null} */ (this.list.querySelector(`[data-id="${CSS.escape(ly.id)}"]`)), here = row && row.querySelector('.rl-here');
-      if (!row || !here) continue;
+      const row = this.rowOf(ly.id), mark = /** @type {HTMLElement | null} */ (row && row.querySelector('.rl-gone'));
+      if (!row || !mark) continue;
       const gone = e.frame >= 0 && !ly.evaluated[e.frame];
       row.classList.toggle('gone', gone);
-      const say = gone ? GONE : NBSP;
-      if (here.textContent !== say) here.textContent = say;
+      mark.hidden = !gone;
     }
     this.renderCard();
   }
+
+  /** @param {string} id */
+  rowOf(id) { return /** @type {HTMLElement | null} */ (this.list.querySelector(`[data-id="${CSS.escape(id)}"]`)); }
 
   /** @param {any} i */
   metaText(i) {
@@ -174,10 +200,10 @@ export class LayersPanel {
   gtRow() {
     const th = this.theme(), on = this.o.gtShown(), open = this.editing === GT_ROW, used = (/** @type {number} */ s) => this.o.env().infos.filter((i) => i.slot === s).map((i) => i.title || i.name).join(', ');
     return h('div', { class: `rl-row${on ? '' : ' off'}`, dataset: { id: GT_ROW } },
-      h('div', { class: 'rl-row-top' },
+      h('div', { class: 'rl-line' },
         h('label', { class: 'rl-name', title: 'The labelled boxes' }, h('input', { type: 'checkbox', checked: on, 'aria-label': 'Show GT', onchange: (/** @type {Event} */ x) => this.o.showGt(/** @type {HTMLInputElement} */ (x.target).checked) }),
-          lineSwatch(gtInk(th), 'solid'), h('span', null, 'GT (labels)')),
-        h('span', { class: 'spacer' }),
+          h('span', { class: 'rl-no' }, ''), lineSwatch(gtInk(th), 'solid'), h('b', null, h('bdi', null, 'GT (labels)'))),
+        h('span', { class: 'rl-n' }, ''), h('span', { class: 'rl-n' }, ''), h('span', { class: 'rl-n' }, ''),
         h('button', { class: 'btn btn-icon', type: 'button', title: 'Colour of the labels', 'aria-label': 'Colour of the labels', 'aria-expanded': String(open), onclick: () => { this.editing = open ? '' : GT_ROW; this.renderList(); } }, '⋯')),
       open ? h('div', { class: 'rl-edit' }, this.dots(GT_COLORS.map((name, n) => ({ color: n ? SLOT_COLORS[th][n - 1] : NEUTRAL[th], label: n ? `Colour ${n}` : 'Automatic', on: n ? gtColor(th) === SLOT_COLORS[th][n - 1] : !gtColor(th),
         taken: n ? used(n - 1) : '', pick: () => this.o.gtLook(name) })))) : null);
@@ -203,43 +229,51 @@ export class LayersPanel {
   }
 
   // ------------------------------------------------------------------ scores of the sequence
+  /** The numbers into the lines of the models, without drawing the lines again: a slider can be on its way. */
+  fillScores() {
+    for (const i of this.o.env().infos) {
+      const row = this.rowOf(i.id), got = this.scores.get(i.id);
+      if (!row) continue;
+      row.querySelectorAll('[data-cell]').forEach((x) => { const at = /** @type {HTMLElement} */ (x).dataset.cell || '', text = !got ? (at === 'more' ? '' : '–') : at === 'more' ? got.more : got.cells[Number(at)]; if (x.textContent !== text) x.textContent = text; });
+    }
+  }
+
   renderTable() {
-    const { st, color, line } = this.o, e = this.o.env(), theme = document.documentElement.dataset.theme;
-    const now = [e.set, e.ev, e.mask, st.scope, theme, e.infos.map((i) => [i.title, i.slot, i.draw, i.role]).join()];
+    const { st } = this.o, e = this.o.env(), theme = document.documentElement.dataset.theme;
+    const now = [e.set, e.ev, e.mask, st.scope, theme, this.why, e.infos.map((i) => [i.title, i.slot, i.draw, i.role]).join()];
     if (now.every((v, i) => v === this.tableNow[i])) return;                 // counting goes through every box of the recording
     this.tableNow = now;
-    if (!e.set || !e.ev || !e.mask) { this.table.replaceChildren(); delete this.table.dataset.sig; return; }
+    this.scores = new Map();
+    if (!e.set || !e.ev || !e.mask) { this.table.replaceChildren(); delete this.table.dataset.sig; this.fillScores(); return; }
     const set = e.set, layers = set.layers;
-    const who = (/** @type {number} */ i) => h('th', { scope: 'row' }, lineSwatch(color(i), line(i)), h('span', { title: layers[i].name }, layers[i].name));
-    const grid = (/** @type {[string, string][]} */ cols, /** @type {Node[]} */ rows) => h('table', { class: 'rl-table' }, h('thead', null, h('tr', null, h('th', null, ''), cols.map(([t, title]) => h('th', { title }, t)))), h('tbody', null, rows));
     if (set.labelFree) {
-      const s = labelFreeSummary(set, e.ev, e.mask);
-      patchRegion(this.table, [h('div', { class: 'rl-head' }, h('b', null, 'This sequence')), grid([['boxes', 'Boxes from the score limit on'], ['agree', 'Every model has a box there'], ['partly', 'Some of the models have a box there'], ['alone', 'Only this model has a box there']],
-        s.perLayer.map((r) => h('tr', null, who(r.layer), [r.boxes, r.agree, r.partial, r.single].map((v) => h('td', null, String(v)))))),
-      h('p', { class: 'rl-ground' }, 'This recording has no labels: the models can agree or differ, but nobody knows which one is right.')], `free|${s.perLayer.length}`);
+      for (const r of labelFreeSummary(set, e.ev, e.mask).perLayer) this.scores.set(layers[r.layer].id, { cells: [r.boxes, r.agree, r.single].map(String), more: `${r.partial} where some of the models have a box` });
+      this.fillScores();
+      patchRegion(this.table, [h('p', { class: 'rl-ground' }, 'This recording has no labels: the models can agree or differ, but nobody knows which one is right.')], 'free');
       return;
     }
     const several = popcount(e.mask) > 1, scope = several ? st.scope : 'own';
-    const got = sequenceCounts(set, e.ev.limits, e.mask, scope, e.ev);
+    const got = sequenceCounts(set, e.ev.limits, e.mask, scope, e.ev), g = got.ground;
+    for (const r of got.rows) this.scores.set(layers[r.layer].id, { cells: [num(r.f1), String(r.fn - r.wrongClass), String(r.falseBoxes - r.wrongClass)],
+      more: `precision ${num(r.precision)} · recall ${num(r.recall)} · wrong class ${r.wrongClass}${several ? ` · only this one found ${r.onlyHit}` : ''}` });
+    this.fillScores();
     /** @type {string[]} */
     const lines = [];
-    const g = got.ground;
     if (g) {
       const gone = g.left.byLayer.filter((b) => b.notEvaluated || b.unsupported || b.falseBoxes).map((b) => `${layers[b.layer].name} ${[b.notEvaluated ? `did not evaluate ${plural(b.notEvaluated, 'frame')}` : '', b.unsupported ? `does not cover ${plural(b.unsupported, 'label')}` : '', b.falseBoxes ? `has ${plural(b.falseBoxes, 'false box', 'false boxes')} where another model cannot have any` : ''].filter(Boolean).join(' and ')}`);
-      lines.push(`Judged alike: ${g.left.framesTotal - g.left.frames} of ${plural(g.left.framesTotal, 'frame')}, ${g.left.labelsTotal - g.left.labels} of ${plural(g.left.labelsTotal, 'label')}.${gone.length ? ` Left out: ${gone.join('; ')}.` : ''}`);
+      if (gone.length) lines.push(`Left out: ${gone.join('; ')}.`);
       if (g.raised.length) lines.push(`Counted from score ${num(g.floor)} for ${g.raised.map((i) => layers[i].name).join(', ')}: another model stored nothing lower. The views use the limit above.`);
     } else if (several) lines.push('Each model on the frames and labels it covers: the numbers have different bases.');
     const out = got.rows.filter((r) => r.outside);
     if (out.length) lines.push(`Out of range, neither found nor missed: ${out.map((r) => `${layers[r.layer].name} ${plural(r.outside, 'label')}`).join(', ')}.`);
     const off = got.rows.filter((r) => layers[r.layer].info.role === 'offline');
-    if (off.length && off.length < got.rows.length) lines.push('* Offline model: it sees more than an online one, so this is not like for like.');
+    const unlike = off.length && off.length < got.rows.length ? `Offline, so not like for like: ${off.map((r) => layers[r.layer].name).join(', ')}.` : '';
+    const base = g ? `${g.left.labelsTotal - g.left.labels} of ${plural(g.left.labelsTotal, 'label')}, ${g.left.framesTotal - g.left.frames} of ${plural(g.left.framesTotal, 'frame')} counted` : several ? 'every model on its own labels' : '';
     patchRegion(this.table, [
-      h('div', { class: 'rl-head' }, h('b', null, 'This sequence'), h('span', { class: 'spacer' }), several ? segmented([{ value: 'common', label: 'Common', title: 'Only the frames, the range and the classes every shown model covers' }, { value: 'own', label: 'Own', title: 'Every model on what it covers itself' }], scope, (v) => this.o.scope(/** @type {any} */ (v)), 'Which frames and labels count') : null),
-      grid([['P', 'Precision: how many of its boxes are right'], ['R', 'Recall: how many labels it found'], ['F1', 'Precision and recall in one number'], ['missed', 'Labels without a box: not detected, or the score is too low'], ['class', 'Labels with a box of the wrong class on them: detected, but named wrong. For P and R they count as not found and as a false box'], ['false', 'Boxes with no object there. Boxes of the wrong class on an object are counted under class'], ...(several ? /** @type {[string, string][]} */ ([['only', 'Labels only this model found']]) : [])],
-        got.rows.map((r) => { const row = h('tr', null, who(r.layer), [num(r.precision), num(r.recall), num(r.f1), String(r.fn - r.wrongClass), String(r.wrongClass), String(r.falseBoxes - r.wrongClass), ...(several ? [String(r.onlyHit)] : [])].map((v) => h('td', null, v)));
-          if (layers[r.layer].info.role === 'offline' && lines.some((l) => l.startsWith('*'))) /** @type {HTMLElement} */ (row.firstChild).append(' *');
-          return row; })),
-      ...lines.map((l) => h('p', { class: 'rl-ground' }, l))], `${several}|${got.rows.length}|${lines.length}`);
+      several ? h('div', { class: 'rl-base' }, h('span', null, base), h('span', { class: 'spacer' }), segmented([{ value: 'common', label: 'Common', title: 'Only the frames, the range and the classes every shown model covers. One model with a short range leaves fewer labels for all' }, { value: 'own', label: 'Own', title: 'Every model on what it covers itself' }], scope, (v) => this.o.scope(/** @type {any} */ (v)), 'Which frames and labels count')) : null,
+      unlike ? h('p', { class: 'rl-ground' }, unlike) : null,
+      lines.length ? h('button', { class: 'rl-link', type: 'button', 'aria-expanded': String(this.why), onclick: () => { this.why = !this.why; this.renderTable(); } }, this.why ? 'Hide what was left out' : 'What was left out?') : null,
+      ...(this.why ? lines : []).map((l) => h('p', { class: 'rl-ground' }, l))].filter((x) => !!x), `${several}|${!!unlike}|${this.why}|${lines.length}`);
   }
 
   // ------------------------------------------------------------------ the selected object
@@ -266,7 +300,7 @@ export class LayersPanel {
       return h('tr', null, h('th', { scope: 'row' }, h('i', { class: `rl-pip ${pip}`, style: `--rl:${color(i)}`, 'aria-hidden': 'true' }), h('span', { title: set.layers[i].name }, set.layers[i].name), h('small', null, word)),
         h('td', null, m ? m.score.toFixed(2) : '–'), isLabel ? h('td', null, far || '–') : null, isLabel ? h('td', null, turn || '–') : null);
     });
-    const pairs = facts.pairs.filter((p) => shown.includes(p.a) && shown.includes(p.b));
+    const pairs = shown.length > PAIRS_MAX ? [] : facts.pairs.filter((p) => shown.includes(p.a) && shown.includes(p.b));
     const left = shown.length - judged.length;
     const lead = !box ? !judged.length ? 'no shown model could judge it' : `${count === judged.length ? 'found by every shown model' : count ? `found by ${count} of ${judged.length}` : 'found by none'}${left ? `, ${left} could not judge it` : ''}`
       : free ? `${count} of ${shown.length} models have a box here` : count > 1 ? `${count} models put a box here, without a label` : count ? 'a box without a label' : 'no box counts as false here with these score limits';

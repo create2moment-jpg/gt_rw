@@ -88,7 +88,7 @@ It is a layer panel inside the existing Sensor player, not a new tab.
 - **Channels.** Model = hue (Okabe-Ito slots, fixed per model) plus line style (solid, dashed, dotted, dash-dot), so hue is never the only cue. Status = shape: hit plain, false with a corner cross and hatch, below limit thin and faint. Label = neutral grey or white, thicker, with pips. Facts colouring ("colour boxes by") keeps owning the label colour.
 - **Layer list.** Per row: visibility, solo, score limit slider (floor = stored lowest score), name, role, line swatch, "not evaluated here".
 - **Difference mode.** Hides everything all layers agree on.
-- **Who has the object.** Tick boxes for the combinations of label and models (`result_layers_combos.js`); they replace the differences for the views, the steps and the strip while any is ticked.
+- **Only the objects that fit** (`result_layers_filter.js`). One wish per model and one for the label (has, has not, any) plus the groups found by all / some / none; linear in the number of models. They replace the differences for the views, the steps and the strip. Design: `docs/improvement_plans/topics/designs/UI-1_compare_many_models.md`.
 - **Timeline.** One strip per model (hit / miss / false density, gaps where not evaluated) plus one disagreement strip; click to seek.
 - **Score table beside the player.** Rows are models. Columns are P, R, F1 and FP for this sequence (counted from stored results) and for the split (metrics route), with the common-ground note. Clicking a number opens that list.
 - **Side by side.** An alternative for exactly two layers, reusing the camera layout; no N-grid.

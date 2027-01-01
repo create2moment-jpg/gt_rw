@@ -14,6 +14,7 @@ export const STRIP_GAP = 4;
 /**
  * @typedef {object} StripRow
  * @property {string} name
+ * @property {string} [no] the number of the model in the list, kept when the name is cut
  * @property {string} color                 model colour (slot) of the layer, used for the label swatch
  * @property {string} [line]                'solid' | 'dashed' | 'dotted' | 'dashdot', the swatch uses the same dash
  * @property {ArrayLike<number>} evaluated  per frame, 0 = gap
@@ -89,7 +90,8 @@ export function drawStrip(canvas, data, opts = {}) {
     c.stroke();
     c.setLineDash([]);
     c.fillStyle = pal.textDim;
-    c.fillText(clip(c, r.name, STRIP_LABEL_W - 20), 18, y + STRIP_ROW_H / 2);
+    const no = r.no ? `${r.no} ` : '';
+    c.fillText(no + clip(c, r.name, STRIP_LABEL_W - 20 - c.measureText(no).width, true), 18, y + STRIP_ROW_H / 2);
     for (let i = 0; i < n; i++) {
       if (!r.evaluated[i]) { c.fillStyle = withAlpha(pal.textDim, 0.35); c.fillRect(x(i), y + STRIP_ROW_H / 2 - 0.5, cw, 1); continue; }   // gap: not evaluated, never a miss
       const h = r.hit[i], m = r.miss[i], f = r.fals[i], o = r.other ? r.other[i] : 0, tot = h + m + o + f;
@@ -121,12 +123,12 @@ export function drawStrip(canvas, data, opts = {}) {
   if (hover >= 0 && hover < n && hover !== now) { c.fillStyle = withAlpha(pal.hover, 0.08); c.fillRect(x(hover), 0, cw, H); }
 }
 
-/** @param {CanvasRenderingContext2D} c @param {string} s @param {number} w @returns {string} text cut with an ellipsis to fit w px */
-function clip(c, s, w) {
+/** @param {CanvasRenderingContext2D} c @param {string} s @param {number} w @param {boolean} [front] cut the front: the end is what differs @returns {string} text cut with an ellipsis to fit w px */
+function clip(c, s, w, front = false) {
   if (c.measureText(s).width <= w) return s;
   let t = s;
-  while (t.length > 1 && c.measureText(`${t}…`).width > w) t = t.slice(0, -1);
-  return `${t}…`;
+  while (t.length > 1 && c.measureText(`${t}…`).width > w) t = front ? t.slice(1) : t.slice(0, -1);
+  return front ? `…${t}` : `${t}…`;
 }
 
 /**

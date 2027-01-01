@@ -35,11 +35,15 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      models with each other, or a single model with the labels; the list beside the count shows and steps through one kind only. In the table *missed*,
      *class* and *false* are kept apart. P, R and F1 do not change: a wrong class still is one label not found and one false box. A box with the wrong class
      goes before "score too low" here; the Scorecard names the low score first, so its "wrong class" count can be smaller.
-   - **Only objects of** (boxes above the views): one box for GT and one for each ticked model. Ticked = it has the object, empty = it does not; all ticked is
-     the overlap, GT alone is what every model missed, a model alone is its own false boxes. No box ticked, or **All objects**, shows everything. The views, the step arrows, `n` and
-     the blue row of the strip follow. The list beside the views, **Who has the object?**, shows every combination that occurs with the number of objects, and
-     the objects that match (a click goes there); its rows can be ticked too, several at once.
-     Not found = no box, a score under the limit, or the wrong class (own row). Rows where a model cannot judge (out of range, not evaluated) are folded.
+   - **Models table** (beside the views): one line per model with its number, F1, missed and false. The tick box only shows or hides its boxes. **⋯** opens the
+     rest: score limit, Solo, precision, recall, wrong class, range, checkpoint, name, colour. A limit that was moved is written behind the name (`≥ 0.45`).
+     Long names lose their front, never their end. Up to 8 models; rank more candidates on the Scorecard first.
+   - **Only objects of** (boxes above the views): one for GT and one per shown model, from 4 models on with their number only. Tick = it has the object,
+     **not** = it does not (no box, a score under the limit, or the wrong class), neither = it does not matter. GT and A ticked, B on "not" = A found it, B did
+     not; all ticked = the overlap; GT on "not" = false boxes. A model that cannot judge an object (out of range, not evaluated) matters only when it has a
+     tick or a "not". **All objects** or **Clear** ends it.
+   - **Labelled objects found** by all / by some / by none of the shown models, counted in every frame; click a number to see only these. The objects are listed
+     below it, a click goes there. The views, the step arrows, `n` and the blue row of the strip follow.
    - **Bicycles, motorbikes, trucks and buses of an older import:** they counted as wrong class. The note under the models has the button that corrects it,
      without the GPU (also on the Scorecard); the old result stays in the store.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.

@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * "Also computed for this sequence", below the list of models in the Sensor Player: the other nights, rehearsals and added folders that have the recording
+ * "n more of your runs have this sequence", below the list of models (one line, opened on a click) in the Sensor Player: the other nights, rehearsals and added folders that have the recording
  * on screen, each with a button that draws it beside the models shown now. The list of models itself holds only the results folder that is open.
  * The rows are calculated in compare_nights_logic.js, "+ Add" goes through the dialog of compare_nights.js.
  */
@@ -16,7 +16,7 @@ import { allRows, otherRows } from './compare_nights_logic.js';
  */
 export function createOtherRuns(o) {
   const api = o.api || new LauncherApi(o.base || ''), el = h('div', { class: 'rl-others', hidden: true });
-  let asked = '', gone = false;
+  let asked = '', gone = false, open = false;
   /** @type {{rows: import('./compare_nights_logic.js').Row[], infos: Record<string, any>} | null} */ let have = null;
   /** @type {{listed: string[], shown: string[]}} run ids */ let now = { listed: [], shown: [] };
   /** @type {Map<string, string>} run id -> name */ let names = new Map();
@@ -28,10 +28,10 @@ export function createOtherRuns(o) {
   function draw() {
     const w = state(), { rows } = w;
     el.hidden = !have || !have.rows.length;
-    patchRegion(el, [h('div', { class: 'rl-others-head' }, rows.length ? 'Also computed for this sequence' : 'None of your other runs has this sequence'),
-      ...rows.map((r) => h('div', { class: 'rl-other' }, h('div', null, h('b', null, r.title), h('small', null, r.why ? `Not possible here: ${r.why}` : [r.when, r.facts].filter(Boolean).join(' · '))),
+    patchRegion(el, [rows.length ? h('button', { class: 'rl-others-head', type: 'button', 'aria-expanded': String(open), onclick: () => { open = !open; draw(); } }, `${rows.length} more of your runs ${rows.length === 1 ? 'has' : 'have'} this sequence`) : h('div', { class: 'rl-others-head' }, 'None of your other runs has this sequence'),
+      ...(open ? rows : []).map((r) => h('div', { class: 'rl-other' }, h('div', null, h('b', null, r.title), h('small', null, r.why ? `Not possible here: ${r.why}` : [r.when, r.facts].filter(Boolean).join(' · '))),
         h('button', { class: 'btn btn-sm', type: 'button', disabled: !!r.why, 'aria-label': `Add ${r.title}, ${r.when}`, title: 'Draw this run beside the models shown now', onclick: () => o.add(screen(w, r.name)) }, '+ Add')))],
-    JSON.stringify([rows.map((r) => [r.name, r.title, r.when, r.facts, r.why]), w.open, w.alone]));
+    JSON.stringify([open, rows.map((r) => [r.name, r.title, r.when, r.facts, r.why]), w.open, w.alone]));
   }
   return {
     el,

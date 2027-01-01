@@ -52,7 +52,7 @@ what happened:
 **Your other runs:** every night and rehearsal has a results folder of its own, and the player shows the one that is open. **+ Add other runs …** below the list of models (also in **Choose …**) lists them all:
 tick the ones to see together, and the player draws them on the same recording and frame, each in its colour. A run that cannot be ticked says why.
 
-**Also computed for this sequence**, below the list of models: your other runs that have the sequence on screen. **+ Add** draws one beside the models shown now. The first time its results are copied into one folder
+**n more of your runs have this sequence**, below the list of models (click to open): your other runs that have the sequence on screen. **+ Add** draws one beside the models shown now. The first time its results are copied into one folder
 with the others, which takes a few minutes for a large night.
 
 What is ticked in the list stays drawn when you add a run; an unticked model is offered below again. Older nights that hold the scene facts and the results in one folder can be added too.
@@ -75,19 +75,19 @@ boxes are in the store but not connected with the labels (**Prepare** does that)
 
 **Differences** (`d`) hides what the models agree on, `n` / `Shift n` goes to the next / previous difference, `Alt 1` ... `Alt 8` shows or hides a model. A click on an
 object opens its card, also when no model found it (a second click on it takes the lidar or radar point under the mouse): a close-up from above, score, distance and heading error of every model, and the distance between the models. *Score from* is the
-limit of one model; it changes only what counts, the pairs stay as the store matched them. **This sequence** counts on common ground (frames and labels
+limit of one model; it changes only what counts, the pairs stay as the store matched them. The **Models** table counts on common ground (frames and labels
 that every shown model covers) and says what was left out; an offline model is marked, because it sees more than an online one. A recording without
 labels has *agree* and *differ*, never found or missed.
 **Same track or new detection**, in the card of a labelled object: for every shown model, whether its box still belongs to the track it had before. The bar is the whole time the object is
 labelled; another shade is another track, a striped part is the same track with its box too far from the label to count, an empty part has no box, a frame around a part is a box without a track yet. Click a part to go there. A model keeps the number of a
 track while the same memory query follows the object, so a new number means the old track was lost and the object was detected afresh.
  **Choose** lists the recordings with the models computed for them, **Add results** imports a saver folder.
-Under the name of a model stand its config and checkpoint, the range it was judged in and its number of classes (point at it for their names). The name is the
+**⋯** of a model shows its config and checkpoint, the range it was judged in and its number of classes (point at it for their names). The name is the
 one of its latest run, unless you typed one. **Colours**: every model gets its own, and the first row, *Ground truth*, has one too. Click **⋯** to change either; the
 colour of the ground truth holds in every view (setting `appearance.gt_color`). Green is not given by itself, as the ego lane is green.
 **Range** draws the area each ticked model is judged in, in its colour: what lies outside is neither found nor missed, and the card of an object says why it was not
 judged (range, ignore area or unknown class). **Out of range** puts a tag under such an object, with a dot in the colour of each model that is not judged there; click it to hide the
-tags. **This sequence** counts them per model. **Point counts** writes the lidar (L) and radar (R) points inside every labelled box. **Brightness** lifts the grey points.
+tags. *What was left out?* under the table counts them per model. **Point counts** writes the lidar (L) and radar (R) points inside every labelled box. **Brightness** lifts the grey points.
 
 ## The original dataset as a run
 Nothing is converted or copied. `original.<split>` is a read-only run with the manifest, frames, point tensors and images of a bundle, made on

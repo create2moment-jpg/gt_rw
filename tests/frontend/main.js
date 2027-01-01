@@ -94,7 +94,7 @@ SUITES.push('./test_chart_lifecycle_tabs.js');
 SUITES.push('./test_chart_lifecycle_ext.js');
 SUITES.push('./test_result_layers.js');
 SUITES.push('./test_result_layers_tracks.js');
-SUITES.push('./test_result_layers_combos.js');
+SUITES.push('./test_result_layers_filter.js');
 SUITES.push('./test_result_layers_picker.js');
 SUITES.push('./test_result_layers_import.js');
 SUITES.push('./test_storage_results.js');

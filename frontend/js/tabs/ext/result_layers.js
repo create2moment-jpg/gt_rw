@@ -19,7 +19,7 @@ import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
 import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, notJudgedWords, onlyWhy, pairFacts, popcount, rangeOutline, rangeWords, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks, gtInk } from './result_layers_draw.js';
-import { combosOf, createCombos, boxKeys, boxesOf, eventOf, onlyOf, pickCombos } from './result_layers_combos.js';
+import { createFound, eventOf, objectsOf, onlyOf, pickObjects, shortNames, wantWords } from './result_layers_filter.js';
 import { createSubclassFix, isSubclass } from './subclass_fix.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
@@ -40,7 +40,7 @@ class LayersApi extends SensorStateApi {
 export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }) {
   injectResultLayersStyles();
   /** kept while the page lives; results by their run family, which stays when a run grows or the recording changes (the model key is only for the look)
-   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own', gt?: boolean, pred?: boolean, why?: import('./result_layers_logic.js').Why | '', picks?: string[]}}  gt, pred: false = not drawn; picks: the ticked combinations (result_layers_combos.js) */
+   * @type {{on: boolean, shown: Record<string, boolean>, limits: Record<string, number>, diff: boolean, solo: string, distance: number, scope: 'common' | 'own', gt?: boolean, pred?: boolean, why?: import('./result_layers_logic.js').Why | '', want?: Record<string, 'has' | 'not'>, wantGt?: 'has' | 'not', group?: import('./result_layers_filter.js').Group}}  gt, pred: false = not drawn; want (by family), wantGt, group: only these objects (result_layers_filter.js) */
   const st = (ts.resultLayers = ts.resultLayers ?? { on: false, shown: {}, limits: {}, diff: false, solo: '', distance: 2, scope: 'common' });
   const api = new LayersApi(ctx.client.base || '');
   const life = new AbortController();
@@ -61,7 +61,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   let dis = null;                                                // the differences of the chosen kind (st.why)
   /** @type {import('./result_layers_logic.js').Disagreements | null} */
   let everything = null;
-  /** who has which object, under the limits and for the models of `of` @type {{of: string, ev: any, combos: import('./result_layers_combos.js').Combos, picks: string, picked: import('./result_layers_combos.js').Picked} | null} */
+  /** who has which object, under the limits and for the models of `of` @type {{of: number, ev: any, objects: import('./result_layers_filter.js').Objects, by: string, picked: import('./result_layers_filter.js').Picked | null} | null} */
   let found = null;
   /** @type {any} */
   let strip = null;
@@ -92,7 +92,15 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   const at = () => { const p = ss.place(); return p && p.frameKey !== null ? frameAt.get(p.frameKey) ?? -1 : -1; };
   const mask = () => (set ? maskOf(set.layers.filter((l) => st.shown[famOf(l.info)]).map((l) => l.index)) : 0);
   const solo = () => (set ? set.layers.findIndex((l) => famOf(l.info) === st.solo) : -1);
-  const picks = () => st.picks || [];
+  /** The wishes that count now: those of the shown models; the label has none in a recording without labels. @returns {import('./result_layers_filter.js').Want} */
+  const wishes = () => ({ gt: set && !set.labelFree ? st.wantGt : undefined, layers: set ? bitsOf(mask()).map((i) => (st.want || {})[famOf(/** @type {any} */ (set).layers[i].info)]) : [] });
+  const group = () => (set && !set.labelFree && st.group) || '';
+  const filtering = () => { const w = wishes(); return !!(w.gt || group() || w.layers.some(Boolean)); };
+  const clearFilter = () => { st.want = {}; st.wantGt = undefined; st.group = ''; };
+  /** A filter takes the place of the differences and of Solo; wishes and groups replace each other. @param {() => void} set2 */
+  const filterBy = (set2) => { set2(); st.diff = false; st.solo = ''; st.why = ''; changed(); };
+  /** @param {string | null} k family, null = the label @param {'has' | 'not'} w the same again takes it back */
+  const wish = (k, w) => filterBy(() => { st.group = ''; if (k === null) st.wantGt = st.wantGt === w ? undefined : w; else { const all2 = { ...st.want }; if (all2[k] === w) delete all2[k]; else all2[k] = w; st.want = all2; } });
   const mode = () => (solo() >= 0 ? 'solo' : st.diff ? 'diff' : 'normal');
 
   // ------------------------------------------------------------------ elements
@@ -108,7 +116,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     st, color, line: lineOf, base: ctx.client.base || '',
     env: () => ({ infos, all, absent, set, ev, mask: mask(), frame: at(), solo: solo(), state, message, sel: selection(), rec, labelBox }),
     show: (k, on) => { st.shown[k] = on; if (!on && st.solo === k) st.solo = ''; changed(); },
-    solo: (k) => { st.solo = st.solo === k ? '' : k; if (st.solo) st.picks = []; changed(); },
+    solo: (k) => { st.solo = st.solo === k ? '' : k; if (st.solo) clearFilter(); changed(); },
     limit: (k, v) => { st.limits[k] = v; judge(); },
     look: (models) => keepLook(models),
     gtShown: () => st.gt !== false,
@@ -123,10 +131,9 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     addRuns: async (o) => { (await import('./compare_nights.js')).addRunsToPlayer(ctx, key, { frame: frameNow(), ...o }); },
   });
 
-  const combos = createCombos({ color, ink: () => gtInk(theme()),
-    pick: (keys) => { st.picks = keys; if (keys.length) { st.diff = false; st.solo = ''; st.why = ''; } changed(); },
-    go: (n) => { const f = tally(); if (f) goTo(eventOf(f.picked, f.picked.objects[n], at())); } });
-  panel.root.insertBefore(combos.el, panel.card);
+  const list = createFound({ clear: () => { clearFilter(); changed(); }, group: (g) => filterBy(() => { const on = st.group === g; clearFilter(); st.group = on ? '' : g; }),
+    go: (n) => { const f = tally(); if (f && f.picked) goTo(eventOf(f.picked, f.picked.objects[n], at())); } });
+  panel.root.insertBefore(list.el, panel.card);
   const fix = createSubclassFix({ api: new SensorStateApi(ctx.client.base || ''), signal: life.signal, done: () => { stale = true; load(true); } });
   panel.note.after(fix.el);
 
@@ -240,19 +247,17 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   /** Who has which object under the limits of now, counted once per limit and choice of models. */
   function tally() {
     if (!set || !ev) return null;
-    const of = bitsOf(mask()).map((i) => famOf(/** @type {any} */ (set).layers[i].info)).join('|');
-    if (picks().length && !picks().every((k) => k.split('|').slice(1).map((x) => x.slice(0, x.lastIndexOf('='))).join('|') === of)) st.picks = [];      // other models are shown: the ticks were about those before
-    const now = picks().join('\n');
-    if (found && found.ev === ev && found.of === of && found.picks === now) return found;
-    const all2 = found && found.ev === ev && found.of === of ? found.combos : combosOf(set, ev, mask(), famOf);
-    return (found = { of, ev, combos: all2, picks: now, picked: pickCombos(all2, picks()) });
+    const of = mask(), want = wishes(), by = JSON.stringify([want.gt || '', want.layers.map((w) => w || ''), group()]);
+    if (found && found.ev === ev && found.of === of && found.by === by) return found;
+    const objects = found && found.ev === ev && found.of === of ? found.objects : objectsOf(set, ev, of);
+    return (found = { of, ev, objects, by, picked: filtering() ? pickObjects(objects, want, group()) : null });
   }
-  const renderCombos = () => { const f = tally(); combos.render({ set, combos: f && f.combos, picks: picks(), picked: f && f.picked, event, look: `${looks}|${theme()}|${gtInk(theme())}` }); };
+  const renderFound = () => { const f = tally(); list.render({ free: !!set && set.labelFree, objects: f && f.objects, group: group(), picked: f && f.picked, event }); };
   /** What the steps go through: the differences under the limits of now, or the ticked objects. */
   function compare() {
     const f = tally();
     everything = disagreements(/** @type {any} */ (set), /** @type {any} */ (ev), mask());
-    if (f && picks().length) return (dis = f.picked);
+    if (f && f.picked) return (dis = f.picked);
     if (st.why && !everything.events.some((e) => e.why === st.why)) st.why = '';       // none of this kind here: the choice would hide everything
     return (dis = onlyWhy(everything, st.why || ''));
   }
@@ -262,11 +267,11 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     dis = compare();
     event = keepEvent(before, event, dis);                        // the limit moved: the same difference, or none
     const sum = frameSummary(set, ev, mask(), dis);
-    const layers = set.layers;
-    strip = { nFrames: set.nFrames, disagree: sum.disagree, ...(picks().length ? { disagreeLabel: 'match' } : {}), rows: sum.rows.map((r) => ({ ...r, name: layers[r.layer].name, color: color(r.layer), line: lineOf(r.layer) })) };
+    const layers = set.layers, names = shortNames(sum.rows.map((r) => layers[r.layer].name), 24);
+    strip = { nFrames: set.nFrames, disagree: sum.disagree, ...(filtering() ? { disagreeLabel: 'match' } : {}), rows: sum.rows.map((r, n) => ({ ...r, name: names[n], no: String(infos.findIndex((i) => i.id === layers[r.layer].id) + 1), color: color(r.layer), line: lineOf(r.layer) })) };
     renderBar();
     renderStrip();
-    renderCombos();
+    renderFound();
     panel.renderTable();
     panel.renderCard();
   });
@@ -303,7 +308,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const f = at();
     if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
     const f2 = tally();
-    drawn = buildScene({ set, only: f2 && picks().length && mode() === 'normal' ? onlyOf(f2.picked, f) : null, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false, outside: st.outside !== false,
+    drawn = buildScene({ set, only: f2 && f2.picked && mode() === 'normal' ? onlyOf(f2.picked, f) : null, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false, outside: st.outside !== false,
       counts: (l) => (ss.counts().on ? ss.pointsOf(/** @type {any} */ (set).labels.objectKey[l]) : ''),
       dash: (i) => DASHES[lineOf(i)] });
     renderFrame();
@@ -399,8 +404,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   /** @param {1 | -1} dir */
   function step(dir) {
     if (set && ev && !dis) compare();                              // something was switched a moment ago and is not counted yet
-    const ticked = !!picks().length, one = ticked ? 'ticked object' : 'difference';
-    if (ticked && dis && !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: 'No ticked object in this recording.' }); return; }
+    const ticked = filtering(), one = ticked ? 'match' : 'difference';
+    if (ticked && dis && !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: 'No object of this recording fits the filter.' }); return; }
     if (!set || !dis || !dis.events.length) { ctx.bus.emit('toast', { kind: 'info', message: popcount(mask()) === 1 ? 'The model agrees with the labels everywhere in this recording.' : 'The shown models agree everywhere in this recording.' }); return; }
     const f = at(), here = event >= 0 && dis.events[event]?.frame === f;
     const next = here ? stepDisagreement(dis, f, dir, event) : stepDisagreement(dis, dir > 0 ? f - 1 : f + 1, dir);
@@ -421,7 +426,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       if (m && !(m.x > v.xmin && m.x < v.xmax && m.y > v.ymin && m.y < v.ymax)) bev.centerOn(m.x, m.y);
     }
     renderBar();
-    renderCombos();
+    renderFound();
   }
 
   /** @param {KeyboardEvent} e */
@@ -430,7 +435,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (!ready() || e.ctrlKey || e.metaKey || isTypingTarget(e.target) || e.defaultPrevented) return;
     const digit = e.altKey && /^Digit([1-8])$/.exec(e.code);
     if (digit) { const i = infos[Number(digit[1]) - 1]; if (!i) return; st.shown[famOf(i)] = !st.shown[famOf(i)]; changed(); } else if (e.altKey) return;
-    else if (e.key === 'd') { st.diff = !st.diff; st.picks = []; st.solo = ''; changed(); } else if (e.key === 'n' || e.key === 'N') step(e.shiftKey ? -1 : 1);
+    else if (e.key === 'd') { st.diff = !st.diff; clearFilter(); st.solo = ''; changed(); } else if (e.key === 'n' || e.key === 'N') step(e.shiftKey ? -1 : 1);
     else return;
     e.preventDefault();
   };
@@ -438,8 +443,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
 
   // ------------------------------------------------------------------ rendering
   /** Filtered and nothing in this frame: the views are empty then, and this says why and leads to the next match. */
-  const emptyHere = () => h('button', { class: 'rl-empty', type: 'button', hidden: !nothingHere(), title: 'No object of this frame fits the ticked boxes. Click to go to the next one that does (key n)', onclick: () => step(dis && dis.events.length && dis.events[dis.events.length - 1].frame < at() ? -1 : 1) }, 'none in this frame, go to one');
-  function nothingHere() { const f = at(); return !!picks().length && mode() === 'normal' && f >= 0 && !!dis && dis.events.length > 0 && !dis.perFrame[f]; }
+  const emptyHere = () => h('button', { class: 'rl-empty', type: 'button', hidden: !nothingHere(), title: 'No object of this frame fits the filter. Click to go to the next one that does (key n)', onclick: () => step(dis && dis.events.length && dis.events[dis.events.length - 1].frame < at() ? -1 : 1) }, 'none in this frame, go to one');
+  function nothingHere() { const f = at(); return filtering() && mode() === 'normal' && f >= 0 && !!dis && dis.events.length > 0 && !dis.perFrame[f]; }
   function tellEmpty() { const b = /** @type {HTMLElement | null} */ (bar.querySelector('.rl-empty')); if (b) b.hidden = !nothingHere(); }
   /** The bar over the views. Its elements stay (an open menu, the focus, a click on its way); only what differs is written. */
   function renderBar() {
@@ -452,17 +457,17 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const within = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Match distance', onchange: () => { st.distance = Number(within.value); load(true); } },
       known ? null : h('option', { value: String(st.distance), disabled: true }, `${st.distance} m (not matched)`), have.map((d) => h('option', { value: String(d) }, `${d} m`))));
     within.value = String(st.distance);
-    const ticked = m === 'normal' && !!picks().length, noun = ticked ? (n === 1 ? 'match' : 'matches') : 'difference';
+    const ticked = m === 'normal' && filtering(), noun = ticked ? (n === 1 ? 'match' : 'matches') : 'difference';
     const count = !set ? '' : n ? `${event >= 0 ? `${event + 1} of ` : ''}${n} ${ticked || n === 1 ? noun : 'differences'}` : ticked ? dis ? 'no match here' : '…' : 'no difference';
     const have2 = whyCounts(everything), KINDS = /** @type {[import('./result_layers_logic.js').Why, string][]} */ ([['missed', 'not detected'], ['class', 'wrong class'], ['false', 'false box']]);
-    // one box for GT and each shown model: ticked has the object, empty does not
-    const ids = set && ev ? bitsOf(mask()) : [], fams = ids.map((i) => famOf(/** @type {any} */ (set).layers[i].info)), boxes = boxesOf(fams, picks()), off = { gt: false, has: fams.map(() => false) };
-    const tick = (/** @type {number} */ n) => { const b = boxesOf(fams, picks()) || off; st.picks = boxKeys(fams, n < 0 ? !b.gt : b.gt, b.has.map((v, i) => (i === n ? !v : v))); if (st.picks.length) { st.diff = false; st.solo = ''; st.why = ''; } changed(); };
-    const who = (/** @type {number} */ n, /** @type {string} */ name, /** @type {string} */ c) => { const on = !!boxes && (n < 0 ? boxes.gt : boxes.has[n]);
-      return h('label', { class: `rl-who${on ? ' on' : ticked && boxes ? ' not' : ''}`, style: `--rl:${c}`, title: `Ticked: ${name} has the object. Empty while another box is ticked: ${name} does not have it` },
-        h('input', { type: 'checkbox', checked: on, 'aria-label': `Only objects of ${name}`, onchange: () => tick(n) }), h('span', null, name)); };
-    const words = !ticked ? 'all objects' : !boxes ? 'the rows ticked beside the views' : boxes.gt && boxes.has.every(Boolean) ? 'the overlap' : `${[boxes.gt && !free ? 'GT' : '', ...ids.map((i, n) => (boxes.has[n] ? /** @type {any} */ (set).layers[i].name : ''))].filter(Boolean).join(' and ')}, but not ${[!boxes.gt && !free ? 'GT' : '', ...ids.map((i, n) => (boxes.has[n] ? '' : /** @type {any} */ (set).layers[i].name))].filter(Boolean).join(', not ') || 'another'}`;
-    const only = !ids.length ? null : h('span', { class: 'rl-only', role: 'group', 'aria-label': 'Only objects of' }, h('span', { class: 'rl-hint' }, 'Only objects of'), free ? null : who(-1, 'GT', gtInk(theme())), ids.map((i, n) => who(n, /** @type {any} */ (set).layers[i].name, color(i))));
+    // a box for GT and each shown model: ticked = has the object, "not" = does not have it, neither = does not matter. From 4 models on only their numbers
+    const ids = set && ev ? bitsOf(mask()) : [], fams = ids.map((i) => famOf(/** @type {any} */ (set).layers[i].info)), want = wishes(), many = ids.length > 3;
+    const full = ids.map((i) => /** @type {any} */ (set).layers[i].name), short = shortNames(full, 20), nums = fams.map((k) => String(infos.findIndex((i) => famOf(i) === k) + 1));
+    const who = (/** @type {string | null} */ k, /** @type {import('./result_layers_filter.js').Wish} */ w, /** @type {string} */ num, /** @type {string} */ text, /** @type {string} */ name, /** @type {string} */ c) => h('span', { class: `rl-who ${w || ''}`, style: `--rl:${c}` },
+      h('button', { class: 'rl-who-has', type: 'button', 'aria-pressed': String(w === 'has'), 'aria-label': `Has the object: ${name}`, title: `${name}\nTick: only objects it has. Click again: it does not matter`, onclick: () => wish(k, 'has') }, h('i', { class: 'rl-tick', 'aria-hidden': 'true' }), num ? h('b', null, num) : null, text ? h('span', null, text) : null),
+      h('button', { class: 'rl-who-not', type: 'button', 'aria-pressed': String(w === 'not'), 'aria-label': `Does not have the object: ${name}`, title: `${name}\nOnly objects it does not have: no box, a score under the limit, or the wrong class. Click again: it does not matter`, onclick: () => wish(k, 'not') }, 'not'));
+    const words = wantWords(want, group(), many ? nums : short), wordsFull = wantWords(want, group(), full);
+    const only = !ids.length ? null : h('span', { class: 'rl-only', role: 'group', 'aria-label': 'Only objects of' }, h('span', { class: 'rl-hint' }, 'Only objects of'), free ? null : who(null, want.gt, '', 'GT', 'GT', gtInk(theme())), ids.map((i, n) => who(fams[n], want.layers[n], nums[n], many ? '' : short[n], full[n], color(i))));
     const kinds = free || ticked || !everything || !everything.events.length ? null : /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Kind of difference', title: 'Step through and show only this kind of difference',
       onchange: (/** @type {Event} */ x) => { st.why = /** @type {any} */ (/** @type {HTMLSelectElement} */ (x.target).value); event = -1; if (st.why) { st.diff = true; st.solo = ''; } changed(); } },
       h('option', { value: '' }, `all kinds (${everything.events.length})`), KINDS.map(([v, t]) => h('option', { value: v, disabled: !have2[v] }, `${t} (${have2[v]})`)),));
@@ -476,15 +481,15 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       h('div', { class: 'rl-which' },
       h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
         class: `seg-btn${(ticked ? 'ticked' : m) === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String((ticked ? 'ticked' : m) === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
-        onclick: () => { st.diff = v === 'diff'; st.picks = []; st.solo = ''; changed(); } }, t))),
+        onclick: () => { st.diff = v === 'diff'; clearFilter(); st.solo = ''; changed(); } }, t))),
       only,
-      ticked ? h('span', { class: 'rl-words', role: 'status', title: words }, words) : null,
+      ticked ? h('span', { class: 'rl-words', role: 'status', title: wordsFull }, words) : null,
       h('span', { class: 'spacer' }),
-      h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: `Previous ${ticked ? 'ticked object' : 'difference'} (Shift n)`, 'aria-label': `Previous ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(-1) }, '‹'),
+      h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: `Previous ${ticked ? 'match' : 'difference'} (Shift n)`, 'aria-label': `Previous ${ticked ? 'match' : 'difference'}`, onclick: () => step(-1) }, '‹'),
         h('span', { role: 'status' }, count),
         ticked ? emptyHere() : null,
         kinds,
-        h('button', { class: 'btn btn-icon', type: 'button', title: `Next ${ticked ? 'ticked object' : 'difference'} (key n)`, 'aria-label': `Next ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(1) }, '›'))),
+        h('button', { class: 'btn btn-icon', type: 'button', title: `Next ${ticked ? 'match' : 'difference'} (key n)`, 'aria-label': `Next ${ticked ? 'match' : 'difference'}`, onclick: () => step(1) }, '›'))),
       // how they are drawn
       h('div', { class: 'rl-how' },
       h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT boxes', 'The labelled boxes. Their colour: button Models, the row GT'), layer('pred', 'Model boxes', 'The boxes of the ticked models, in their colours'),
@@ -496,7 +501,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       h('label', { class: 'field', title: 'A box finds a label when its centre is nearer than this (on the ground, same class)' }, h('span', { class: 'rl-hint' }, 'match within'), within),
       h('span', { class: 'spacer' }),
       ss.back(),
-      h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')))].filter((x) => !!x), `${free}|${ticked}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}|${fams}|${!!kinds}`);
+      h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')))].filter((x) => !!x), `${free}|${ticked}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}|${fams}|${nums}|${!!kinds}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */
@@ -533,7 +538,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     panel.root.closest('.tab')?.classList.toggle('layers-on', on);
     renderBar();
     renderStrip();
-    if (on) { renderCombos(); panel.render(); }
+    if (on) { renderFound(); panel.render(); }
   }
 
   let synced = '';
