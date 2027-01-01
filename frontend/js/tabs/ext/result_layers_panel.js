@@ -222,6 +222,8 @@ export class LayersPanel {
       lines.push(`Judged alike: ${g.left.framesTotal - g.left.frames} of ${plural(g.left.framesTotal, 'frame')}, ${g.left.labelsTotal - g.left.labels} of ${plural(g.left.labelsTotal, 'label')}.${gone.length ? ` Left out: ${gone.join('; ')}.` : ''}`);
       if (g.raised.length) lines.push(`Counted from score ${num(g.floor)} for ${g.raised.map((i) => layers[i].name).join(', ')}: another model stored nothing lower. The views use the limit above.`);
     } else if (several) lines.push('Each model on the frames and labels it covers: the numbers have different bases.');
+    const out = got.rows.filter((r) => r.outside);
+    if (out.length) lines.push(`Out of range, neither found nor missed: ${out.map((r) => `${layers[r.layer].name} ${plural(r.outside, 'label')}`).join(', ')}.`);
     const off = got.rows.filter((r) => layers[r.layer].info.role === 'offline');
     if (off.length && off.length < got.rows.length) lines.push('* Offline model: it sees more than an online one, so this is not like for like.');
     patchRegion(this.table, [

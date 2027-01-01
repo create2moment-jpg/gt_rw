@@ -325,6 +325,17 @@ export async function register(base) {
       expect([L.notJudgedWords(ly, 0, 'PassengerCar'), L.notJudgedWords(ly, 1, 'Animal'), L.notJudgedWords(ly, 2, 'PassengerCar'), L.notJudgedWords(ly, 3, 'PassengerCar')])
         .toEqual(['not counted', 'a class it does not know', 'in an ignore area of the labels', 'outside the range it is judged in']);
     });
+    it('the tag "out of range": per model, only for the range, and it can be switched off', () => {
+      const set = mk(), A = set.layers[0], B = set.layers[1];
+      for (const ly of [A, B]) { ly.labelSupported[0] = 0; ly.labelWhy[0] = 3; }
+      B.labelWhy[0] = 2;                                                  // for B it lies in an ignore area: no tag of B
+      const ev = L.evaluate(set, LIM), at = (/** @type {any} */ o) => D.buildScene({ set, ev, mask: ALL, frame: 0, mode: 'normal', sel: null, theme: 'light', labelBox: (/** @type {number} */ l) => ({ center: [l, 0, 0], size: [4, 2, 1.6], yaw: 0 }),
+        color: (/** @type {number} */ i) => `#00000${i}`, dash: () => undefined, ...o }).marks.flatMap((/** @type {any} */ m) => (m.far && m.far.length ? [[m.center[0], ...m.far]] : []));
+      expect(at({ outside: true })).toEqual([[0, '#000000']]);
+      expect(at({ outside: false })).toEqual([]);
+      expect(at({ outside: true, mode: 'solo', solo: 1 })).toEqual([]);
+      for (const scope of ['common', 'own']) expect(L.sequenceCounts(set, LIM, ALL, scope).rows.map((/** @type {any} */ r) => r.outside)).toEqual([1, 0, 0]);
+    });
     it('brighter points, and the points of a box in words', async () => {
       const M = await import(`${base}js/tabs/ext/sensor_state_model.js`), one = new Uint32Array([M.packRGB([40, 50, 200])]);
       const ch = (/** @type {number} */ v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255].sort((a, b) => a - b);

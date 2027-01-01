@@ -270,7 +270,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (!base || !ready() || !set || !ev) return base;
     const f = at();
     if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
-    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false,
+    drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false, outside: st.outside !== false,
       counts: (l) => (ss.counts().on ? ss.pointsOf(/** @type {any} */ (set).labels.objectKey[l]) : ''),
       dash: (i) => DASHES[lineOf(i)] });
     renderFrame();
@@ -400,6 +400,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
         road ? h('button', { class: `chip${road.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(road.on), title: `The path we really drove with a band one lane wide, and the lanes beside it. Estimates: no map, no lane detector. Click to ${road.on ? 'hide' : 'show'} them`, onclick: () => { const r = ss.road(); if (r) r.toggle(); renderBar(); } }, 'Ego lane') : null),
       h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Help lines' },
         h('button', { class: `chip${ringOn ? ' on' : ''}`, type: 'button', 'aria-pressed': String(ringOn), disabled: !anyRange, title: `The area each ticked model is judged in, in its colour. What lies outside is neither found nor missed\n${said}`, onclick: () => { st.range = st.range === false; changed(); } }, 'Range'),
+        free ? null : h('button', { class: `chip${st.outside !== false ? ' on' : ''}`, type: 'button', 'aria-pressed': String(st.outside !== false), title: `The tag "out of range" under a labelled object, with a dot in the colour of each model that is not judged there. Click to ${st.outside !== false ? 'hide' : 'show'} it`, onclick: () => { st.outside = st.outside === false; changed(); } }, 'Out of range'),
         h('button', { class: `chip${counts.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(counts.on), title: 'Lidar (L) and radar (R) points inside every labelled box. Without it: point at a box, or click it', onclick: () => { ss.counts().toggle(); changed(); } }, 'Point counts')),
       h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
         class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',

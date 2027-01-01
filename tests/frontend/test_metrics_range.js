@@ -19,7 +19,8 @@ export async function register(base) {
     });
     it('one run: known, unknown, set but not used yet', () => {
       const say = (/** @type {any} */ r) => { const [x] = R.rangeItems([r]); return [x.text, x.warn, x.ask]; };
-      expect(say(known(100))).toEqual(['judged within 100 m', false, 'change']);
+      expect(say(known(100))).toEqual(['judged within 100 m · 3 objects out of range, not counted', false, 'change']);
+      expect(say(known(100, { labels_outside: 0 }))[0]).toBe('judged within 100 m');
       expect(say(UNKNOWN)).toEqual(['evaluation range unknown', true, 'set']);
       expect(say(STALE)).toEqual(['range 80 m not in the numbers yet', true, 'again']);
       expect(R.rangeItems([known(100)])[0].title).toContain('3 objects and 5 boxes');
@@ -33,8 +34,8 @@ export async function register(base) {
     it('ignore areas: left out, or the run must be matched again', () => {
       const has = (/** @type {boolean} */ left_out, labels = 2, boxes = 3) => ({ ...known(100), ignore_areas: { left_out, labels, boxes } });
       const say = (/** @type {any[]} */ runs) => R.rangeItems(runs).map((/** @type {any} */ x) => [x.run, x.text, x.ask]);
-      expect(say([has(true)])).toEqual([[0, 'ignore areas left out', 'none'], [0, 'judged within 100 m', 'change']]);
-      expect(say([has(true, 0, 0)])).toEqual([[0, 'judged within 100 m', 'change']]);
+      expect(say([has(true)])).toEqual([[0, 'ignore areas left out', 'none'], [0, 'judged within 100 m · 3 objects out of range, not counted', 'change']]);
+      expect(say([has(true, 0, 0)])).toEqual([[0, 'judged within 100 m · 3 objects out of range, not counted', 'change']]);
       expect(say([has(false)])[0]).toEqual([0, 'ignore areas still count', 'again']);
       expect(say([has(true), has(false)])[0]).toEqual([1, 'B: ignore areas still count', 'again']);
       const r = L.refusal({ code: 'areas_differ', message: 'long', details: { match: [{ index: 1, match_set_id: 'm2' }] } }, '');

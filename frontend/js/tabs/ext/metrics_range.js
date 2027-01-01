@@ -47,7 +47,7 @@ function rangesOf(runs) {
     const outside = `${r.labels_outside} objects and ${r.boxes_outside} boxes lie outside. They count nowhere.${r.match_set && !r.match_set.grid ? ' The grid of the model is not known: objects far to the side can count as missed.' : ''}`;
     if (r.state === 'match_again') return { run, warn: true, ask: 'again', text: `${who}range ${rangeWords(r.noted)} not in the numbers yet`, title: 'It was set after the boxes were matched. Match again to use it; no GPU is needed.' };
     if (r.state === 'unknown') return { run, warn: true, ask: 'set', text: `${who}evaluation range unknown`, title: 'Labels far away count as missed.' };
-    return { run, warn: false, ask: 'change', text: `${who}judged within ${rangeWords(r.match_set)}`, title: outside };
+    return { run, warn: false, ask: 'change', text: `${who}judged within ${rangeWords(r.match_set)}${r.labels_outside && !same ? ` · ${r.labels_outside} objects out of range, not counted` : ''}`, title: outside };
   });
 }
 

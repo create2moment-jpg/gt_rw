@@ -129,7 +129,7 @@
 /** @typedef {{rows: SummaryRow[], disagree: Int32Array}} FrameSummary  rows follow the selected layers in index order */
 /**
  * @typedef {{layer: number, frames: number, labels: number, tp: number, fn: number, fp: number, missLow: number, missNone: number, wrongClass: number,
- *   precision: number | null, recall: number | null, f1: number | null, falseBoxes: number, onlyHit: number, onlyMiss: number}} CountRow
+ *   precision: number | null, recall: number | null, f1: number | null, falseBoxes: number, onlyHit: number, onlyMiss: number, outside: number}} CountRow
  */
 /** @typedef {{scope: 'common' | 'own', rows: CountRow[], ground: Ground | null, ev: Evaluation}} Counts */
 /** @typedef {{agree: number, partial: number, single: number, perLayer: {layer: number, boxes: number, agree: number, partial: number, single: number}[]}} LabelFree */
@@ -614,10 +614,11 @@ export function sequenceCounts(set, limits, sel, scope = 'common', prev = null) 
   const inFrame = (/** @type {number} */ f) => (ground ? ground.frames[f] === 1 : true);
   const rows = picks.map((ly) => {
     const st = ev.layers[ly.index];
-    let tp = 0, fn = 0, fp = 0, low = 0, none = 0, wrong = 0, oh = 0, om = 0, frames = 0;
+    let tp = 0, fn = 0, fp = 0, low = 0, none = 0, wrong = 0, oh = 0, om = 0, frames = 0, outside = 0;   // outside: of this layer alone, whatever the scope
     for (let f = 0; f < set.nFrames; f++) if (ly.evaluated[f] && inFrame(f)) frames++;
     for (let l = 0; l < lab.n; l++) {
       const s = st.label[l];
+      if (s === LABEL.UNSUPPORTED && outOfRange(ly, l, lab.cls[l])) outside++;
       if (!covers(s) || !inLabel(l) || !inFrame(lab.frame[l])) continue;
       let others = 0, otherHits = 0;
       for (const o of picks) {
@@ -631,7 +632,7 @@ export function sequenceCounts(set, limits, sel, scope = 'common', prev = null) 
     for (let i = 0; i < ly.n; i++) if (st.box[i] === BOX.FALSE && inFrame(ly.box.frame[i]) && (!ground || inRegion(ground.region, ly.box.x[i], ly.box.y[i], ly.box.cls[i]))) fp++;
     const precision = tp + fp ? tp / (tp + fp) : null, recall = tp + fn ? tp / (tp + fn) : null;
     const f1 = precision !== null && recall !== null && precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : precision !== null && recall !== null ? 0 : null;
-    return /** @type {CountRow} */ ({ layer: ly.index, frames, labels: tp + fn, tp, fn, fp, missLow: low, missNone: none, wrongClass: wrong, precision, recall, f1, falseBoxes: fp, onlyHit: oh, onlyMiss: om });
+    return /** @type {CountRow} */ ({ layer: ly.index, frames, labels: tp + fn, tp, fn, fp, missLow: low, missNone: none, wrongClass: wrong, precision, recall, f1, falseBoxes: fp, onlyHit: oh, onlyMiss: om, outside });
   });
   return { scope, rows, ground, ev };
 }
@@ -767,6 +768,12 @@ export function rangeWords(i) {
   if (g && (g.x_min > -far || g.x_max < far)) out.push(`x ${g.x_min} to ${g.x_max} m`);
   if (g && (g.y_min > -far || g.y_max < far)) out.push(g.y_min === -g.y_max ? `${g.y_max} m to each side` : `y ${g.y_min} to ${g.y_max} m`);
   return out.join(', ');
+}
+
+/** A label outside the range or the grid the model is judged in (not: ignore area, unknown class, frame not evaluated). @param {Layer} ly @param {number} l @param {string} cls class of the label */
+export function outOfRange(ly, l, cls) {
+  const why = ly.labelWhy[l], known = ly.region.classes;
+  return why === 3 || (why === 1 && !!known && known.has(cls));
 }
 
 /** Why a label is not counted for a model, in words. @param {Layer} ly @param {number} l @param {string} cls class of the label @returns {string} */

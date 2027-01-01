@@ -72,7 +72,8 @@ Under the name of a model stand its config and checkpoint, the range it was judg
 one of its latest run, unless you typed one. **Colours**: every model gets its own, and the first row, *Ground truth*, has one too. Click **⋯** to change either; the
 colour of the ground truth holds in every view (setting `appearance.gt_color`). Green is not given by itself, as the ego lane is green.
 **Range** draws the area each ticked model is judged in, in its colour: what lies outside is neither found nor missed, and the card of an object says why it was not
-judged (range, ignore area or unknown class). **Point counts** writes the lidar (L) and radar (R) points inside every labelled box. **Brightness** lifts the grey points.
+judged (range, ignore area or unknown class). **Out of range** puts a tag under such an object, with a dot in the colour of each model that is not judged there; click it to hide the
+tags. **This sequence** counts them per model. **Point counts** writes the lidar (L) and radar (R) points inside every labelled box. **Brightness** lifts the grey points.
 
 ## The original dataset as a run
 Nothing is converted or copied. `original.<split>` is a read-only run with the manifest, frames, point tensors and images of a bundle, made on
