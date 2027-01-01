@@ -51,6 +51,8 @@ ids = decision.selected("train")  # raises when there is no list; never empty
 print(decision.digest, decision.n_used, "of", decision.n_expected)
 ```
 
+In a training, in the dataset generation, and moving the library: [docs/USE_IN_XFLOW.md](docs/USE_IN_XFLOW.md).
+
 ## Policy
 
 The numbers only show the form. They are not a proposal.
