@@ -32,13 +32,14 @@ export function badgeState(st) {
 
 /**
  * The headline of the Software Update page.
- * @param {any} st @param {{running?: boolean, done?: boolean, exit?: number | null}} [job]
+ * @param {any} st @param {{running?: boolean, restarting?: boolean, auto?: boolean, done?: boolean, exit?: number | null}} [job]
  * @returns {{title: string, sub: string, state: 'error' | 'running' | 'restart' | 'update' | 'current' | 'failed'}}
  */
 export function headline(st, job = {}) {
   if (st && st.old_server) return { title: 'Restart the workbench once', sub: 'This page is newer than the workbench server that answers it: the server was updated on disk but not restarted, so it has no Software Update yet. Restart it once from a terminal (below); after that, updates and restarts work from here.', state: 'restart' };
   if (!st || !st.available) return { title: 'Updates are not available here', sub: (st && st.reason) || 'This workspace is not a git checkout.', state: 'error' };
-  if (job.running) return { title: 'Updating…', sub: 'Pulling the new version, cleaning caches and syncing the environment.', state: 'running' };
+  if (job.restarting) return { title: 'Restarting…', sub: 'The new version is tried first, then the workbench restarts and this page reloads. Usually under half a minute. Running jobs of Run Control keep going.', state: 'running' };
+  if (job.running) return { title: 'Updating…', sub: `Pulling the new version, cleaning caches and syncing the environment.${job.auto ? ' Then the workbench restarts by itself.' : ''}`, state: 'running' };
   const n = Number(st.behind || 0);
   if (job.done && job.exit !== 0) {
     return st.running && st.running.stale && !n
@@ -48,6 +49,32 @@ export function headline(st, job = {}) {
   if (st.running && st.running.stale && !n) return { title: 'Restart to finish updating', sub: 'The new version is on disk; the workbench still runs the previous one.', state: 'restart' };
   if (n) return { title: `${n} update${n === 1 ? '' : 's'} available`, sub: st.new_version ? `Version ${st.new_version} is there; you have ${st.version || st.head}.` : `New commits on ${st.upstream || 'the upstream branch'}.`, state: 'update' };
   return { title: 'The workbench is up to date', sub: `Nothing new on ${st.upstream || 'the upstream branch'}.`, state: 'current' };
+}
+
+const AUTO_KEY = 'gtwb.update.restart', DONE_KEY = 'gtwb.update.from';
+
+/** Does an update restart the workbench by itself? On until switched off; remembered in this browser. @param {Pick<Storage, 'getItem'>} [box] */
+export function autoRestart(box = localStorage) { try { return box.getItem(AUTO_KEY) !== '0'; } catch { return true; } }
+/** @param {boolean} on @param {Pick<Storage, 'setItem'>} [box] */
+export function setAutoRestart(on, box = localStorage) { try { box.setItem(AUTO_KEY, on ? '1' : '0'); } catch { /* private mode: on again next time */ } }
+
+/**
+ * What comes after a finished update: restart by itself only when it went through and there is something new.
+ * @param {any} st status read after the update @param {number | null} exit @param {boolean} auto @param {string | null} before commit before the update
+ */
+export const restartsNow = (st, exit, auto, before) => auto && exit === 0 && !!st && !!st.available && (!!(st.running && st.running.stale) || (!!before && st.head !== before));
+
+/** Before the page reloads: remember which version it had. @param {string} from @param {Pick<Storage, 'setItem'>} [box] */
+export function noteRestart(from, box = sessionStorage) { try { box.setItem(DONE_KEY, from || '?'); } catch { /* only the message is lost */ } }
+/** Once after the reload: the sentence to show, or ''. @param {any} st @param {Pick<Storage, 'getItem' | 'removeItem'>} [box] */
+export function restartedText(st, box = sessionStorage) {
+  try {
+    const from = box.getItem(DONE_KEY);
+    if (!from || !st || !st.available) return '';
+    box.removeItem(DONE_KEY);
+    const now = st.version || st.head;
+    return from === now ? `Workbench restarted, version ${now}` : `Workbench updated from ${from} to ${now} and restarted`;
+  } catch { return ''; }
 }
 
 /** "3 min ago" style text. @param {number | string | null | undefined} t seconds (epoch) or ISO date @param {number} [now] ms */

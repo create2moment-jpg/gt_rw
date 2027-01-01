@@ -155,6 +155,8 @@ class App:
         from .settings.registry import get as setting
         self.started_at = time.time()
         self.port: int | None = None
+        self.server: ThreadingHTTPServer | None = None      # set by main; restart.py stops it
+        self.restart = False
         self.bind_host: str = "127.0.0.1"   # set by make_server; Run Control checks it
         self.timings = RequestTimings(int(setting("advanced.diagnostics_window", DEFAULT_WINDOW)))
         self.verbose = verbose or bool(setting("advanced.debug_logging", False))
@@ -677,11 +679,17 @@ def main(argv=None) -> int:
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--ephemeral", action="store_true",
                     help="throwaway instance: no job resume, cache-run attach, watchdog or port file (for test gates)")
+    ap.add_argument("--check", action="store_true", help="only see whether this version starts: no port, nothing written (asked before a restart)")
     args = ap.parse_args(argv)
     from . import hardware
     hardware.use_policy_file(workspace.data_path("config", "hardware.toml"))     # the workspace file, else the packaged one
     from .startup import access_hint, bind_first_free, configured_port, remove_port_file
     app = App(args.runs_dir, args.sessions_dir, args.frontend_dir, args.verbose, str(workspace.root()))
+    if args.check:
+        from . import ext
+        ext.available()
+        print(f"gtdebug backend {__version__} starts", flush=True)
+        return 0
     want, source = configured_port(args.port, app.workspace_root)
     srv, port, skipped = bind_first_free(lambda p: make_server(app, args.host, p), want,
                                          auto=args.port_auto, tries=args.port_tries)
@@ -690,6 +698,7 @@ def main(argv=None) -> int:
     print(f"gtdebug backend {__version__} on http://{args.host}:{port}  runs={app.store.runs_dir}", flush=True)
     print(access_hint(args.host, port), flush=True)
     app.port = port
+    app.server = srv
     port_file = start_background(app, args.host, port, args.ephemeral)
     import signal
     import threading as _threading
@@ -703,4 +712,7 @@ def main(argv=None) -> int:
         srv.server_close()
         if port_file:
             remove_port_file(port_file)
+    if app.restart:
+        from . import restart
+        restart.replace(port)
     return 0

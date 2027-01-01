@@ -10,7 +10,7 @@ import { h, clear, debounce, isAbortError, copyText } from './core/util.js';
 import { createStore } from './core/store.js';
 import { startRouter } from './core/router.js';
 import { bus } from './core/events.js';
-import { badgeState } from './tabs/update_logic.js';
+import { badgeState, restartedText } from './tabs/update_logic.js';
 import { meters as loadMeters, details as loadDetails } from './core/meters.js';
 import { frameList, stepFrame, modelInfo, normalizeNav } from './core/frameIndex.js';
 import { reloadData, firstFrameOf, createRunPicker } from './core/reload.js';
@@ -913,6 +913,8 @@ async function boot() {
       updateBtn.title = b.title;
       updateBtn.dataset.kind = b.kind || '';
       bus.emit('update-status', st);
+      const back = restartedText(st);
+      if (back) bus.emit('toast', { message: back });
     } catch { updateBtn.hidden = true; }
   };
   bus.on('update-check', () => { checkUpdates(); });

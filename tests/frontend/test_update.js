@@ -17,6 +17,64 @@ export async function register(base) {
     });
   });
 
+  describe('update.restart', () => {
+    it('follows an update by itself only when it went through and brought something', () => {
+      const stale = st({ running: { stale: true } });
+      expect(U.restartsNow(stale, 0, true, 'abc1234')).toBe(true);
+      expect(U.restartsNow(st({ head: 'new' }), 0, true, 'abc1234')).toBe(true);      // only page files changed
+      expect(U.restartsNow(st({}), 0, true, 'abc1234')).toBe(false);                   // nothing new came
+      expect([U.restartsNow(stale, 2, true, 'a'), U.restartsNow(stale, 0, false, 'a'), U.restartsNow(null, 0, true, 'a')].join()).toBe('false,false,false');
+    });
+    it('the choice is remembered, and the page says once what happened', () => {
+      const m = new Map(), box = /** @type {any} */ ({ getItem: (/** @type {string} */ k) => m.get(k) ?? null, setItem: (/** @type {string} */ k, /** @type {string} */ v) => m.set(k, v), removeItem: (/** @type {string} */ k) => m.delete(k) });
+      expect(U.autoRestart(box)).toBe(true);
+      U.setAutoRestart(false, box);
+      expect(U.autoRestart(box)).toBe(false);
+      U.noteRestart('v5.1', box);
+      expect(U.restartedText(st({ version: 'v5.2' }), box)).toBe('Workbench updated from v5.1 to v5.2 and restarted');
+      expect(U.restartedText(st({ version: 'v5.2' }), box)).toBe('');
+    });
+  });
+
+  describe('update.page', () => {
+    it('one click updates, restarts and reloads; a version that does not start leaves the workbench as it is', async () => {
+      const P = await import(base + 'js/tabs/settings_update.js'), calls = /** @type {string[]} */ ([]), pane = document.createElement('div'), keep = localStorage.getItem('gtwb.update.restart');
+      let refuse = true, updated = false, reloads = 0;
+      const ctx = { client: { _send: async (/** @type {string} */ method, /** @type {string} */ path) => {
+        calls.push(`${method} ${path.split('?')[0].split('/').pop()}`);
+        if (path.includes('/status')) return st({ can_update: true, behind: updated ? 0 : 2, head: updated ? 'new' : 'old', running: { stale: updated, started: -1, running_version: 'v5.1' } });
+        if (path.includes('/run')) { updated = true; return { job: 'j1' }; }
+        if (path.includes('/job')) return { text: 'done', exit_code: 0 };
+        if (refuse) throw new Error('Not restarted: the version on disk does not start');
+        return { restarting: true };
+      } } };
+      const draw = () => { pane.replaceChildren(); P.renderUpdate(pane, ctx, draw); };
+      const until = async (/** @type {() => any} */ ok) => { for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); expect(!!ok()).toBe(true); };
+      const button = (/** @type {string} */ t) => /** @type {HTMLButtonElement} */ ([...pane.querySelectorAll('button')].find((b) => b.textContent === t));
+      const old = { ...P._state, job: null, st: null, err: null }, real = P.page.reload;
+      Object.assign(P._state, old);
+      P.page.reload = () => { reloads++; };
+      try {
+        localStorage.removeItem('gtwb.update.restart');
+        draw();
+        await until(() => button('Update and restart'));
+        button('Update and restart').click();
+        await until(() => (pane.textContent || '').includes('does not start'));
+        expect(reloads).toBe(0);
+        refuse = false;
+        button('Restart workbench').click();                                                  // can be tried again
+        await until(() => (pane.textContent || '').includes('Restarting…'));
+        await until(() => reloads);
+        expect(calls.filter((c) => c.startsWith('POST')).join()).toBe('POST run,POST restart,POST restart');
+      } finally {
+        P.page.reload = real;
+        Object.assign(P._state, { st: null, job: null, err: null, restarting: false });
+        sessionStorage.removeItem('gtwb.update.from');
+        if (keep === null) localStorage.removeItem('gtwb.update.restart'); else localStorage.setItem('gtwb.update.restart', keep);
+      }
+    });
+  });
+
   describe('update.oldserver', () => {
     it('recognises a server that predates Software Update', () => {
       expect(U.isOldServer({ status: 404, message: "no extension 'update' (available: [...])" })).toBe(true);

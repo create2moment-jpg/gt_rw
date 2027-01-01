@@ -416,6 +416,7 @@ html.page-hidden .spinner, html.page-hidden .pbar-fill { animation-play-state: p
 .up-badge { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #fff; font-size: 22px; font-weight: 700; }
 .up-title { font-size: 16px; font-weight: 650; }
 .up-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.up-auto { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 12.5px; cursor: pointer; }
 .up-foot { margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--border); font-size: 12px; }
 .up-warn { color: var(--warn); }
 .up-log { margin: 0; padding: 10px 14px; max-height: 320px; overflow: auto; font: 11.5px/1.45 var(--font-mono); white-space: pre-wrap; }

@@ -8,8 +8,8 @@ Routes
   POST run {stash}        start commands/05_update.sh as a Run Control job (pull, clean caches, uv sync); the job's
                           output is followed with /api/x/launcher/job?id=<job>. The script does not restart the
                           workbench itself when started from here (GTWB_LAUNCHED_BY=workbench)
-  POST restart            restart this server in place (same process, same command line: os.execv) after the
-                          answer is sent; runs started from Run Control are separate processes and keep running
+  POST restart            restart this server in place (restart.py) after the version on disk was started once as a
+                          check; 409 when it does not start; runs started from Run Control are separate processes and keep running
 
 Starting and restarting follow Run Control's rules (Linux, loopback-bound server or GTWB_ALLOW_LAUNCH=1; same-origin
 JSON). git runs only in this workspace, never in the reference. Python stdlib only.
@@ -17,14 +17,13 @@ JSON). git runs only in this workspace, never in the reference. Python stdlib on
 from __future__ import annotations
 
 import os
-import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from .. import codeversion, procrun
-from ..store import BadRequest, Forbidden, NotFound
+from .. import codeversion, procrun, restart
+from ..store import BadRequest, Forbidden, NotFound, StoreError
 from . import launcher as XL
 
 NAME = "update"
@@ -32,6 +31,12 @@ DESCRIPTION = "Software Update: new commits of this workspace, update (pull + sy
 FETCH_EVERY_S = 30 * 60
 MAX_COMMITS = 50
 request_guard = XL.request_guard      # same header checks as Run Control
+
+class DoesNotStart(StoreError):
+    """The version on disk fails its start check: the running server stays."""
+    status = 409
+    code = "does_not_start"
+
 
 _lock = threading.Lock()
 _fetch: dict[str, Any] = {"at": 0.0, "error": None, "running": False}
@@ -114,18 +119,6 @@ def badge(st: dict) -> dict:
     return {"show": n > 0 or stale, "count": n, "restart": stale}
 
 
-def restart_soon(delay_s: float = 0.6) -> None:
-    """Replace this process with a fresh start of the same command line (after the HTTP answer is out)."""
-    def go() -> None:
-        time.sleep(delay_s)
-        sys.stdout.flush()
-        sys.stderr.flush()
-        argv = list(getattr(sys, "orig_argv", None) or [sys.executable, *sys.argv])
-        os.execv(sys.executable, [sys.executable, *argv[1:]])
-
-    threading.Thread(target=go, name="update-restart", daemon=True).start()
-
-
 def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     ws = str(app.workspace_root)
     route = "/".join(parts)
@@ -147,6 +140,9 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if route == "restart":
         if os.name != "posix":
             raise BadRequest("restarting from the workbench needs Linux")
-        restart_soon()
+        if why := restart.problem():
+            raise DoesNotStart(f"Not restarted: the version on disk does not start ({why}). The workbench goes on with the version it has.")
+        if not restart.request(app):
+            raise BadRequest("this workbench was started in a way that cannot restart itself")
         return {"restarting": True, "running": codeversion.status()}
     raise NotFound(f"no route POST /api/x/update/{route}")

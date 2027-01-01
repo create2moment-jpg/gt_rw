@@ -9,8 +9,11 @@ output file, its reaping and its stopping, e.g. the Run Control job table). Stdl
 """
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import sys
+import time
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from typing import IO, Any
 
@@ -21,6 +24,20 @@ SubprocessError = subprocess.SubprocessError
 PIPE = subprocess.PIPE
 STDOUT = subprocess.STDOUT
 DEVNULL = subprocess.DEVNULL
+
+
+_helpers: weakref.WeakSet[subprocess.Popen] = weakref.WeakSet()    # started for this server alone; a run of Run Control has its own group and is not in here
+
+
+def stop_all(wait_s: float) -> None:
+    """Kill the helper processes that still run and wait for their end, at most ``wait_s`` (before a restart)."""
+    left = [p for p in list(_helpers) if p.poll() is None]
+    for p in left:
+        p.kill()
+    until = time.monotonic() + wait_s
+    for p in left:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(max(0.0, until - time.monotonic()))
 
 
 def _checked(argv: Sequence[str]) -> list[str]:
@@ -51,5 +68,8 @@ def start(argv: Sequence[str], *, cwd: str | None = None, env: Mapping[str, str]
     if child_setup is not None:
         kw["preexec_fn"] = child_setup
         kw["close_fds"] = True
-    return subprocess.Popen(_checked(argv), cwd=cwd, env=None if env is None else dict(env), stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen(_checked(argv), cwd=cwd, env=None if env is None else dict(env), stdin=subprocess.DEVNULL,
                             stdout=stdout, stderr=stderr, shell=False, **kw)
+    if not new_session:
+        _helpers.add(proc)
+    return proc
