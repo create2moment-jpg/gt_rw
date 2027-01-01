@@ -37,7 +37,8 @@ export function injectResultLayersStyles() {
 .rl-empty { border: 0; background: none; padding: 2px 6px; font: inherit; color: var(--accent); cursor: pointer; border-radius: 6px; }
 .rl-empty[hidden] { display: none; }
 .rl-empty:hover { text-decoration: underline; }
-.rl-words { color: var(--text-dim); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-words { color: var(--text-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rl-words b { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .rl-who, .rl-tick::after { transition: none; } }
 @media (forced-colors: active) { .rl-who.has .rl-tick { background: Highlight; forced-color-adjust: none; } .rl-who.not .rl-who-not { border: 2px solid Highlight; } }
 .rl-layers { display: inline-flex; gap: 6px; }

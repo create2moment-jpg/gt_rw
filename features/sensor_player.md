@@ -41,7 +41,8 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
    - **Only objects of** (boxes above the views): one for GT and one per shown model, from 4 models on with their number only. Tick = it has the object,
      **not** = it does not (no box, a score under the limit, or the wrong class), neither = it does not matter. GT and A ticked, B on "not" = A found it, B did
      not; all ticked = the overlap; GT on "not" = false boxes. A model that cannot judge an object (out of range, not evaluated) matters only when it has a
-     tick or a "not". **All objects** or **Clear** ends it.
+     tick or a "not". Beside the boxes: how many objects fit / how many there are (labelled
+     ones with GT ticked). **All objects** or **Clear** ends it.
    - **Labelled objects found** by all / by some / by none of the shown models, counted in every frame; click a number to see only these. The objects are listed
      below it, a click goes there. The views, the step arrows, `n` and the blue row of the strip follow.
    - **Bicycles, motorbikes, trucks and buses of an older import:** they counted as wrong class. The note under the models has the button that corrects it,

@@ -6,6 +6,7 @@
  *
  *   objectsOf(set, ev, sel)                 -> Objects  every labelled object and every box without a label, with what each shown model has there
  *   pickObjects(objects, want, group)       -> Picked   those that fit, in the order of time (also a `Disagreements`), and their tracks
+ *   totalOf(objects, want, group)           -> number   of objects it chooses from
  *   onlyOf(picked, frame)                   -> what `frameDraw` draws in one frame
  *   shortNames(names, max)                  -> names for narrow places: the end stays, it is what differs
  *
@@ -91,6 +92,12 @@ export function pickObjects(all, want, group = '') {
   });
   return { events, perFrame, frames: [...new Set(events.map((e) => e.frame))], objects: [...objects.values()].sort((a, b) => b.events.length - a.events.length || (a.near ?? 0) - (b.near ?? 0)) };
 }
+
+/**
+ * How many objects the filter chooses from: the labelled ones when it asks for a label, the false boxes when it asks for none, else both. An object counts
+ * once, in however many frames it is. @param {Objects} all @param {Want} want @param {Group} [group]
+ */
+export const totalOf = (all, want, group = '') => new Set(all.events.filter((e) => fits(e, { gt: group ? 'has' : want.gt, layers: [] })).map((e) => e.obj)).size;
 
 /** @param {Picked} picked @param {number} frame @returns {{labels: Set<number>, clusters: Set<number>}} */
 export function onlyOf(picked, frame) {

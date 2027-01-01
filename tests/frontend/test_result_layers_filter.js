@@ -38,6 +38,12 @@ export async function register(base) {
       expect(C.groupCounts(all)).toEqual({ all: 1, some: 1, none: 2 });
       expect([n(undefined, undefined, undefined, 'all'), n(undefined, undefined, undefined, 'some'), n(undefined, undefined, undefined, 'none')]).toEqual([1, 1, 2]);
     });
+    it('the total it chooses from: labelled objects, false boxes or both, each object once', () => {
+      const t = (/** @type {any} */ gt, group = '') => C.totalOf(all, { gt, layers: ['has', undefined] }, group);
+      const keys = (/** @type {(e: any) => boolean} */ ok) => new Set(all.events.filter(ok).map((/** @type {any} */ e) => e.obj)).size;
+      expect([t('has'), t('not'), t(undefined), t(undefined, 'some')]).toEqual([keys((e) => e.kind === 'label'), keys((e) => e.kind !== 'label'), keys(() => true), t('has')]);
+      expect(t('has') < all.events.filter((/** @type {any} */ e) => e.kind === 'label').length).toBe(true);
+    });
     it('events in time order, objects by track, the way to one', () => {
       const p = C.pickObjects(all, { gt: undefined, layers: [] }, 'none');
       expect(p.events.map((/** @type {any} */ e) => [e.frame, e.ref])).toEqual([[0, 1], [1, 3]]);

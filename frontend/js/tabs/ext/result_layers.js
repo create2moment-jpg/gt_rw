@@ -19,7 +19,7 @@ import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
 import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, notJudgedWords, onlyWhy, pairFacts, popcount, rangeOutline, rangeWords, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks, gtInk } from './result_layers_draw.js';
-import { createFound, eventOf, objectsOf, onlyOf, pickObjects, shortNames, wantWords } from './result_layers_filter.js';
+import { createFound, eventOf, objectsOf, onlyOf, pickObjects, shortNames, totalOf, wantWords } from './result_layers_filter.js';
 import { createSubclassFix, isSubclass } from './subclass_fix.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
@@ -466,7 +466,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const who = (/** @type {string | null} */ k, /** @type {import('./result_layers_filter.js').Wish} */ w, /** @type {string} */ num, /** @type {string} */ text, /** @type {string} */ name, /** @type {string} */ c) => h('span', { class: `rl-who ${w || ''}`, style: `--rl:${c}` },
       h('button', { class: 'rl-who-has', type: 'button', 'aria-pressed': String(w === 'has'), 'aria-label': `Has the object: ${name}`, title: `${name}\nTick: only objects it has. Click again: it does not matter`, onclick: () => wish(k, 'has') }, h('i', { class: 'rl-tick', 'aria-hidden': 'true' }), num ? h('b', null, num) : null, text ? h('span', null, text) : null),
       h('button', { class: 'rl-who-not', type: 'button', 'aria-pressed': String(w === 'not'), 'aria-label': `Does not have the object: ${name}`, title: `${name}\nOnly objects it does not have: no box, a score under the limit, or the wrong class. Click again: it does not matter`, onclick: () => wish(k, 'not') }, 'not'));
-    const words = wantWords(want, group(), many ? nums : short), wordsFull = wantWords(want, group(), full);
+    const f = ticked ? tally() : null, hits = f && f.picked ? f.picked.objects.length : 0, total = f ? totalOf(f.objects, want, group()) : 0, big = (/** @type {number} */ x) => x.toLocaleString('en-US');
     const only = !ids.length ? null : h('span', { class: 'rl-only', role: 'group', 'aria-label': 'Only objects of' }, h('span', { class: 'rl-hint' }, 'Only objects of'), free ? null : who(null, want.gt, '', 'GT', 'GT', gtInk(theme())), ids.map((i, n) => who(fams[n], want.layers[n], nums[n], many ? '' : short[n], full[n], color(i))));
     const kinds = free || ticked || !everything || !everything.events.length ? null : /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Kind of difference', title: 'Step through and show only this kind of difference',
       onchange: (/** @type {Event} */ x) => { st.why = /** @type {any} */ (/** @type {HTMLSelectElement} */ (x.target).value); event = -1; if (st.why) { st.diff = true; st.solo = ''; } changed(); } },
@@ -483,7 +483,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
         class: `seg-btn${(ticked ? 'ticked' : m) === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String((ticked ? 'ticked' : m) === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
         onclick: () => { st.diff = v === 'diff'; clearFilter(); st.solo = ''; changed(); } }, t))),
       only,
-      ticked ? h('span', { class: 'rl-words', role: 'status', title: wordsFull }, words) : null,
+      f ? h('span', { class: 'rl-words', role: 'status', title: `${wantWords(want, group(), full)}\n${big(hits)} of ${big(total)} ${group() || want.gt === 'has' ? 'labelled objects' : want.gt === 'not' ? 'false boxes' : 'objects'} in this recording. An object counts once, in however many frames it is` }, h('b', null, big(hits)), ` / ${big(total)} objects`) : null,
       h('span', { class: 'spacer' }),
       h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: `Previous ${ticked ? 'match' : 'difference'} (Shift n)`, 'aria-label': `Previous ${ticked ? 'match' : 'difference'}`, onclick: () => step(-1) }, '‹'),
         h('span', { role: 'status' }, count),
