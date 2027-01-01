@@ -7,23 +7,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from helpers import reader_of
-from run_sources import NS, pbox, write_saver_folder
+from run_sources import H1, H2, NS, build_store, pbox, project_reader, write_saver_folder
 
-import sensor_state
 from sensor_state import app
 from sensor_state.core.errors import UsageError
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, box, ego_at, lidar_points, radar_points
-from sensor_state.runs import match_run, readers
-from sensor_state.runs.options import build_params
+from sensor_state.runs import match_run
 from sensor_state.store import open_existing, read_group, read_unit
-
-H1, H2 = "a" * 64, "b" * 64
-
-
-def _reader(folder: Path, *options: str):
-    spec = readers.discover()["project_parquet"]
-    return spec.factory(str(folder), build_params(spec.params, list(options)))
 
 
 def _scene(key: str = H1) -> SceneRecording:
@@ -31,13 +21,6 @@ def _scene(key: str = H1) -> SceneRecording:
     labels = [box(1, (20.0, 0.0, 0.75)), box(2, (40.0, 0.0, 0.75)), box(3, (50.0, 0.0, 0.75)), box(4, (30.0, 8.0, 0.75))]
     frames = [SceneFrame(NS + i * NS // 2, list(labels), ego_at(), radar_points([]), lidar_points([])) for i in range(3)]
     return SceneRecording(key=key, frames=frames)
-
-
-def _build(tmp_path: Path, *scenes: SceneRecording) -> str:
-    store = str(tmp_path / "store")
-    res = sensor_state.build(out=store, reader=reader_of(*scenes))
-    assert res.exit_code == 0, res.problems
-    return store
 
 
 def _predictions(tmp_path: Path) -> Path:
@@ -50,7 +33,7 @@ def _predictions(tmp_path: Path) -> Path:
 
 
 def test_the_reader_follows_the_saver_format(tmp_path: Path):
-    r = _reader(_predictions(tmp_path))
+    r = project_reader(_predictions(tmp_path))
     info = r.describe()
     assert info.limits.score_min == 0.05 and info.limits.max_boxes is None  # the saver does not store the head limit
     assert "range_x_min_m" in info.limits.unknown()
@@ -63,24 +46,24 @@ def test_the_reader_follows_the_saver_format(tmp_path: Path):
 
 def test_the_reader_refuses_names_and_needs_frames(tmp_path: Path):
     folder = write_saver_folder(tmp_path / "p", {"some_recording_name": [(NS, [pbox(1, 1, 0.9)])]})
-    r = _reader(folder)
+    r = project_reader(folder)
     assert r.recordings() == []
     assert any(code == "RECORDING_NAME_REFUSED" for code, _ in r.issues())
     assert "some_recording_name" not in json.dumps(r.issues())
     with pytest.raises(UsageError, match=r"frames\.parquet"):
-        _reader(write_saver_folder(tmp_path / "q", {H1: [(NS, [])]}, with_frames=False))
+        project_reader(write_saver_folder(tmp_path / "q", {H1: [(NS, [])]}, with_frames=False))
 
 
 def test_the_reader_notices_a_cut_file_and_a_class_map(tmp_path: Path):
     folder = write_saver_folder(tmp_path / "p", {H1: [(NS, [pbox(1, 1, 0.9, cls="PassengerCar")])]}, total_override=5)
-    r = _reader(folder, "class_map=PassengerCar=Car")
+    r = project_reader(folder, "class_map=PassengerCar=Car")
     assert any(code == "ROW_COUNT" for code, _ in r.issues())
     assert r.boxes(H1).pred_class.tolist() == ["Car"] and r.boxes(H1).source_class.tolist() == ["PassengerCar"]
     assert "Car" in r.describe().limits.classes  # type: ignore[operator]
 
 
 def test_a_run_and_its_match_by_hand(tmp_path: Path):
-    store = _build(tmp_path, _scene())
+    store = build_store(tmp_path, _scene())
     run = app.add_run(store=store, reader="project_parquet", data=str(_predictions(tmp_path)), run_name="hand")
     assert run.exit_code == 0, run.problems
     assert run.result["recordings"] == 1 and run.result["evaluated_frames"] == 2 and run.result["predictions"] == 4
@@ -106,7 +89,7 @@ def test_a_run_and_its_match_by_hand(tmp_path: Path):
 
 
 def test_a_rule_below_what_the_run_kept_is_refused(tmp_path: Path):
-    store = _build(tmp_path, _scene())
+    store = build_store(tmp_path, _scene())
     app.add_run(store=store, reader="project_parquet", data=str(_predictions(tmp_path)))
     rules = tmp_path / "rules.toml"
     rules.write_text('[rule.too_low]\nscore_min = 0.01\n', encoding="utf-8")
@@ -115,7 +98,7 @@ def test_a_rule_below_what_the_run_kept_is_refused(tmp_path: Path):
 
 
 def test_a_run_grows_with_more_recordings(tmp_path: Path):
-    store = _build(tmp_path, _scene(H1), _scene(H2))
+    store = build_store(tmp_path, _scene(H1), _scene(H2))
     t = [NS + i * NS // 2 - 10_000_000 for i in range(3)]
     one = write_saver_folder(tmp_path / "p1", {H1: [(t[0], [pbox(20.0, 0.0, 0.9)])]})
     two = write_saver_folder(tmp_path / "p2", {H2: [(t[0], [pbox(20.0, 0.0, 0.9)])]})
@@ -129,7 +112,7 @@ def test_a_run_grows_with_more_recordings(tmp_path: Path):
 
 
 def test_an_unknown_limit_stays_unknown_and_a_given_one_is_marked(tmp_path: Path):
-    store = _build(tmp_path, _scene())
+    store = build_store(tmp_path, _scene())
     res = app.add_run(store=store, reader="project_parquet", data=str(_predictions(tmp_path)), limits=["max_boxes=224"])
     assert res.result["limits"]["max_boxes"] == 224 and res.result["limits_source"]["max_boxes"] == "given"
     assert res.result["limits"]["range_x_max_m"] is None and "range_x_max_m" in res.result["unknown_limits"]
@@ -139,7 +122,7 @@ def test_an_unknown_limit_stays_unknown_and_a_given_one_is_marked(tmp_path: Path
 
 def test_a_recording_that_failed_is_matched_by_the_next_call(tmp_path: Path, monkeypatch):
     """An incomplete match set has its own id, so it is never taken for the finished one."""
-    store = _build(tmp_path, _scene(H1), _scene(H2))
+    store = build_store(tmp_path, _scene(H1), _scene(H2))
     assert app.add_run(store=store, reader="synthetic", data=store).exit_code == 0
     real, broken = match_run.match_recording, [True]
 
@@ -160,7 +143,7 @@ def test_a_recording_that_failed_is_matched_by_the_next_call(tmp_path: Path, mon
 
 
 def test_match_in_worker_processes_gives_the_same_match_set(tmp_path: Path):
-    a, b = _build(tmp_path / "a", _scene(H1), _scene(H2)), _build(tmp_path / "b", _scene(H1), _scene(H2))
+    a, b = build_store(tmp_path / "a", _scene(H1), _scene(H2)), build_store(tmp_path / "b", _scene(H1), _scene(H2))
     for s in (a, b):
         assert app.add_run(store=s, reader="synthetic", data=s).exit_code == 0
     one, two = app.match(store=a), app.match(store=b, workers=2)

@@ -11,8 +11,15 @@ from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from helpers import reader_of
+
+import sensor_state
+from sensor_state.readers.synthetic import SceneRecording
+from sensor_state.runs import readers
+from sensor_state.runs.options import build_params
 
 NS = 1_000_000_000
+H1, H2 = "a" * 64, "b" * 64  # recording keys
 PRED_SCHEMA = pa.schema([
     ("sequence_id", pa.string()), ("frame_id", pa.int64()), ("frame_number", pa.int64()), ("prediction_id", pa.int64()),
     ("class_name", pa.string()), ("class_id", pa.int64()), ("subset", pa.string()),
@@ -60,3 +67,15 @@ def write_saver_folder(folder: Path, sequences: Mapping[str, Sequence[tuple[int,
                 "configuration": {"confidence_threshold": threshold, "class_mapping": CLASS_MAPPING}}
     (folder / "dataset_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return folder
+
+
+def project_reader(folder: Path, *options: str):
+    spec = readers.discover()["project_parquet"]
+    return spec.factory(str(folder), build_params(spec.params, list(options)))
+
+
+def build_store(tmp_path: Path, *scenes: SceneRecording) -> str:
+    store = str(tmp_path / "store")
+    res = sensor_state.build(out=store, reader=reader_of(*scenes))
+    assert res.exit_code == 0, res.problems
+    return store

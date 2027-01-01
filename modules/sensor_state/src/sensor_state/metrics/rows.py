@@ -426,6 +426,7 @@ class Facts:
     views: sel.Views
     sensor: SensorFacts
     notes: tuple[str, ...] = ()
+    manifest: Mapping[str, Any] = field(default_factory=dict)
 
 
 def open_facts(store: str | Location, version: str | None = None, *, lock_it: bool = True, sensor_set: str | None = None) -> Facts:
@@ -445,4 +446,4 @@ def open_facts(store: str | Location, version: str | None = None, *, lock_it: bo
     if lock_it:
         sel.lock(con, *loc.roots)
     note = copy_note(loc, vid, manifest)
-    return Facts(str(store), vid, con, views, sensor, (note,) if note else ())
+    return Facts(str(store), vid, con, views, sensor, (note,) if note else (), manifest)

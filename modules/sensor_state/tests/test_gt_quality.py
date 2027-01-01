@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
@@ -133,13 +134,13 @@ def town(lag_s: float = 0.0, *, recs: int = 24, side: float = 0.5, pose_ms: floa
                     continue
                 if not fixed:
                     x, y = x + rng.normal(0, 0.05), y + rng.normal(0, 0.05)
-                objects.append({"object_key": f"{key}-{c}", "frame_key": key, "recording_key": rec, "track_key": f"{rec}-{c}", "kind": "object", "class": "PassengerCar", "x_m": x, "y_m": y, "length_m": 4.5,
+                objects.append({"object_key": f"{key}-{c}", "frame_key": key, "recording_key": rec, "track_key": f"{rec}-{c}", "track_id": str(c), "kind": "object", "class": "PassengerCar", "x_m": x, "y_m": y, "length_m": 4.5,
                                 "yaw_deg": 0.0 - math.degrees(head[k]), "distance_m": math.hypot(x, y), "lidar_points": 30 if lidar else None, "lidar_blocked_share": 0.0 if lidar else None, "label_kind": kind, "meta_json": "{}", **pose})
     con = duckdb.connect()
     pose_cols = dict.fromkeys(("ego_x_m", "ego_y_m", "ego_yaw_deg", "ego_yaw_rate_deg_s", "ego_speed_m_s", "ego_offset_ms", "lidar_offset_ms"), F) | {"frame_index": I, "frame_time_ns": I}
     _table(con, "recording", {"recording_key": S, "start_ns": I, "duration_s": F, "n_frames": I, "label_kind": S, "meta_json": S}, recordings)
     _table(con, "frame", {"frame_key": S, "recording_key": S, "labelled": B, **pose_cols}, frames)
-    _table(con, "objects", {"object_key": S, "frame_key": S, "recording_key": S, "track_key": S, "kind": S, "class": S, "x_m": F, "y_m": F, "length_m": F, "yaw_deg": F, "distance_m": F, "lidar_points": I,
+    _table(con, "objects", {"object_key": S, "frame_key": S, "recording_key": S, "track_key": S, "track_id": S, "kind": S, "class": S, "x_m": F, "y_m": F, "length_m": F, "yaw_deg": F, "distance_m": F, "lidar_points": I,
                             "lidar_blocked_share": F, "label_kind": S, "meta_json": S, **pose_cols}, objects)
     from sensor_state.metrics.views import create_fact_views
     create_fact_views(con)
@@ -179,3 +180,87 @@ def test_the_answer_keeps_its_contract_and_its_cases_can_be_opened():
     assert "suspicions" in Q.render(got)
     none = Q.compute("x", opened=town(0.0, recs=2, lidar=False))["kinds"][0]
     assert {r["rule"]: r["checked"] for r in none["rules"]}["empty"] == 0 and none["moments"]["lidar"]["median_ms"] is None and "not measurable" in Q.render({**got, "kinds": [none]})
+
+
+# ------------------------------------------------------------------------------------------------ the fair draw
+
+
+def suspicions(cases: dict[str, int], *, shuffle: int | None = None, same: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The answer of the rule "empty" when the recordings have so many suspicions each. ``same``: recordings in which all labels have one track number and time."""
+    rows = [(rec, i) for rec, n in cases.items() for i in range(n)]
+    if shuffle is not None:
+        rows = [rows[i] for i in np.random.default_rng(shuffle).permutation(len(rows))]
+    rec, nr = np.array([r for r, _ in rows]), np.array([i for _, i in rows])
+    n, zero = len(rows), np.zeros(len(rows))
+    a = R.Labels(recording=rec, frame=nr, time_s=nr * STEP, track=np.array([f"k{i}" for i in nr]), cls=np.array(["PassengerCar"] * n), x=nr + 1.0, y=zero, length=zero + 4.5, wx=zero, wy=zero, wyaw=zero,
+                 turn=zero, points=zero, hidden=zero)
+    names = {"object_key": np.array([f"{r}/{i}" for r, i in rows]), "track_id": np.array([str(i) for i in nr]), "time_ns": nr * 5, "yaw": zero, "clear": ~np.isin(rec, same)}
+    yes = np.ones(n, bool)
+    return Q.summarise("empty", a, R.Found(yes, yes, np.full(n, np.nan)), {(r, i): i + 3 for r, i in rows}, names)
+
+
+def order_of(got: dict[str, Any]) -> list[str]:
+    return [c["recording_key"] for c in got["draw"]]
+
+
+def test_the_draw_is_the_same_every_time_and_takes_one_case_per_recording():
+    many = {f"r{i}": 1 + i % 7 for i in range(90)}
+    got = suspicions(many)
+    assert suspicions(many, shuffle=1)["draw"] == suspicions(many, shuffle=2)["draw"] == got["draw"]
+    assert len(got["draw"]) == len(set(order_of(got))) == Q.DRAW and got["draw_recordings"] == 90
+    for c in got["draw"]:                                             # what names the label belongs to the row
+        i = int(c["track_id"])
+        assert (c["object_key"], c["frame_time_ns"], c["frame_index"], c["x_m"]) == (f"{c['recording_key']}/{i}", 5 * i, i + 3, i + 1.0)
+    assert len({c["track_id"] for c in got["draw"]}) > 3              # not always the first case of a recording
+
+
+def test_a_new_recording_keeps_the_order_of_the_others():
+    old = order_of(suspicions({f"r{i}": 2 for i in range(40)}))
+    new = order_of(suspicions({f"r{i}": 2 for i in range(50)}))
+    assert [r for r in new if r in old] == old and len(new) == 50
+
+
+def test_a_recording_with_many_cases_is_not_drawn_earlier():
+    places = []
+    for k in range(300):
+        recs = {f"set{k}-{i}": 1 for i in range(20)}
+        heavy = f"set{k}-0"
+        light = order_of(suspicions(recs))
+        assert order_of(suspicions({**recs, heavy: 30})) == light     # the number of cases changes nothing
+        places.append(light.index(heavy))
+    assert np.mean(places) == pytest.approx(9.5, abs=1.0)             # the middle of 0 to 19; the standard error is 0.33
+
+
+def test_unclear_labels_stay_out_of_the_draw_and_are_counted():
+    got = suspicions({"a": 3, "b": 5, "c": 2}, same=("b",))
+    assert sorted(order_of(got)) == ["a", "c"] and got["draw_recordings"] == 2 and got["unclear_identity"] == 5 and got["largest_sequence_share"] == 0.5
+    assert {c["recording_key"]: c["clear_identity"] for c in got["cases"]} == {"a": True, "b": False, "c": True}
+
+
+def test_the_draw_of_a_store_names_the_right_labels():
+    con = town(0.0, recs=3)
+    con.execute("UPDATE objects SET lidar_points = 0 WHERE object_key LIKE '%-10-%'")
+    con.execute("UPDATE objects SET track_id = 'x' WHERE object_key LIKE 'r1-10-%'")      # one number for several objects at one time
+    got = Q.compute("x", opened=con)
+    assert not check(got, schema("gt_quality")) and got["usage"] == "test" and len(got["rules_sha256"]) == 64
+    rules = {r["rule"]: r for r in got["kinds"][0]["rules"]}
+    assert all(("draw" in r) == (r["of"] == "labels") for r in rules.values())
+    empty = rules["empty"]
+    assert sorted(order_of(empty)) == ["r0", "r2"] and empty["unclear_identity"] > 1
+    for c in empty["draw"]:
+        row = con.execute("SELECT recording_key, track_id, frame_time_ns, frame_index, round(x_m, 2), round(yaw_deg, 2), track_key FROM objects WHERE object_key = ?", [c["object_key"]]).fetchone()
+        assert row == (c["recording_key"], c["track_id"], c["frame_time_ns"], c["frame_index"], pytest.approx(c["x_m"], abs=0.011), pytest.approx(c["yaw_deg"], abs=0.011), c["track"])
+    json.dumps(got)
+
+
+def test_the_old_cases_are_as_before():
+    rows = {"r0": 4, "r1": 1, "r2": 3}
+    got = suspicions(rows)["cases"]
+    assert [(c["recording_key"], c["distance_m"]) for c in got] == [("r0", 1.0), ("r1", 1.0), ("r2", 1.0), ("r0", 2.0), ("r2", 2.0)]
+    assert list(got[0])[:9] == ["recording_key", "frame_index", "value", "note", "track", "class", "distance_m", "x_m", "y_m"]
+
+
+@pytest.mark.parametrize(("split", "usage"), [("train", "train"), ("TRAIN", "train"), ("test", "test"), ("val", "test"), ("tiny_train", "test"), ("training", "test"), ("", "test"), (None, "test")])
+def test_only_the_split_train_is_training_data(split, usage):
+    assert Q.origin({"reader": {"params": {"split": split, "label_stream": "s"}}}) == {"usage": usage, "label_stream": "s"}
+    assert Q.origin({}) == {"usage": "test", "label_stream": ""} == Q.origin({"reader": {"params": None}})

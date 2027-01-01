@@ -6,8 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from run_sources import NS, pbox, write_saver_folder
-from test_runs import H1, H2, _build, _reader
+from run_sources import H1, H2, NS, build_store, pbox, project_reader, write_saver_folder
 
 from sensor_state import app
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, box, ego_at, lidar_points, radar_points
@@ -39,13 +38,13 @@ def old_import(monkeypatch):
 
 
 def test_the_reader_counts_a_subclass_as_its_main_class(tmp_path: Path):
-    b = _reader(Path(_saved(tmp_path / "p", H1))).boxes(H1)
+    b = project_reader(Path(_saved(tmp_path / "p", H1))).boxes(H1)
     assert sorted(b.pred_class.tolist()) == ["LargeVehicle", "PassengerCar", "RidableVehicle"]
     assert sorted(b.source_class.tolist()) == ["Bicycle", "Bus", "PassengerCar"]
 
 
 def test_an_old_run_is_corrected_when_it_is_matched_again(tmp_path: Path, old_import):
-    store = _build(tmp_path, _scene(H1))
+    store = build_store(tmp_path, _scene(H1))
     old = app.add_run(store=store, reader="project_parquet", data=_saved(tmp_path / "p", H1), checkpoint_sha256=SHA, run_name="night").result
     old_import.undo()
     # the match corrects on its own, whatever asked for it
@@ -67,7 +66,7 @@ def test_an_old_run_is_corrected_when_it_is_matched_again(tmp_path: Path, old_im
 
 
 def test_a_night_that_goes_on_after_the_update(tmp_path: Path, old_import):
-    store = _build(tmp_path, _scene(H1), _scene(H2))
+    store = build_store(tmp_path, _scene(H1), _scene(H2))
     app.add_run(store=store, reader="project_parquet", data=_saved(tmp_path / "p1", H1), checkpoint_sha256=SHA)
     old_import.undo()
     grown = app.add_run(store=store, reader="project_parquet", data=_saved(tmp_path / "p2", H2), append="latest", checkpoint_sha256=SHA)
@@ -80,7 +79,7 @@ def test_a_night_that_goes_on_after_the_update(tmp_path: Path, old_import):
 
 
 def test_a_run_without_subclasses_stays_the_same(tmp_path: Path, old_import):
-    store = _build(tmp_path, _scene(H1))
+    store = build_store(tmp_path, _scene(H1))
     data = str(write_saver_folder(tmp_path / "p", {H1: [(NS, [pbox(20.1, 0.0, 0.9, cls="RidableVehicle")])]}))
     old = app.add_run(store=store, reader="project_parquet", data=data, checkpoint_sha256=SHA).result
     old_import.undo()

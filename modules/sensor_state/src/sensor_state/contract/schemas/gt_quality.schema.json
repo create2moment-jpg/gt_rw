@@ -13,12 +13,21 @@
       "checked": {"type": "integer", "minimum": 0, "description": "0: not measurable here"}, "fired": {"type": "integer", "minimum": 0, "description": "suspicions, not proven errors"},
       "recordings": {"type": "integer", "minimum": 0}, "recordings_checked": {"type": "integer", "minimum": 0},
       "by_distance": {"type": ["array", "null"], "items": {"$ref": "#/$defs/band"}}, "by_turn": {"type": "array", "items": {"$ref": "#/$defs/band"}, "description": "by our own turn rate, deg/s"},
-      "cases": {"type": "array", "maxItems": 20, "description": "the largest first, at most two per recording", "items": {"type": "object", "required": ["recording_key", "frame_index", "value", "note"], "properties": {
-        "recording_key": {"type": "string"}, "frame_index": {"type": "integer", "description": "stored index"}, "value": {"type": ["number", "null"]}, "note": {"type": "string"},
-        "track": {"type": "string"}, "class": {"type": "string"}, "distance_m": {"type": "number"}, "x_m": {"type": "number"}, "y_m": {"type": "number"}}}}}}
+      "cases": {"type": "array", "maxItems": 20, "description": "the largest first, at most two per recording", "items": {"$ref": "#/$defs/case"}},
+      "draw": {"type": "array", "maxItems": 60, "description": "label rules only: a fair draw, one case per recording in the order of a hash; only from this list may a share of wrong labels be estimated", "items": {"$ref": "#/$defs/case"}},
+      "draw_recordings": {"type": "integer", "minimum": 0, "description": "recordings the draw could choose from"},
+      "unclear_identity": {"type": "integer", "minimum": 0, "description": "suspicions left out of the draw: the track number is not unique in the frame"},
+      "largest_sequence_share": {"type": ["number", "null"], "description": "share of the suspicions in the recording that has most; null: none"}}},
+    "case": {"type": "object", "required": ["recording_key", "frame_index", "value", "note"], "properties": {
+      "recording_key": {"type": "string"}, "frame_index": {"type": "integer", "description": "stored index"}, "value": {"type": ["number", "null"]}, "note": {"type": "string"},
+      "track": {"type": "string"}, "class": {"type": "string"}, "distance_m": {"type": "number"}, "x_m": {"type": "number"}, "y_m": {"type": "number"},
+      "object_key": {"type": "string"}, "track_id": {"type": "string"}, "frame_time_ns": {"type": "integer"}, "clear_identity": {"type": "boolean"},
+      "length_m": {"type": ["number", "null"]}, "yaw_deg": {"type": ["number", "null"], "description": "in the axes of our car"}}}
   },
   "properties": {
     "schema_version": {"const": "1"}, "kind": {"const": "gt_quality"}, "dataset_version": {"type": "string"},
+    "usage": {"enum": ["train", "test"], "description": "train only for the split train; everything else counts as test"}, "label_stream": {"type": "string"},
+    "rules_sha256": {"type": "string", "description": "the rule file this answer was made with"},
     "kinds": {"type": "array", "items": {"type": "object", "required": ["label_kind", "recordings", "frames", "labels", "without_track", "rules", "label_time", "moments", "points_by_turn"], "properties": {
       "label_kind": {"type": ["string", "null"]}, "recordings": {"type": "integer"}, "frames": {"type": "integer"}, "labels": {"type": "integer"}, "without_track": {"type": "integer"},
       "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}},
