@@ -72,7 +72,7 @@ from sensor_state.store.validate import validate_store
 from sensor_state.store.versions import changes, list_versions, render_versions
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "gt-quality", "label", "link", "list", "match", "metrics", "report", "schema", "sets", "take-run",
+COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "gt-quality", "label", "link", "list", "match", "metrics", "missing-labels", "report", "schema", "sets", "take-run",
             "trial", "turning", "validate", "versions", "views", "weakspots", "why")
 
 
@@ -1108,6 +1108,15 @@ def gt_quality(*, store: str, base: str | None = None) -> Result:
     from sensor_state.metrics import gt_quality as check
 
     return Result("gt-quality", 0, check.compute(_at(store, base)), [])
+
+
+@_guard("missing-labels")
+def missing_labels(*, store: str, models: Sequence[tuple[str, str]], base: str | None = None) -> Result:
+    """Which objects do several models see that have no label. ``models``: (match set id, name) of at least two different models
+    (:func:`sensor_state.metrics.missing_labels_run.compute`, schema ``missing-labels``)."""
+    from sensor_state.metrics import missing_labels_run as check
+
+    return Result("missing-labels", 0, check.compute(_at(store, base), models), [])
 
 
 @_guard("turning")

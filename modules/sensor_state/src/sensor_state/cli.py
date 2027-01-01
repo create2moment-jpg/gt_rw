@@ -71,6 +71,14 @@ def _base_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base", metavar="STORE", help="of a results folder: where the store with the scene facts is (default: the path noted by `link`)")
 
 
+def _named(text: str) -> tuple[str, str]:
+    """``MATCH_SET=NAME`` of one model."""
+    ident, sep, name = text.partition("=")
+    if not (sep and ident.strip() and name.strip()):
+        raise argparse.ArgumentTypeError("give MATCH_SET=NAME, for example 3f2a...=night 12")
+    return ident.strip(), name.strip()
+
+
 def _config_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--profile", help="named profile (1v5r, gt)")
     p.add_argument("--config", dest="config_file", help="TOML file with your own values")
@@ -234,6 +242,12 @@ def parser() -> argparse.ArgumentParser:
     _common(gq)
     gq.add_argument("--store", required=True)
     _base_arg(gq)
+
+    ml = sub.add_parser("missing-labels", help="objects without a label that several models see, in several labelled frames in a row: suspicions, not proven errors")
+    _common(ml)
+    ml.add_argument("--store", required=True)
+    _base_arg(ml)
+    ml.add_argument("--model", dest="models", action="append", default=[], type=_named, metavar="MATCH_SET=NAME", help="id of a match set and the name of its model; at least two, of different configs (two checkpoints of one config are one opinion)")
 
     tu = sub.add_parser("turning", help="do the boxes lag while our car turns: the direction error of parked vehicles against our turn rate, as a time in ms")
     _common(tu)
@@ -452,6 +466,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
                        slices_file=a.slices_file, sensor_set=a.sensor_set, **base)
     if a.command == "gt-quality":
         return app.gt_quality(store=a.store, **base)
+    if a.command == "missing-labels":
+        return app.missing_labels(store=a.store, models=a.models, **base)
     if a.command == "turning":
         return app.turning(store=a.store, run=a.run, label_kind=a.label_kind, **base)
     if a.command == "ap-check":
@@ -556,6 +572,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(render_why(res.result))
     elif res.command == "gt-quality" and res.result.get("kind") == "gt_quality":
         from sensor_state.metrics.gt_quality import render
+
+        print(render(res.result))
+    elif res.command == "missing-labels" and res.result.get("kind") == "missing_labels":
+        from sensor_state.metrics.missing_labels_run import render
 
         print(render(res.result))
     elif res.command == "turning" and res.result.get("kind") == "turning":

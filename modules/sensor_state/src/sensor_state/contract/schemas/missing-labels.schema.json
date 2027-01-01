@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "dataset_version", "usage", "label_stream", "rules_sha256", "rule", "models", "searched", "box_columns", "kinds", "settings"],
+  "$defs": {
+    "suspicion": {"type": "object", "additionalProperties": false, "description": "one object over labelled frames in a row, in the axes of our car. Place: the middle of the boxes of the models in the frame shown; size, height and heading: of their best scored box",
+      "required": ["recording_key", "class", "frame_index", "frame_time_ns", "x_m", "y_m", "z_m", "length_m", "width_m", "height_m", "yaw_deg", "distance_m", "frames", "first_frame_index", "last_frame_index", "seen_by", "points", "boxes"],
+      "properties": {
+        "recording_key": {"type": "string"}, "class": {"type": "string"}, "frame_index": {"type": "integer", "description": "stored index of the frame to look at: most models, then nearest"}, "frame_time_ns": {"type": "integer"},
+        "x_m": {"type": "number"}, "y_m": {"type": "number"}, "z_m": {"type": ["number", "null"]}, "length_m": {"type": ["number", "null"]}, "width_m": {"type": ["number", "null"]}, "height_m": {"type": ["number", "null"]},
+        "yaw_deg": {"type": ["number", "null"]}, "distance_m": {"type": "number"}, "frames": {"type": "integer", "minimum": 3}, "first_frame_index": {"type": "integer"}, "last_frame_index": {"type": "integer"},
+        "seen_by": {"type": "array", "items": {"type": "string"}, "description": "ids of models"},
+        "points": {"type": "array", "description": "[frame_time_ns, x_m, y_m] per frame: what names this object, because it has no track number", "items": {"type": "array", "items": {"type": "number"}}},
+        "boxes": {"type": "array", "description": "the boxes of the models, as box_columns says", "items": {"type": "array"}}}}
+  },
+  "properties": {
+    "schema_version": {"const": "1"}, "kind": {"const": "missing_labels"}, "dataset_version": {"type": "string"},
+    "usage": {"enum": ["train", "test"], "description": "train only for the split train; everything else counts as test"}, "label_stream": {"type": "string"},
+    "rules_sha256": {"type": "string", "description": "the rule file this answer was made with"}, "rule": {"const": "several_models"},
+    "models": {"type": "array", "description": "as the caller named them", "items": {"type": "object", "required": ["id", "name", "match_set_id", "score_limit", "score_limit_by_class", "evaluation_range_known", "frames"], "properties": {
+      "id": {"type": "string"}, "name": {"type": "string"}, "match_set_id": {"type": "string"}, "score_limit": {"type": "number"}, "score_limit_by_class": {"type": "object", "additionalProperties": {"type": "number"}},
+      "evaluation_range_known": {"type": "boolean"}, "frames": {"type": "integer", "minimum": 0, "description": "labelled frames it evaluated"}}}},
+    "searched": {"type": "object", "required": ["evaluation_range", "text", "at_most_m"], "description": "where all models are judged; evaluation_range null: none of them has one noted", "properties": {
+      "evaluation_range": {"type": ["object", "null"]}, "text": {"type": "string"}, "at_most_m": {"type": "number"}}},
+    "box_columns": {"type": "array", "items": {"type": "string"}},
+    "kinds": {"type": "array", "items": {"type": "object", "required": ["label_kind", "recordings", "recordings_checked", "frames_checked", "frames_without_pose", "fired", "fired_recordings", "continues_label", "largest_sequence_share", "suspicions", "largest"], "properties": {
+      "label_kind": {"type": ["string", "null"]}, "recordings": {"type": "integer", "minimum": 0}, "recordings_checked": {"type": "integer", "minimum": 0, "description": "with a frame that two models evaluated; only these were searched"},
+      "frames_checked": {"type": "integer", "minimum": 0}, "frames_without_pose": {"type": "integer", "minimum": 0, "description": "of the checked ones; nothing can be followed there"},
+      "fired": {"type": "integer", "minimum": 0, "description": "suspicions in all recordings, not proven errors"}, "fired_recordings": {"type": "integer", "minimum": 0},
+      "continues_label": {"type": "integer", "minimum": 0, "description": "chains that go on from a labelled object, or into one: often only hidden, not in the list"},
+      "largest_sequence_share": {"type": ["number", "null"], "description": "share of the suspicions in the recording that has most; null: none"},
+      "suspicions": {"type": "array", "description": "all of the first 60 recordings with a suspicion, in the order of a hash of the recording key. A fair draw takes one per recording", "items": {"$ref": "#/$defs/suspicion"}},
+      "largest": {"type": "array", "description": "at most 20: more models, then more frames, then nearer; at most two per recording", "items": {"$ref": "#/$defs/suspicion"}}}}},
+    "settings": {"type": "object", "additionalProperties": {"type": "number"}}
+  }
+}
