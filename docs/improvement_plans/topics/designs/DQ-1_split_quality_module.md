@@ -26,11 +26,24 @@ Areas the owner wants in the map: data quality, performance evaluation, sensor s
 |---|---|
 | Read how the generation chooses splits | done, plan sections 2 and 3 |
 | Map of the libraries, folder structure, dependency rules | done, plan sections 4 to 6 |
-| Plan with interface, then review by another model (Fable) | plan written; **review running (Fable)**. Next: put accepted findings into the plan, then build steps 1 to 5 |
+| Plan with interface, then review by another model (Fable) | done: build with changes, see "Changes after the review". Next: build steps 1, 2, 4, then 5, then 6 |
 | Package with tests | open |
 | Workbench: form in Run Control, result on GT quality | open |
 | Guide and prompt for the generation side (the reference project is read-only for us) | open |
 | Commit and push | open; the owner said: push the split quality library once it is reviewed and built |
+
+## Changes after the review (Fable, 2027-01-01): these win over the plan below
+1. **Name: `split_quality`** (the owner's word). `data_quality` is used three times in xflow for other things. Folder `modules/split_quality`, schemas `split_quality.*/1`, later `xflow-split-quality`. Read `data_quality` below as `split_quality`. The curation table already has a column `data_quality_findings`: ask the generation team what it holds.
+2. **Version 1 = steps 1, 2, 4, 5, 6. Step 3 (moving the label rules) is a later change of its own**, when a host without `sensor_state` must measure. So version 1 has no `rules.py`, `SplitData`, `Check`, `measure_split`; the core needs only the standard library. README rule 1 stays; `ALLOWED_LIBRARY_IMPORTS = {"split_quality": set()}`, plug-ins as today.
+3. **Status `not_applicable`**: the check does not concern the split (no label stream of this task). Always used, counted on its own. The list = all train ids of the dataset version minus `leave_out`; it never drops a split of another task.
+4. **No list from a part.** Mode `select` needs `min_measured` (share of the applicable train splits with status ok). Below it: exit 3, no list. The converter refuses a *Try* folder.
+5. **A retried split is not a duplicate.** The converter reads like the runner: the last line per id counts. Different records for one split and check from different record files are an error.
+6. **A rule with fewer than `min_checked` cases abstains.** A split is `cannot_judge` only when every rule abstains, or the record is missing or failed.
+7. **Protection:** `min_known` (share of splits whose group is known); below it the protection cannot be checked: exit 3, no list. "Unknown" is its own row in the loss table. `label_kind` is a built-in group, and a rule can be limited to `label_kind = "auto"`.
+8. **Exit codes:** 0 done (the headline says PARTIAL when splits are missing or failed), 2 wrong input, 3 a list was asked for but not written, 4 `verify` found a difference. A list exists only after exit 0.
+9. **Source:** records carry the digest of the rule file that made them. Dataset version 0 ("newest") is refused; `decide` refuses mixed sources.
+10. **Training guide (step 6):** the hook filters `dataset_split or usage`, so it refuses when `dataset_split` is set to something else; ids must be unique (a duplicate trains twice); set the one key, never replace the dictionary. Cached streams are reused only while processor version and inputs are the same.
+11. **Python:** the package declares 3.12 like xflow; our workbench runs 3.13 and uses it by path. Tests run by path on ours; the wheel proof needs a 3.12 environment with build tools and says "not proven" without one. How the workbench takes a moved package on 3.13 is an open question.
 
 ## Plan DQ-1: a family of libraries, `data_quality` first
 
