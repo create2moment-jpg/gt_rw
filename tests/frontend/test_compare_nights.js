@@ -102,6 +102,20 @@ export async function register(base) {
       await until(() => w.log.includes('go scorecard'));
       expect(`${w.states.scorecard.a}|${w.states.scorecard.b}|${w.states.scorecard.group.join()}`).toBe('set_n1|null|run_n2,run_n1');
     });
+    it('from the player: the ticked runs are drawn together there; the same model run twice is drawn once; one that is not matched goes to the Scorecard', async () => {
+      const go = async (/** @type {[string, string][]} */ ...listed) => {
+        const w = world(), d = D.addRunsToPlayer(w.ctx, 'rec_a', { api: w.api, store: w.store, models: { catalogue: async () => (/** @type {any} */ ({ models: listed.map(([n, state]) => ({ id: `set_${n}`, run_id: `run_${n}`, name: n, state })), recordings: [] })) },
+          play: async (/** @type {any} */ _c, /** @type {string} */ m, /** @type {any} */ p) => { w.log.push(`play ${[m, ...p.beside].join()} on ${p.recording}`); return true; } });
+        await d.ready;
+        box(d.el, 'n2').click();
+        main(d.el).click();
+        await until(() => /^(play|go)/.test(w.log[w.log.length - 1] || ''));
+        return w.log[w.log.length - 1];
+      };
+      expect(await go(['n2', 'ready'], ['n1', 'ready'], ['n9', 'ready'])).toBe('play set_n2,set_n1 on rec_a');
+      expect(await go(['n2', 'ready'])).toBe('play set_n2 on rec_a');
+      expect(await go(['n2', 'not_matched'], ['n1', 'ready'])).toBe('go scorecard');
+    });
     it('the same results twice are no comparison, and nothing that was open changes', async () => {
       const w = world({ same: true }), d = D.openCompareNights(w.ctx, { ticked: ['n1', 'n2'], api: w.api, store: w.store });
       await d.ready;

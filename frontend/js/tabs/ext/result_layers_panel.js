@@ -35,7 +35,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, /** @type {s
 export class LayersPanel {
   /**
    * @param {{st: any, color: (i: number) => string, line: (i: number) => string, base: string, env: () => PanelEnv, show: (k: string, on: boolean) => void, solo: (k: string) => void,
-   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void}} o
+   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void, addRuns: () => void}} o
    */
   constructor(o) {
     this.o = o;
@@ -94,7 +94,7 @@ export class LayersPanel {
     const { openPicker } = await import('./result_layers_picker.js');
     const e = this.o.env(), th = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     this.close = openPicker({ base: this.o.base, current: this.o.recording(), selected: e.infos.filter((i) => this.o.st.shown[fam(i)]).map((i) => i.id), colorOf: (s) => SLOT_COLORS[th][s],
-      onCompare: (key, ids) => this.o.compare(key, ids), onLook: () => this.o.reload(), onClose: () => { this.close = null; } });
+      onCompare: (key, ids) => this.o.compare(key, ids), onLook: () => this.o.reload(), onMore: () => this.o.addRuns(), onClose: () => { this.close = null; } });
   }
 
   renderList() {

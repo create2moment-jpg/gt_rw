@@ -3,13 +3,16 @@
  * "Compare nights": a dialog to tick two or more nights. Their results are copied into one folder (backend night_compare.py, one night after the
  * other), which is then the open results store, and the Scorecard shows them together: two in detail, all of them in one table (compare_group.js).
  *
- *     openCompareNights(ctx, { ticked: ['<run of Run Control>'], done })     done: called when they are ready (default: go to the Scorecard)
+ *     openCompareNights(ctx, { ticked: ['<run of Run Control>'], done })     done(run ids): called when they are ready (default: go to the Scorecard)
+ *     addRunsToPlayer(ctx, recording)     the same dialog, and then the player draws all of them, on this recording when they all have it
  */
 import { h, clear } from '../../core/util.js';
 import { toast } from '../../components/ui.js';
 import { LauncherApi } from './launcher_api.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { nightList } from './night_menu.js';
+import { playModel } from './play_model.js';
+import { CatalogueApi } from './result_layers_picker.js';
 import { useSettings } from './scene_facts_logic.js';
 import { MAX_NIGHTS, blocked, nightOfFolder, nightRows, setsOf } from './compare_nights_logic.js';
 
@@ -19,7 +22,7 @@ import { MAX_NIGHTS, blocked, nightOfFolder, nightRows, setsOf } from './compare
 
 /**
  * @param {import('../registry.js').AppContext} ctx
- * @param {{ticked?: string[], done?: () => void, api?: Nights, store?: Store}} [o] ticked: nights ticked at the start; none = those that are open now
+ * @param {{ticked?: string[], done?: (runs: string[]) => unknown, api?: Nights, store?: Store}} [o] ticked: nights ticked at the start; none = those that are open now
  * @returns {{el: HTMLDialogElement, ready: Promise<void>}}
  */
 export function openCompareNights(ctx, o = {}) {
@@ -77,7 +80,7 @@ export function openCompareNights(ctx, o = {}) {
       ctx.bus.emit('runs-refresh', {});
       el.close();
       el.remove();            // the browser reports the close late when the page is in the background
-      if (o.done) o.done(); else ctx.navigate('scorecard');
+      if (o.done) await o.done(group); else ctx.navigate('scorecard');
     } catch (err) {
       working = false;
       if (gone) { toast(`The nights are not compared: ${/** @type {any} */ (err).message || err}`, 'error'); return; }
@@ -99,4 +102,24 @@ export function openCompareNights(ctx, o = {}) {
     }
   })();
   return { el, ready };
+}
+
+/**
+ * @param {import('../registry.js').AppContext} ctx @param {string} recording on screen now
+ * @param {{api?: Nights, store?: Store, play?: typeof playModel, models?: Pick<CatalogueApi, 'catalogue'>}} [o] for the tests
+ */
+export function addRunsToPlayer(ctx, recording, { play = playModel, models = new CatalogueApi(ctx.client.base || ''), ...o } = {}) {
+  return openCompareNights(ctx, { ...o, done: async (runs) => {
+    try {
+      const listed = (await models.catalogue()).models.filter((m) => runs.includes(m.run_id));
+      if (!listed.length || listed.some((m) => m.state !== 'ready')) {      // no judged boxes yet: the Scorecard names the run and has the button for it
+        toast('Not every run you ticked is matched with the labels yet: press "Prepare now" here, then play them', 'warn');
+        ctx.navigate('scorecard');
+        return;
+      }
+      if (listed.length < runs.length) toast('The same checkpoint with the same settings was run more than once: it is drawn once', 'warn');
+      const [first, ...beside] = listed.map((m) => m.id);
+      await play(ctx, first, { title: beside.length ? `${listed.length} runs` : listed[0].name, recording, beside });
+    } catch (err) { toast(`The runs cannot be played together: ${/** @type {any} */ (err).message || err}`, 'error'); }
+  } });
 }

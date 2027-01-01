@@ -12,6 +12,7 @@
  *   selected  model ids ticked at the start (e.g. the layers now in the player); the picker remembers the ticks when you pick another sequence
  *   onlyTicked  start with "Only sequences that all ticked models have"
  *   onCompare(recordingKey, modelIds)   "Compare selected": the ticked models that have this sequence (match set ids = layer ids, 2 or more)
+ *   onMore()  "Add other runs …": every run has a results folder of its own and this list shows the open one; without it the button is left out
  *   onLook()  a name, role or "about" was changed here, or an import became ready
  *   colorOf(slot) -> css colour of a model slot (default: Okabe-Ito, as the style of the layers); the line style comes from the model
  *   p.reload() after an import; p.selection() -> the ticked ids; p.destroy()
@@ -192,7 +193,7 @@ const CSS = `
 @media (max-width: 720px) { .rlp { grid-template-columns: minmax(0, 1fr); } }
 `;
 
-/** @typedef {{base?: string, current?: string, selected?: Iterable<string>, onlyTicked?: boolean, onCompare: (recordingKey: string, ids: string[]) => void, onLook?: () => void,
+/** @typedef {{base?: string, current?: string, selected?: Iterable<string>, onlyTicked?: boolean, onCompare: (recordingKey: string, ids: string[]) => void, onLook?: () => void, onMore?: () => void,
  *   colorOf?: (slot: number) => string, fetchImpl?: typeof fetch}} PickerOptions */
 
 /**
@@ -315,7 +316,7 @@ export function mountPicker(host, o) {
       diff.size ? h('div', { class: 'rlp-sub' }, `The ticked models differ in: ${META_FIELDS.filter((f) => diff.has(f.key)).map((f) => f.label.toLowerCase()).join(', ')}.`) : null,
       h('div', { class: 'rlp-foot' }, go, h('span', { class: 'rlp-sub', role: 'status' }, choice.ready ? `${choice.ids.length} models` : choice.ids.length > MAX_COMPARE ? `${choice.ids.length} models are ticked; the player shows at most ${MAX_COMPARE} at once.` : 'Tick two or more models that have this sequence.'),
         h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn', onclick: () => { void reload(); } }, 'Reload list')),
-      h('div', { class: 'rlp-sub' }, 'Captures made with this tool are not in this list yet.'));
+      o.onMore ? h('div', { class: 'rlp-foot' }, h('button', { type: 'button', class: 'btn', onclick: o.onMore }, 'Add other runs …'), h('span', { class: 'rlp-sub' }, 'This list shows the run that is open. Tick more of your runs to see them together.')) : null);
   }
 
   /** @param {boolean} [keepSearch] the search box keeps its focus while the list changes */
@@ -368,7 +369,8 @@ export function openPicker(o) {
     h('div', { class: 'rl-head' }, h('b', null, 'Compare models'), h('span', { class: 'spacer' }), h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => box.close() }, '✕')), host));
   box.addEventListener('keydown', (x) => x.stopPropagation());        // the shortcuts of the workbench stay out, and Esc closes the dialog
   document.body.append(box);
-  const picker = mountPicker(host, { ...o, onCompare: (key, ids) => { box.close(); o.onCompare(key, ids); } });
+  const more = o.onMore;
+  const picker = mountPicker(host, { ...o, onMore: more && (() => { box.close(); more(); }), onCompare: (key, ids) => { box.close(); o.onCompare(key, ids); } });
   box.addEventListener('close', () => { picker.destroy(); box.remove(); if (o.onClose) o.onClose(); });
   box.showModal();
   return () => box.close();

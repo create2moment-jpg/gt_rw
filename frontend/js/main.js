@@ -997,7 +997,9 @@ async function boot() {
     updateTopbar();
     const row = e && e.run ? runs.find((x) => x.run_id === e.run) : null;
     if (row && !row.error) {
+      const same = e.tab && e.tab === store.getState().tab;      // that page is open already: it is built again, else it keeps the results it had
       store.set({ run: e.run, ...(e.seq ? { seq: e.seq, frame: 0 } : {}), ...(e.tab ? { tab: e.tab } : {}) });
+      if (fresh && same) showTab(e.tab);
       if (fresh) bus.emit('data-reloaded', {});
     } else if (row) bus.emit('toast', { kind: 'error', message: `Run ${e.run} cannot be opened: ${row.error}` });
     else if (e && e.run) bus.emit('toast', { kind: 'warn', message: `Run ${e.run} does not exist (yet): the export probably failed or is still running. Its log in Run Control says why.` });

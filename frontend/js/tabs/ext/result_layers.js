@@ -110,6 +110,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     recording: () => key,
     compare: (k, ids) => { wanted = ids; stale = true; if (k === key) load(true); else ss.openRecording(k); },
     reload: () => { stale = true; load(true); },
+    addRuns: async () => { (await import('./compare_nights.js')).addRunsToPlayer(ctx, key); },
   });
 
   // ------------------------------------------------------------------ loading

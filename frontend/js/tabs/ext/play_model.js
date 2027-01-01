@@ -22,7 +22,7 @@ export async function playModel(ctx, model, { key = '', title, recording = null,
   if (first.why) throw new Error(first.why);
   const own = recordingsOf(catalogue, model), more = beside.map((id) => new Set(recordingsOf(catalogue, id))), recordings = own.filter((r) => more.every((m) => m.has(r)));
   if (!recordings.length) throw new Error('these models have no sequence in common');
-  const start = recording || (recordings.includes(first.recording) ? first.recording : recordings[0]);
+  const start = recording && (!beside.length || recordings.includes(recording)) ? recording : (recordings.includes(first.recording) ? first.recording : recordings[0]);
   state.resultLayersOpen = { recording: start, ids: [model, ...beside] };
   if (!await showRecording(ctx, start, api, { key, title, recordings })) { state.resultLayersOpen = null; return false; }
   toast(recordings.length === 1 ? beside.length ? 'These models have 1 sequence in common' : 'This run has 1 sequence' : `${recordings.length.toLocaleString('en-US')} sequences ${beside.length ? 'that all these models have' : 'of this run'}: choose one in the sequence list at the top`, 'info');
