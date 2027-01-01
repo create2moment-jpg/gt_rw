@@ -24,9 +24,14 @@ from __future__ import annotations
 
 import ast
 import os
+import re
+import shutil
+import tomllib
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 
 import helpers
+import pytest
 
 WS = helpers.WS
 PKG = "gtdebug_backend"
@@ -61,6 +66,7 @@ LAYER: dict[str, str] = {
     "profile": "feature", "fov": "feature", "geometry": "feature", "matching": "feature", "hypotheses": "feature",
     "analysis": "feature", "summary": "feature", "compare": "feature", "tracks": "feature", "explain": "feature",
     "evidence": "feature", "studies": "feature", "sensors": "feature", "diagnostics": "feature",
+    "added_results": "feature", "night_results": "feature", "night_compare": "feature", "restart": "feature",
     "radar_scans": "feature", "radar_attrs": "feature", "featuremaps": "feature", "negative_effects": "feature", "run_diff": "feature",
     "sensor_state_view": "feature", "result_layers": "feature",
     "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
@@ -86,10 +92,11 @@ GROUP: dict[str, str] = {
     "aeb": "aeb",
     "sensor_state_view": "sensor_state",   # the optional Sensor state plug-in (task.sensor_state): needs the api and the kernel only
     "result_layers": "result_layers",      # task.result_layers: several models on one recording; reads the store of the sensor state
+    **dict.fromkeys(("night_results", "night_compare", "added_results"), "nights"),   # finished nights and added result folders: Run Control and the model layers list them
     "diagnostics": "diagnostics",
     "integ_ref": "integ_ref",   # the reference integration: its own group, it may use the sensors group (radar filter rules)
     **dict.fromkeys(("launcher", "launcher_browse", "launcher_memory", "launcher_stop", "replay_presets",
-                     "training_logs", "live"), "integ"),
+                     "training_logs", "live", "restart"), "integ"),
 }
 # group -> groups it may import (its declared `requires`)
 GROUP_REQUIRES: dict[str, set[str]] = {
@@ -99,8 +106,9 @@ GROUP_REQUIRES: dict[str, set[str]] = {
     "aeb": {"det3d", "camera"},
     "diagnostics": {"det3d", "sensors", "camera"},
     "sensor_state": set(),
-    "result_layers": {"sensor_state", "integ"},   # integ: the guarded folder browser of Run Control (launcher_browse)
-    "integ": set(),
+    "nights": {"sensor_state"},
+    "result_layers": {"sensor_state", "integ", "nights"},   # integ: the guarded folder browser of Run Control (launcher_browse)
+    "integ": {"nights"},
     "integ_ref": {"integ", "sensors"},
 }
 
@@ -418,6 +426,38 @@ def _module_packages() -> dict[str, str]:
     return out
 
 
+# Which of our libraries a library may import (modules/README.md, rule 1). A new module needs an entry: a deliberate decision.
+ALLOWED_LIBRARY_IMPORTS: dict[str, set[str]] = {
+    "split_quality": set(),
+    "sensor_state": set(),
+    "sensor_state_loomy": {"sensor_state"},
+    "sensor_state_project_match": {"sensor_state"},
+}
+
+
+def _declared(package_dir: str) -> str:
+    """Everything the module declares as a dependency, as one text with ``_`` for ``-``."""
+    root = os.path.dirname(os.path.dirname(package_dir))
+    with open(os.path.join(root, "pyproject.toml"), "rb") as fh:
+        found = list(tomllib.load(fh)["project"].get("dependencies", []))
+    for name in ("requirements.txt", "requirements_internal.txt"):
+        path = os.path.join(root, name)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                found += fh.read().splitlines()
+    return "\n".join(found).replace("-", "_")
+
+
+def library_violations(packages: Mapping[str, str]) -> list[str]:
+    """For {package: folder}: what imports another library without being allowed to, or without declaring it."""
+    bad = [f"{pkg}: no entry in ALLOWED_LIBRARY_IMPORTS" for pkg in packages if pkg not in ALLOWED_LIBRARY_IMPORTS]
+    for pkg, folder in packages.items():
+        used = {name for p in _py_files(folder) for name in _top_imports(p) if name in packages and name != pkg}
+        bad += [f"{pkg} imports {name}" for name in sorted(used - ALLOWED_LIBRARY_IMPORTS.get(pkg, set()))]
+        bad += [f"{pkg} does not declare {name}" for name in sorted(used) if not re.search(rf"^(xflow_)?{name}\b", _declared(folder), re.MULTILINE)]
+    return bad
+
+
 def _top_imports(path: str) -> set[str]:
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read(), filename=path)
@@ -447,3 +487,21 @@ def test_a_self_contained_module_never_imports_the_workbench():
             if hits:
                 found.append(f"{os.path.relpath(p, WS)}: {sorted(hits)}")
     assert found == [], "modules/ stays self-contained (modules/README.md)"
+
+
+def test_libraries_import_only_what_the_table_allows():
+    assert library_violations(_module_packages()) == []
+
+
+def test_a_planted_library_import_is_found(tmp_path: Path):
+    packages = _module_packages()
+    if "split_quality" not in packages:
+        pytest.skip("modules/split_quality is not in this checkout")
+    there = tmp_path / "split_quality"
+    shutil.copytree(os.path.dirname(os.path.dirname(packages["split_quality"])), there, ignore=shutil.ignore_patterns("__pycache__"))
+    package = there / "src" / "split_quality"
+    packages = {**packages, "split_quality": str(package)}
+    assert library_violations(packages) == []
+    (package / "planted.py").write_text("def f():\n    from sensor_state.core import model\n", encoding="utf-8")
+    assert library_violations(packages) == ["split_quality imports sensor_state", "split_quality does not declare sensor_state"]
+    assert library_violations({"brand_new": str(package)})[0] == "brand_new: no entry in ALLOWED_LIBRARY_IMPORTS"
