@@ -45,7 +45,7 @@ _SQL = (
        LEFT JOIN m ON m.pk = p.prediction_key AND m.rk = ev.rk LEFT JOIN lab ON lab.ok = m.ok
        WHERE p.score IS NOT NULL AND p.pred_x_m IS NOT NULL AND p.pred_y_m IS NOT NULL""",
     """CREATE OR REPLACE TEMP TABLE judged AS SELECT l.*, coalesce(b.hit, false) AS hit FROM lab l LEFT JOIN (SELECT ok, arg_max(shown, score) AS hit FROM box WHERE ok IS NOT NULL GROUP BY 1) b USING (ok)
-       WHERE l.counted AND l.ok NOT IN (SELECT ok FROM m WHERE ok IS NOT NULL AND result IN ('not_supported', 'outside_range'))""",
+       WHERE l.counted AND l.ok NOT IN (SELECT ok FROM m WHERE ok IS NOT NULL AND result IN ('not_supported', 'ignored', 'outside_range'))""",
     "CREATE OR REPLACE TEMP TABLE wrong AS SELECT rk, fk, pk, cls, x, y FROM box WHERE ok IS NULL AND fits AND shown",
 )
 _NEAR = """SELECT l.rk, l.ok, w.pk FROM judged l JOIN wrong w ON w.fk = l.fk AND w.cls <> l.cls

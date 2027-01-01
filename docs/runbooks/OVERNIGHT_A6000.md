@@ -122,6 +122,12 @@ table, the earlier one is kept as `budget_old.csv`.
    DuckDB's own local web UI (`duckdb -ui`) loads an extension from the internet at its first start; use the plain shell or a notebook if the
    machine must stay offline.
 
+## How the numbers count
+
+- **Object found** comes first: the share of the labelled objects with a box at their place, whatever its class. **Right class** is the share of those with the right class. Recall, precision and AP need the right class.
+- **Ignore areas count nowhere**: labels and boxes in them are neither found, missed nor false. A night matched before this rule says "ignore areas still count" on the Scorecard; press **Match again** there (CPU only, no new inference).
+- **Is our AP the project's mAP?** Run Control, **Compare our AP with the project's mAP** (`67_compare_ap.sh`).
+
 ## What the evaluator is asked (one chunk)
 `evaluate.py --config_name C --run_mode long --environment AZURE --output_folder <chunk>/out --overrides ...`, started with the chunk folder as working
 directory (it writes `outputs/composed_config.yaml` there, never into the project). Overrides: `runtime_environment=LOCAL` (no cloud logging; the

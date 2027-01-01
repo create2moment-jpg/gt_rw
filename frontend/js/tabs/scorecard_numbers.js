@@ -28,7 +28,7 @@ const card = (title, ...kids) => h('section', { class: 'ov-card' }, h('h3', null
 
 /**
  * @param {{ctx: AppContext, model: string, reference: string | null, kind: string, running: boolean, synthetic: string[], names?: string[],
- *   setKind: (k: string) => void, shown: (op: any, kind: string) => void, api?: SensorStateApi}} o model: the selected one; reference: the one it is
+ *   rematched?: (old: string, made: string) => void, setKind: (k: string) => void, shown: (op: any, kind: string) => void, api?: SensorStateApi}} o model: the selected one; reference: the one it is
  *   compared with; names: in the order of the runs (A, B); running: a command runs, so nothing is calculated unasked; shown: the matching rule of
  *   the numbers, for the identity line
  */
@@ -147,12 +147,12 @@ export function createNumbers(o) {
     const stopped = err && err.code === 'cancelled';
     const { message, steps } = refusal(err, '', o.names && o.names.length === 2 ? o.names : undefined);
     // two models with different evaluation ranges: the way to a comparison is here, not on another page
-    const first = err && err.code === 'ranges_differ' ? steps.filter((s) => s.do === 'match').map((s, i) => act(s.label, () => { match(s.value); }, !i)) : [];
+    const first = err && (err.code === 'ranges_differ' || err.code === 'areas_differ') ? steps.filter((s) => s.do === 'match').map((s, i) => act(s.label, () => { match(s.value); }, !i)) : [];
     const box = note(stopped ? 'Stopped.' : message, ...(first.length ? first : [act('Try again', again)]));
     if (whole) clear(host).append(box); else host.append(box);
   }
 
-  /** Match one of the two models within the smaller range, for the comparison, then calculate. @param {any} what */
+  /** Match a model again (within the smaller range for a comparison, or because ignore areas still count), then calculate. @param {any} what */
   async function match(what) {
     cancel();
     const my = turn;
@@ -160,7 +160,9 @@ export function createNumbers(o) {
     try {
       const end = await followMatch(api, await api.post('metrics/match', what), (job) => { if (my === turn && job.state === 'running') clear(el).append(h('section', { class: 'ov-card ov-wait', role: 'status' }, runningMatch(api, job))); }, ctl.signal);
       if (my !== turn || !end) return;
-      if (end.state === 'done') run(); else clear(el).append(note(end.message || 'The matching did not finish.', act('Try again', () => { run(); }, true)));
+      // matched as it is: the model now has another match set, which the page must take; a match only to compare belongs to the old one
+      if (end.state === 'done' && !what.to_compare && o.rematched && end.match_set_id) o.rematched(what.match_set_id, end.match_set_id);
+      else if (end.state === 'done') run(); else clear(el).append(note(end.message || 'The matching did not finish.', act('Try again', () => { run(); }, true)));
     } catch (err) {
       if (my === turn && !isAbortError(err)) failed(el, /** @type {any} */ (err), run);
     }
@@ -173,7 +175,7 @@ export function createNumbers(o) {
   function draw(doc, kinds, kind, synthetic, weak, why) {
     const go = (/** @type {Partial<Parameters<typeof openCohorts>[1]>} */ to) => open(kind, to);
     const view = { doc, synthetic, names: o.names, roles: o.reference ? ['reference', 'selected'] : undefined, kind, by: 'class', list: '', why: '', run: 'a', fine: null, act: {
-      list: (/** @type {string} */ list) => go({ list }), match: () => go({}), text: (/** @type {string} */ text) => go({ text }),
+      list: (/** @type {string} */ list) => go({ list }), match: () => go({}), again: (/** @type {number} */ i) => { match({ match_set_id: runs[i] }); }, text: (/** @type {string} */ text) => go({ text }),
       distance() {}, near() {}, by() {}, open() {} } };
     const switchKind = kinds.length > 1 ? segmented(kinds.map((k) => ({ value: k, label: k === 'auto' ? 'automatic' : k })), kind, o.setKind, 'Which labels') : null;
     clear(el).append(
@@ -217,11 +219,12 @@ export function createNumbers(o) {
     const rate = (/** @type {number | null} */ x) => h('td', { class: 'r' }, x === null ? '–' : [h('span', { class: 'mx-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * x}%` })), num(x)]);
     const n = (/** @type {number | null} */ x) => h('td', { class: 'r' }, x === null ? '–' : x.toLocaleString('en-US'));
     return card('Which class?', whose(), h('div', { class: 'mx-scroll' }, h('table', { class: 'mx-tbl' },
-      h('thead', null, h('tr', null, h('th', null, 'class'), ['objects', 'found', 'missed', ...(boxes ? ['false'] : []), 'recall', ...(boxes ? ['precision'] : [])].map((x) => h('th', { class: 'r' }, x)))),
+      h('thead', null, h('tr', null, h('th', null, 'class'), [['objects', 'Labelled objects'], ['found', 'Share of the objects with a box at their place, whatever its class'], ['right class', 'Share of the found objects whose box has the right class'],
+        ...(boxes ? [['false', 'Boxes of this class that belong to no object of this class']] : []), ['recall', 'Found with the right class, of all objects'], ...(boxes ? [['precision', 'Boxes that are right, of all boxes of this class']] : [])].map(([x, t]) => h('th', { class: 'r', title: t }, x)))),
       h('tbody', null, rows.map((r) => {
         const click = () => go({ text: classCondition(r.name) });
         return h('tr', { class: 'go', tabindex: '0', title: `Open ${classCondition(r.name)} in the metrics view`, onclick: click, onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') click(); } },
-          h('td', null, r.name), n(r.objects), n(r.found), n(r.missed), boxes ? n(r.false) : null, rate(r.recall), boxes ? rate(r.precision) : null);
+          h('td', null, r.name), n(r.objects), rate(r.seen), rate(r.right), boxes ? n(r.false) : null, rate(r.recall), boxes ? rate(r.precision) : null);
       })))));
   }
 

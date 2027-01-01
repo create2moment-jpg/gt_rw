@@ -140,6 +140,36 @@ def test_what_lies_outside_the_evaluation_range_is_neither_missed_nor_false(tmp_
     assert outside > 0
 
 
+def test_what_lies_in_an_ignore_area_is_neither_missed_nor_false(tmp_path, store):
+    root, some = tmp_path / "store", 0
+    shutil.copytree(store, root)
+    for f in (root / "objects").rglob("*.parquet"):                       # every fourth row of the matches, as if its place were in an area
+        src = f"read_parquet('{f.as_posix()}')"
+        cols = duckdb.sql(f"SELECT * FROM {src} LIMIT 0").columns
+        if "rule_id" in cols and "result" in cols:
+            duckdb.sql(f"COPY (SELECT * REPLACE (CASE WHEN hash(coalesce(object_key, prediction_key)) % 4 = 0 THEN 'ignored' ELSE result END AS result) FROM {src}) "
+                       f"TO '{f.as_posix()}.new' (FORMAT parquet)")
+            Path(f"{f}.new").replace(f)
+    e = Env(tmp_path, root)
+    try:
+        for rk in recordings(root):
+            listed: Any = e.get("layers", recording_key=rk)
+            x = listed["layers"][0]
+            doc = e.get("recording", recording_key=rk, layers=x["id"], distance="2")
+            have = seen_rows(doc, x["id"], 0.3)
+            m = json.loads((root / "matches" / x["id"] / "manifest.json").read_text(encoding="utf-8"))
+            out = {k for row in duckdb.sql(f"SELECT object_key, prediction_key FROM read_parquet('{(root / m['files']['match']['recordings'][rk]['file']).as_posix()}') "
+                                           "WHERE result = 'ignored' AND rule_id = 'at30'").fetchall() for k in row if k}
+            assert not out & (have["missed"] | have["false"] | have["hit"])
+            got = errors_of(e, family=x["family"], distance="2", score="0.3")["recordings"].get(rk)
+            if got:
+                assert got["errors.missed"] + got["errors.class"] == len(have["missed"]) and got["errors.false"] + got["errors.class"] == len(have["false"])
+            some += len(out)
+    finally:
+        REG.set_registry(e.prev)
+    assert some > 0
+
+
 def test_a_colour_is_proposed_over_the_whole_store(env):
     """A model that is alone on a recording does not take the colour another model has elsewhere."""
     provider = ROUTES._provider(env.app)

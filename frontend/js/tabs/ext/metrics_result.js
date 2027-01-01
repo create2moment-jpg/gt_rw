@@ -11,7 +11,7 @@ import { fineCard, changeCard } from './metrics_why.js';
 import { changeRows, fineOf } from './metrics_why_logic.js';
 import { rangeLine } from './metrics_range.js';
 import { chip, noDot, selectionLine } from './sets_ui.js';
-import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, rangeText, relaxRows, signed, unknownShare, whyParts } from './metrics_logic.js';
+import { compareLines, count, detectionLines, detectionOf, emptyReason, isEmpty, labelOnlyFact, notes, num, rangeText, relaxRows, signed, unknownShare, whyParts } from './metrics_logic.js';
 
 /**
  * @typedef {Object} Actions
@@ -22,6 +22,7 @@ import { compareLines, count, emptyReason, isEmpty, labelOnlyFact, notes, num, r
  * @property {(text: string) => void} text run another query
  * @property {() => void} match match again with the four distances
  * @property {(metres: number | null, run: number) => void} [range] match run 0 or 1 again with an evaluation range (null: the one that is set)
+ * @property {(run: number) => void} [again] match run 0 or 1 again as it is, on a page without the form for a range
  * @property {(row: any) => void} open open a recording in the player
  */
 /** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions, fine?: any, fineNote?: string, who?: string[], names?: string[], roles?: string[]}} View doc: the module's answer; fine: the answer of `why` for the same selection, when it is there; who / names: identity line and name of run A and B (identity.js); roles: what A and B are ("reference", "selected") */
@@ -87,8 +88,8 @@ function tiles(a, v) {
   const falseBoxes = fb.value === null ? '–' : fb.value ? h('button', { class: 'mx-link', type: 'button', style: 'letter-spacing:inherit;font-weight:inherit', title: 'List them', onclick: () => v.act.list('false') }, String(fb.value)) : '0';
   const recall = ratio('Recall', a.recall, 'Of the labelled objects in the selection, the share that was found.', 'No objects here.');
   if (only) {
-    return h('div', { class: 'mx-tiles mx-tiles-one' }, recall, h('div', { class: 'mx-tile' }, h('header', null, 'Only recall'),
-      h('p', { class: 'mx-foot', style: 'margin:4px 0 0;font-size:var(--fs-sm);max-width:62ch' }, 'Precision, F1, false boxes and AP are not defined here: they need the false boxes of the selection, and a false box has no ', h('span', { class: 'mono' }, only), '. Facts marked "Objects and boxes" give all numbers.')));
+    return h('div', null, foundTiles(a, v), h('p', { class: 'mx-tilehead' }, 'Counted only with the right class'), h('div', { class: 'mx-tiles mx-tiles-one' }, recall, h('div', { class: 'mx-tile' }, h('header', null, 'Only recall'),
+      h('p', { class: 'mx-foot', style: 'margin:4px 0 0;font-size:var(--fs-sm);max-width:62ch' }, 'Precision, F1, false boxes and AP are not defined here: they need the false boxes of the selection, and a false box has no ', h('span', { class: 'mono' }, only), '. Facts marked "Objects and boxes" give all numbers.'))));
   }
   const mean = !v.doc.partial && ap && ap.available ? ap.map : null;
   /** @type {any} */ let apText = 'being calculated';
@@ -98,14 +99,28 @@ function tiles(a, v) {
     else if (/no lane or path facts/.test(ap.reason)) apText = ['Boxes with low scores have no lane facts in this match set. ', link('Match again', v.act.match)];
     else apText = ap.available ? `Shown from ${ap.min_labels} objects of one class.` : ap.reason;
   }
-  return h('div', { class: 'mx-tiles' },
+  return h('div', null, foundTiles(a, v), h('p', { class: 'mx-tilehead' }, 'Counted only with the right class'), h('div', { class: 'mx-tiles' },
     ratio('Precision', a.precision, 'Of the boxes in the selection, the share that is right.', 'No boxes here.'),
     recall,
     ratio('F1', a.f1, 'Precision and recall in one number (harmonic mean).', 'No objects here.'),
     h('div', { class: 'mx-tile', title: 'Boxes in the selection that belong to no object.' }, h('header', null, 'False boxes'), h('div', { class: `mx-big${fb.value === null ? ' none' : ''}` }, falseBoxes),
       h('small', null, [typeof fb.per_100_frames === 'number' ? `${num(fb.per_100_frames, 0)} per 100 frames` : '', fb.high > fb.value ? [h('br'), `up to ${fb.high} if unknown counted`] : null])),
     h('div', { class: 'mx-tile', title: 'Average precision over all stored scores, with the formula of the project; mean of classes and distances.' }, h('header', null, 'AP'),
-      h('div', { class: `mx-big${mean === null ? ' none' : ''}` }, num(mean)), h('small', null, apText)));
+      h('div', { class: `mx-big${mean === null ? ' none' : ''}` }, num(mean)), h('small', null, apText))));
+}
+
+/** Found or not comes first: to miss an object is worse than to name it wrongly. Then the class, then the place. @param {any} a @param {View} v */
+function foundTiles(a, v) {
+  const d = detectionOf(a);
+  if (!d) return null;
+  /** @param {string} name @param {string} value @param {string} title @param {any} sub */
+  const tile = (name, value, title, sub) => h('div', { class: 'mx-tile', title }, h('header', null, name), h('div', { class: `mx-big${value === '–' ? ' none' : ''}` }, value), h('small', null, sub));
+  const metres = v.doc.operating_point.distance_m, n = d.n, missed = n.labels - n.found;
+  return h('div', null, h('p', { class: 'mx-tilehead' }, 'Is the object found, and is it named right?'), h('div', { class: 'mx-tiles mx-tiles-four' },
+    tile('Object found', num(d.found), `Of the labelled objects, the share with a box within ${metres} m, whatever its class.`, n.labels ? `${missed.toLocaleString('en-US')} of ${count(n.labels, 'object')} not seen at all` : 'No objects here.'),
+    tile('Right class', num(d.right), 'Of the found objects, the share whose box has the right class.', n.found ? `${n.wrong_class.toLocaleString('en-US')} found, but as another class` : 'None was found.'),
+    tile('Position error', d.position === null ? '–' : `${num(d.position)} m`, 'How far the box is from the object, seen from above: half of the found ones are nearer. Of the objects with the right class.', d.position90 === null ? 'None was found.' : `90 % are below ${num(d.position90)} m`),
+    tile('Boxes on an object', num(d.onObject), 'Of the boxes, the share that is at an object, whatever its class.', n.boxes_on_nothing === null ? 'Not defined for this selection.' : `${count(n.boxes_on_nothing, 'box', 'boxes')} on nothing`)));
 }
 
 /** @param {any} a @param {View} v */
@@ -218,7 +233,7 @@ function compareTable(v) {
   const cmp = v.doc.comparison, [ra, rb] = v.doc.runs, rows = cmp.rows, only = labelOnlyFact(v.doc), iv = rows[0].interval || {}, few = !iv.interval;
   /** @param {any} row @param {any} extra @param {string} head */
   const block = (row, extra, head) => [h('tr', null, h('td', { colspan: 6, style: 'padding-top:10px;white-space:normal' }, h('b', null, head), row.note ? h('span', { class: 'dim' }, ` ${row.note}.`) : '')),
-    ...compareLines(row, extra).filter((l) => l.a !== null || l.b !== null).map((l) => h('tr', null, cell(l.label, ''),
+    ...[...(extra ? detectionLines(v.doc.answers[0], v.doc.answers[1]) : []), ...compareLines(row, extra)].filter((l) => l.a !== null || l.b !== null).map((l) => h('tr', null, cell(l.label, ''),
       cell(`${num(l.a, l.digits)} ${l.unit}`, `r${l.better === 'a' ? ' mx-better' : ''}`), cell(`${num(l.b, l.digits)} ${l.unit}`, `r${l.better === 'b' ? ' mx-better' : ''}`), cell(signed(l.difference, l.digits)), cell(l.share ? pairBar(l.a, l.b) : '', ''), few ? null : cell(l.interval ? `${signed(l.interval[0], l.digits)} to ${signed(l.interval[1], l.digits)}` : '', '')))];
   const foot = [`Both on the same ${count(cmp.common.frames, 'frame')} and ${count(cmp.common.labels, 'object')} of the store; errors only where both found the object.`,
     only ? `Precision is not defined: a false box has no ${only}.` : '',

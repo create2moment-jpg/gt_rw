@@ -99,11 +99,11 @@ export function worstSequence(answer) {
 
 /**
  * The table of question 3: one row per class with objects or false boxes, most objects first. @param {any} answer one run's answer with `by: 'class'`
- * @returns {{name: string, objects: number, found: number, missed: number, false: number | null, recall: number | null, precision: number | null}[]}
+ * @returns {{name: string, objects: number, found: number, missed: number, false: number | null, seen: number | null, right: number | null, recall: number | null, precision: number | null}[]}
  */
 export function classRows(answer) {
   return ((answer && answer.by) || []).filter((/** @type {any} */ r) => r.labels || r.fp).map((/** @type {any} */ r) => ({
-    name: String(r.group), objects: r.labels, found: r.tp, missed: r.fn, false: r.fp ?? null, recall: r.recall ?? null, precision: r.precision ?? null,
+    name: String(r.group), objects: r.labels, found: r.tp, missed: r.fn, false: r.fp ?? null, seen: r.detection ? r.detection.found_share : null, right: r.detection ? r.detection.right_class_share : null, recall: r.recall ?? null, precision: r.precision ?? null,
   })).sort((/** @type {any} */ x, /** @type {any} */ y) => y.objects - x.objects);
 }
 

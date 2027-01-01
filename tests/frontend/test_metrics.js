@@ -52,6 +52,17 @@ export async function register(base) {
       expect(L.rangeText(r.precision)).toBe('0.50 to 0.67');
       expect(L.rangeText(r.f1)).toBe('0.50 to 0.67');
     });
+    it('found and right class are their own numbers, and a comparison shows both', () => {
+      const d = (/** @type {number} */ found, /** @type {number} */ right) => ({ detection: { labels: 10, found: 10 * found, found_share: found, right_class_share: right, on_object_share: 0.9, wrong_class: 1, boxes_on_nothing: 1 }, errors: { hits: 1, position_m: { n: 1, median: 0.3, p90: 0.8 } } });
+      expect(L.detectionOf(d(0.9, 0.5)).position).toBe(0.3);
+      expect(L.detectionOf({ detection: null })).toBeNull();
+      expect(L.detectionLines(d(0.9, 0.5), d(0.8, 0.5)).map((/** @type {any} */ x) => [x.label, x.better])).toEqual([['Object found', 'a'], ['Right class', 'equal']]);
+      expect(L.detectionLines({}, d(0.8, 0.5))).toEqual([]);
+      const view = { doc: metricsDoc({ answers: [{ ...answer(), ...d(0.9, 0.5) }] }), synthetic: [], kind: '', by: '', list: '', why: '', run: 'a', act: {} };
+      const text = R.headline(view).map((/** @type {HTMLElement} */ x) => x.textContent).join(' ');
+      for (const want of ['Object found0.90', 'Right class0.50', 'Position error0.30 m', 'Recall']) expect(text).toContain(want);
+      expect(R.headline({ ...view, doc: metricsDoc() }).map((/** @type {HTMLElement} */ x) => x.textContent).join(' ').includes('Object found')).toBe(false);
+    });
     it('nothing to count is no number, never 0, and precision is missing when boxes do not know the fact', () => {
       const r = L.ratios({ tp: 0, fn: 0, fp: 0, unknown_hits: 0, unknown_misses: 0, unknown_false: 0 }, true);
       expect(r.recall.value).toBeNull();

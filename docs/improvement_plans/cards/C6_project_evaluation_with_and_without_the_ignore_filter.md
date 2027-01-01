@@ -10,6 +10,8 @@ Rules for every card and status: [README.md](README.md).
 
 ## Result
 
+Not run. A cheaper first look: Run Control, **Compare our AP with the project's mAP** (24 recordings) shows whether our AP equals the project's with the ignore setting of the config.
+
 ## Prompt for Copilot (Terra)
 ```text
 ROLE AND GOAL

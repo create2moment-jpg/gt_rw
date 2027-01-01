@@ -47,6 +47,7 @@ const CSS = `
 .mx-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
 .mx-tile { padding: 2px 16px; border-left: 0.5px solid var(--border); min-width: 0; } .mx-tile:first-child { border-left: 0; padding-left: 2px; }
 .mx-tile > header { font-size: var(--fs-sm); color: var(--text-dim); }
+.mx-tiles-four { grid-template-columns: repeat(4, minmax(0, 1fr)); } div > p.mx-tilehead { margin: 14px 0 4px; font-size: var(--fs-sm); font-weight: 600; } div > p.mx-tilehead:first-child { margin-top: 4px; }
 .mx-big { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .mx-big.none { color: var(--text-faint); font-weight: 400; }
 .mx-tile small { display: block; font-size: var(--fs-xs); color: var(--text-dim); line-height: 1.4; }

@@ -118,7 +118,8 @@ function models(o, page, nameOf, late) {
   // two models: the one "compared with" is the reference and stands first (A), the selected one second (B)
   const runs = b ? [b, a] : [a];
   const numbers = createNumbers({ ctx, model: a.id, reference: b ? b.id : null, kind: ctx.tabState('scorecard').kind || '', running: !!view.running,
-    synthetic: runs.filter((m) => m.synthetic).map(nameOf), names: runs.map(nameOf), setKind: (k) => o.choose({ kind: k }),
+    synthetic: runs.filter((m) => m.synthetic).map(nameOf), names: runs.map(nameOf),
+    rematched: (old, made) => { Object.assign(ctx.tabState('scorecard'), old === a.id ? { a: made, b: b ? b.id : null } : { a: a.id, b: made }); o.reload(); }, setKind: (k) => o.choose({ kind: k }),
     shown: (op, k) => {
       kind = k;
       const rule = { kind: k, distance_m: op.distance_m, score_limit: op.score_limit, any_class: op.any_class };

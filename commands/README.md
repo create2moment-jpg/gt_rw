@@ -314,6 +314,20 @@ multiple of the batch; on auto a run that goes on keeps both numbers), `NIGHT_WO
 `NIGHT_RUN_NAME`, `NIGHT_BASE` (a store with finished scene facts of the same dataset version, only read; `NIGHT_STORE` is then the results folder of this one model), `NIGHT_TRAINING_RUN` (the training run id of `NIGHT_CHECKPOINT`,
 noted with the results; downloads nothing), `NIGHT_EVAL_RANGE` (metres, or `"100 Pedestrian=60"`; empty: read from the evaluator's settings; labels and boxes beyond it count nowhere). Runs detached over SSH like the other long commands (`GTWB_DETACH`).
 
+## Is our AP the project's mAP? (67_compare_ap.sh)
+
+Run Control: **Compare our AP with the project's mAP**. Needs the GPU and a checkpoint, 15 to 30 minutes for 24 recordings (estimate). It evaluates these recordings once, lets the
+project calculate its own metrics, calculates ours from the same boxes and prints both per class and distance, with the difference.
+
+```
+NIGHT_DATA=/data/loomy NIGHT_STORE=/data/results NIGHT_CHECKPOINT=/models/last.ckpt sh commands/67_compare_ap.sh
+```
+
+- Results: the end of the log, and `ap_check.txt` / `.json` in `<NIGHT_STORE>_ap_check_rehearsal/night_ap_check/`. No night is touched.
+- It copies the project's way with ignore areas (read from the config), so this table can differ from the AP on the Scorecard, where ignore areas count nowhere.
+- "WITH PROBLEMS: 2 of 24 recordings are not in the comparison" (exit 1): the table is right for the others.
+- "finished WITHOUT a comparison" (exit 1): the project wrote no `metrics.csv`, or its columns have other names than expected. The log says which.
+
 ## A model run in a folder of its own (65_take_run.sh)
 
 Copies a run with its matches and sensor set out of a shared store into a results folder (Run Control: "Take over an earlier model run"; Storage: "Own folder ...").

@@ -433,6 +433,14 @@ def test_a_refused_comparison_keeps_what_to_match_first():
     assert (e.value.status, e.value.code, e.value.details) == (409, "ranges_differ", details)
 
 
+def test_a_run_from_before_ignore_areas_were_left_out_is_named():
+    details = {"match": [{"index": 1, "match_set_id": "m2"}]}
+    doc = {"exit_code": 2, "result": details, "problems": [{"code": "AREAS_DIFFER", "where": "", "text": "run B was matched before"}]}
+    with pytest.raises(RUN.AreasDiffer) as e:
+        RUN.parse(2, json.dumps(doc).encode(), b"")
+    assert (e.value.status, e.value.code, e.value.details) == (409, "areas_differ", details)
+
+
 def test_match_again_to_compare_carries_the_grid(env, monkeypatch):
     seen: list[list[str]] = []
     monkeypatch.setattr(M.MatchJob, "start", lambda self, args, *a: seen.append(list(args)) or {"state": "running"})

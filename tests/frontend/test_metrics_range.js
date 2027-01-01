@@ -30,6 +30,22 @@ export async function register(base) {
       expect(items.map((/** @type {any} */ x) => [x.text, x.ask])).toEqual([['both judged within 40 m, to compare them', 'none']]);
       expect(items[0].title).toBe('A alone is judged within 100 m.');
     });
+    it('ignore areas: left out, or the run must be matched again', () => {
+      const has = (/** @type {boolean} */ left_out, labels = 2, boxes = 3) => ({ ...known(100), ignore_areas: { left_out, labels, boxes } });
+      const say = (/** @type {any[]} */ runs) => R.rangeItems(runs).map((/** @type {any} */ x) => [x.run, x.text, x.ask]);
+      expect(say([has(true)])).toEqual([[0, 'ignore areas left out', 'none'], [0, 'judged within 100 m', 'change']]);
+      expect(say([has(true, 0, 0)])).toEqual([[0, 'judged within 100 m', 'change']]);
+      expect(say([has(false)])[0]).toEqual([0, 'ignore areas still count', 'again']);
+      expect(say([has(true), has(false)])[0]).toEqual([1, 'B: ignore areas still count', 'again']);
+      const r = L.refusal({ code: 'areas_differ', message: 'long', details: { match: [{ index: 1, match_set_id: 'm2' }] } }, '');
+      expect(r.message).toContain('run B was matched before ignore areas'); expect(r.steps).toEqual([{ label: 'Match run B again', do: 'match', value: { match_set_id: 'm2' } }]);
+    });
+    it('a page without the form matches again itself, when it can', () => {
+      const el = document.createElement('div'), sent = /** @type {any[]} */ ([]), runs = [{ ...known(100), ignore_areas: { left_out: false, labels: 0, boxes: 0 } }];
+      el.append(...R.rangeLine({ runs }, { match: () => { sent.push('match'); }, again: (/** @type {number} */ i) => { sent.push(i); } }));
+      /** @type {HTMLElement} */ (el.querySelector('button')).click();
+      expect(sent).toEqual([0]);
+    });
     it('an answer of an older module says nothing', () => { expect(R.rangeItems([{ run_name: 'A' }])).toEqual([]); });
     it('the notes do not repeat the line, but keep what two different ranges mean', () => {
       const messages = ['evaluation range unknown: labels far away count as missed', 'run A: judged within 100 m of the car', 'something else'].map((text) => ({ text }));

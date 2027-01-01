@@ -45,6 +45,7 @@ import night_tuning as NT  # pyrefly: ignore[missing-import]
 import part_timing as PT  # pyrefly: ignore[missing-import]
 import performance as PF  # pyrefly: ignore[missing-import]
 import profile_run as PR  # pyrefly: ignore[missing-import]
+import project_ap as PA  # pyrefly: ignore[missing-import]
 import read_ahead as RA  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
 
@@ -115,6 +116,8 @@ class Settings:
     profile_s: int = 0  # RUN_PROFILER=short: the profiler ends after so many seconds, the part goes on without it; 0 = it stays for the whole part
     profiler: bool = False  # RUN_PROFILER: note which stage of the evaluator costs the time, in the first part of this start (profile_run.py)
     project_metrics: bool = False  # let the evaluator calculate its own metrics after the predictions: minutes on the CPU for every part, and nothing here reads them
+    count: int = 0  # NIGHT_COUNT, a rehearsal: how many recordings; 0 = as many as one batch
+    ap_check: bool = False  # NIGHT_AP_CHECK: a rehearsal that ends with our AP beside the project's mAP (project_ap.py)
     plugin: str = "sensor_state_loomy"
     reader: str = "loomy"
     profile: str = "loomy"
@@ -213,6 +216,10 @@ def settings_from_env(rehearse: bool) -> Settings:
     s.eval_data = _env("NIGHT_EVAL_DATA") or s.data
     s.extra = [x.strip() for x in _env("NIGHT_OVERRIDES").split(";") if x.strip()]
     s.project_metrics = _env("NIGHT_PROJECT_METRICS", "0") in ("1", "yes", "on")
+    s.count = _int("NIGHT_COUNT", 0)
+    if s.count < 0:
+        raise SystemExit("NIGHT_COUNT must be 1 or more")
+    s.ap_check = rehearse and _env("NIGHT_AP_CHECK", "0") in ("1", "yes", "on")
     s.profile = _env("NIGHT_PROFILE", s.profile)
     s.profiler, s.profile_s = profiling() != "basic", PR.SHORT_S if profiling() == "short" else 0
     s.cameras = _env("NIGHT_CAMERAS", s.cameras)
@@ -2028,6 +2035,7 @@ def signature(s: Settings, hashes: list[str], shas: dict[str, str]) -> dict[str,
     """The settings a run must keep when it goes on."""
     return {"data": s.data, "config": s.config, "hashes": hashlib.sha256("\n".join(hashes).encode()).hexdigest(), "batch": s.batch, "cameras": s.cameras,
             "chunk": s.chunk, "split": s.split, "version": s.dataset_version, "ckpts": [[name, shas[name]] for name, _path in s.checkpoints],
+            **({"ap_check": s.score_min} if s.ap_check else {}),
             **({} if s.labels == "auto" else {"labels": s.labels}),  # only when chosen: a night started before this setting goes on
             **({"asked": asked_key(s), "environment": s.environment, "input": s.input_folder, "max_boxes": s.max_boxes} if s.runs else {})}
 
@@ -2098,7 +2106,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if n.checked is None:
         n.say(f"workbench version {version_text()}")
     problems, hashes = n.checked or run_check(n)
-    version, todo = n.version, hashes[:max(2, s.batch)] if s.rehearse else hashes
+    version, todo = n.version, hashes[:s.count or max(2, s.batch)] if s.rehearse else hashes
     if s.base and hashes and not problems and not version:
         groups, why = night_groups(n, hashes)
         if not why:
@@ -2427,6 +2435,8 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
         label_model(n, mdl)
         extra[mdl["run_name"]] = finish_model(n, mdl, len(s.checkpoints) > 1)
     n.save()
+    if s.ap_check:
+        return ap_check_step(n, list(n.state["models"].values()), extra, len(hashes))
     n.status("export" if s.base else "compact and export")
     extra["export"] = compact_and_export(n, list(n.state["models"].values()))
     if s.rehearse and any(c.get("frames") for c in n.state["chunks"].values()):
@@ -2446,6 +2456,56 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
             n.say("   " + ln)
         del first
     return 0 if all(c["status"] == "done" for c in chunks) and not n.warnings and not unfit else 1
+
+
+def compare_ap(n: Night, mdl: dict[str, Any], wanted: int) -> dict[str, Any]:
+    """Our AP of one model beside the project's, over the ``wanted`` recordings. Returns the comparison; :class:`PA.NoNumbers` says why there is none."""
+    parts = {cid: c for cid, c in n.state["chunks"].items() if c.get("model") == mdl.get("name")}
+    done = [cid for cid, c in parts.items() if c["status"] == "done"]
+    if not mdl.get("run_id") or not done:
+        raise PA.NoNumbers("the evaluator gave no complete result, see its log above")
+    if len(done) > 1:
+        raise PA.NoNumbers(f"the recordings were evaluated in {len(done)} parts (one start failed and was repeated in smaller ones), and the project's mAP is one number per part. Start it again with fewer recordings")
+    outputs = n.work / "chunks" / done[0] / "outputs"
+    theirs = PA.read(outputs)
+    areas, why = eval_range.ignore_areas(outputs / "composed_config.yaml")
+    if why:
+        raise PA.NoNumbers(why)
+    name = f"ap_check_{mdl['run_name']}"
+    rc, doc = n.ss(name, ["ap-check", "--store", n.s.store, "--run", mdl["run_id"], "--areas", areas, "--usual-score", str(PA.USUAL_SCORE), "--workers",
+                          facts_workers(n.s) if n.s.workers == "auto" else n.s.workers])
+    if doc is None or rc != 0:
+        raise PA.NoNumbers(f"our AP could not be calculated: {n.why(name, doc)}")
+    got = PA.compare(theirs, doc["result"], wanted)
+    (n.work / "ap_check.json").write_text(json.dumps({"project_file": str(theirs.file), **PA.as_doc(got)}, indent=1), encoding="utf-8")
+    return got
+
+
+def ap_check_step(n: Night, models: list[dict[str, Any]], extra: dict[str, Any], wanted: int) -> int:
+    """The end of commands/67_compare_ap.sh: no tables and pages, only the comparison, as the last thing in the log. 1 = there is none, or recordings are
+    missing in it."""
+    n.status("comparing with the project's mAP")
+    texts, failed, missed = [], [], 0
+    for mdl in models:
+        try:
+            got = compare_ap(n, mdl, wanted)
+            missed += got["missed_recordings"]
+            texts.append(PA.text(got))
+        except PA.NoNumbers as exc:
+            failed.append(f"no comparison: {exc}")
+    for why in failed:
+        n.say(why, warn=True)
+    n.save()
+    n.status("finished" + (" WITHOUT a comparison" if failed or not texts else f" WITH PROBLEMS: {missed} of {wanted} recordings are not in the comparison" if missed else ""))
+    write_summary(n, extra)
+    for body in texts:
+        show("\n" + body)
+        (n.work / "ap_check.txt").write_text(body + "\n", encoding="utf-8")
+        if folder := _env("RUN_DIR"):  # Run Control shows the files in it
+            with contextlib.suppress(OSError):
+                (Path(folder) / "report").mkdir(parents=True, exist_ok=True)
+                (Path(folder) / "report" / "ap_check.txt").write_text(body + "\n", encoding="utf-8")
+    return 0 if texts and not failed and not missed else 1
 
 
 def write_measure(n: Night, hashes: list[str]) -> None:

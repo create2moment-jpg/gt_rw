@@ -126,6 +126,26 @@ def grid_words(grid: Sequence[str], options: Sequence[str]) -> str:
     return ahead + ((f", {y1:g} m to each side" if y0 == -y1 else f", y {y0:g} to {y1:g} m") if y0 > -far or y1 < far else "")
 
 
+def ignore_areas(composed: Path) -> tuple[str, str]:
+    """What the project's own detection metric takes out in ignore areas (the ``--areas`` of ``ap-check``, ""), or ("", why it is not known). The tracking metric
+    has switches of the same name, which do not count here."""
+    try:
+        entries = _entries(composed.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return "", "the evaluator left no composed_config.yaml"
+    found: dict[str, set[str]] = {"filter_predictions_in_ignore_regions": set(), "filter_ground_truth_in_ignore_regions": set()}
+    for path, value in entries:
+        names = [n for _, n in path]
+        if names[-1] in found and "detection_kpis" in names and TASK in names:
+            found[names[-1]].add(value.lower())
+    on = []
+    for name, values in found.items():
+        if len(values) > 1 or not values <= {"true", "false"}:
+            return "", f"the evaluator's settings do not say clearly whether {name} is on ({', '.join(sorted(values))})"
+        on.append(values == {"true"})  # not there: an older project without the switch, which takes nothing out
+    return {(False, False): "off", (True, False): "boxes", (False, True): "labels", (True, True): "boxes_and_labels"}[on[0], on[1]], ""
+
+
 def as_options(ranges: dict[str, float]) -> list[str]:
     """The values for ``--evaluation-range``: one number when all classes have the same, else the largest and each class that differs."""
     top = max(ranges.values())

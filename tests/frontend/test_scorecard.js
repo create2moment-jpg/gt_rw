@@ -107,7 +107,9 @@ export async function register(base) {
     it('one row per class with something in it, most objects first', () => {
       const rows = O.classRows({ by: [{ group: 'a', labels: 2, tp: 1, fn: 1, fp: 0, recall: 0.5, precision: 1 }, { group: 'b', labels: 9, tp: 9, fn: 0, fp: 1, recall: 1, precision: 0.9 }, { group: 'none', labels: 0, fp: 0 }] });
       expect(rows.map((/** @type {any} */ r) => r.name).join()).toBe('b,a');
-      expect(rows[1]).toEqual({ name: 'a', objects: 2, found: 1, missed: 1, false: 0, recall: 0.5, precision: 1 });
+      expect(rows[1]).toEqual({ name: 'a', objects: 2, found: 1, missed: 1, false: 0, seen: null, right: null, recall: 0.5, precision: 1 });
+      const [one] = O.classRows({ by: [{ group: 'a', labels: 4, tp: 1, fn: 3, fp: 2, detection: { found_share: 0.75, right_class_share: 1 / 3 } }] });
+      expect([one.seen, one.right]).toEqual([0.75, 1 / 3]);
       expect(O.classCondition("it's")).toBe("class = 'it''s'");
     });
     it('the first three weak spots; with two models only what clearly changed', () => {
@@ -217,6 +219,38 @@ export async function register(base) {
       await tick(); await tick();
       expect((posts.find((p) => p[0] === 'metrics/match') || [])[1]).toEqual({ match_set_id: 'ref', to_compare: true, evaluation_range: range });
       expect(view.el.textContent).toContain('of_selected');
+      view.unmount();
+    });
+    it('a model matched again as it is: the page takes the new match set instead of asking for the old one', async () => {
+      const made = /** @type {any[]} */ ([]);
+      const N = await import(base + 'js/tabs/scorecard_numbers.js');
+      const api = /** @type {any} */ ({ get: async () => ({}), post: async (/** @type {string} */ path) => {
+        if (path === 'metrics/match') return { state: 'done', match_set_id: 'new' };
+        if (path === 'metrics/run') throw Object.assign(new Error('long'), { code: 'areas_differ', details: { match: [{ index: 1, match_set_id: 'sel' }] } });
+        return {};
+      } });
+      const view = N.createNumbers({ ctx: /** @type {any} */ ({ client: { base: '' } }), model: 'sel', reference: 'ref', kind: '', running: false, synthetic: [], names: ['Ref', 'Sel'], setKind() {}, shown() {}, api,
+        rematched: (/** @type {string} */ old, /** @type {string} */ now) => { made.push([old, now]); } });
+      await tick();
+      const button = view.el.querySelector('button');
+      expect(button.textContent).toBe('Match Sel again');
+      button.click();
+      await tick(); await tick();
+      expect(made).toEqual([['sel', 'new']]);
+      view.unmount();
+    });
+    it('"Match again" names the model of the page, also when a stand-in match set answers for it', async () => {
+      const { view, posts } = await make(async (path) => {
+        if (path === 'metrics/match') return { state: 'done', match_set_id: 'new' };
+        const got = await served(path);
+        if (path === 'metrics/run') got.answer = { ...got.answer, runs: [{ match_set_id: 'standin_a', ignore_areas: { left_out: false, labels: 0, boxes: 0 } }, { match_set_id: 'standin_b', ignore_areas: { left_out: false, labels: 0, boxes: 0 } }] };
+        return got;
+      }, 'ref');
+      const again = [...view.el.querySelectorAll('button')].filter((/** @type {any} */ b) => b.textContent === 'Match again');
+      expect(again.length).toBe(2);
+      /** @type {any} */ (again[1]).click();
+      await tick();
+      expect((posts.find((p) => p[0] === 'metrics/match') || [])[1]).toEqual({ match_set_id: 'sel' });
       view.unmount();
     });
     it('the reasons are asked as the metrics view asks them, and say "Calculating" until they are there', async () => {

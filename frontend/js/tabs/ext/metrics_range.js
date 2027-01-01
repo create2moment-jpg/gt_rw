@@ -24,6 +24,20 @@ export function rangeWords(r) {
  * @returns {{run: number, warn: boolean, text: string, title: string, ask: 'set' | 'again' | 'change' | 'none'}[]}
  */
 export function rangeItems(runs) {
+  return [...areaItems(runs), ...rangesOf(runs)];
+}
+
+/** Ignore areas: left out (how much lies in them), or the run was matched before they were. @param {any[]} runs @returns {ReturnType<typeof rangeItems>} */
+function areaItems(runs) {
+  const all = runs.map((r, run) => ({ run, r: r && r.ignore_areas })).filter((x) => x.r);
+  const old = all.filter((x) => !x.r.left_out), who = (/** @type {number} */ run) => (all.length === 2 ? `${'AB'[run]}: ` : '');
+  if (old.length) return old.map(({ run }) => ({ run, warn: true, ask: 'again', text: `${who(run)}ignore areas still count`, title: 'These boxes were matched before ignore areas were left out: a box in such an area counts as false. Match again; no GPU is needed.' }));
+  const n = all.length ? all[0].r : { labels: 0, boxes: 0 };
+  return n.labels || n.boxes ? [{ run: 0, warn: false, ask: 'none', text: 'ignore areas left out', title: `${n.labels} objects and ${n.boxes} boxes lie in ignore areas. They count nowhere.` }] : [];
+}
+
+/** @param {any[]} runs @returns {ReturnType<typeof rangeItems>} */
+function rangesOf(runs) {
   const all = runs.map((r, run) => ({ run, r: r && r.evaluation_range })).filter((x) => x.r), two = all.length === 2, joined = two && all.some((x) => x.r.to_compare);
   const known = all.filter((x) => x.r.state === 'known'), same = two && known.length === 2 && rangeWords(all[0].r.match_set) === rangeWords(all[1].r.match_set);
   return (same ? all.slice(0, 1) : all).map(({ run, r }) => {
@@ -39,7 +53,7 @@ export function rangeItems(runs) {
 
 /**
  * @param {any} doc the answer
- * @param {{range?: (metres: number | null, run: number) => void, match: () => void}} act range: match run 0 or 1 again (null: with the range that is set). Without it the
+ * @param {{range?: (metres: number | null, run: number) => void, again?: (run: number) => void, match: () => void}} act again: a page without the form matches run 0 or 1 again itself. range: match run 0 or 1 again (null: with the range that is set). Without it the
  *   page has no matching of its own, and a click opens the one that has (`match`).
  */
 export function rangeLine(doc, act) {
@@ -48,7 +62,8 @@ export function rangeLine(doc, act) {
     const host = h('span', { class: 'mx-evalrange' });
     const id = `${x.run} ${doc.runs[x.run].match_set_id || ''}`, send = act.range;
     const start = () => {
-      if (!send) act.match();
+      if (x.ask === 'again' && act.again) act.again(x.run);
+      else if (!send) act.match();
       else if (x.ask === 'again') send(null, x.run);
       else { draft = { id, text: '' }; edit(); }
     };

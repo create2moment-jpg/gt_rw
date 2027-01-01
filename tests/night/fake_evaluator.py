@@ -10,6 +10,7 @@ FAKE_GRID (x_min x_max y_min y_max of the box label loader in them; empty = it h
 FAKE_TAIL (hash prefixes that lose their last 2 frames when batch > 1), FAKE_SHORT (the same, whatever the batch),
 FAKE_SLOW (it says when it begins to read the data, as the real one does, and predicts for so many seconds),
 FAKE_FILL (ends with an error when it shall fill up the last batches),
+FAKE_METRICS (a file: the metrics.csv its own metrics would leave),
 FAKE_PROFILE (what it does with the profiler on: "ok" = writes what the profiler would write, "crash" = ends with an error)."""
 
 from __future__ import annotations
@@ -136,6 +137,10 @@ def main() -> int:
         seqs["f" * 64 + "_x"] = [(1, [])]
     dump = kv["task_configs.sparse_detection.prediction_saver_callback_config.dump_dir"]
     write_saver_folder(Path(dump), seqs, threshold=float(kv["task_configs.sparse_detection.prediction_saver_callback_config.confidence_threshold"]))
+    if os.environ.get("FAKE_METRICS"):
+        folder = Path("outputs/csv/monitoring/version_0")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "metrics.csv").write_text(Path(os.environ["FAKE_METRICS"]).read_text(encoding="utf-8"), encoding="utf-8")
     late = os.environ.get("FAKE_LATE", "")
     if late and any(h.startswith(late) for h in hashes):
         print("Traceback: the metrics of the project failed")

@@ -130,6 +130,25 @@ export function compareLines(row, cmp) {
   return out;
 }
 
+/**
+ * The two questions recall mixes: was the object found at all (whatever the class), and did it get the right class. @param {any} a one answer
+ * @returns {{found: number | null, right: number | null, onObject: number | null, position: number | null, position90: number | null, n: any} | null} null: an older module, or "any class"
+ */
+export function detectionOf(a) {
+  const d = a && a.detection, p = a && a.errors && a.errors.position_m;
+  return d ? { found: d.found_share, right: d.right_class_share, onObject: d.on_object_share, position: p && p.n ? p.median : null, position90: p && p.n ? p.p90 : null, n: d } : null;
+}
+
+/** The same for two runs, as lines of the comparison (no interval). @param {any} a @param {any} b */
+export function detectionLines(a, b) {
+  const x = detectionOf(a), y = detectionOf(b);
+  if (!x || !y) return [];
+  return /** @type {[string, number | null, number | null][]} */ ([['Object found', x.found, y.found], ['Right class', x.right, y.right]]).map(([label, p, q]) => {
+    const d = p === null || q === null ? null : q - p;
+    return { key: label, label, digits: 2, unit: '', a: p, b: q, difference: d, better: d === null || Number(Math.abs(d).toFixed(2)) === 0 ? 'equal' : d > 0 ? 'b' : 'a', interval: null, share: true };
+  });
+}
+
 // ---------------------------------------------------------------------------------------------- the query
 
 /** @param {string} text */
@@ -210,6 +229,9 @@ export function refusal(err, text, names = ['run A', 'run B']) {
     const [a, b] = d.ranges || [];
     return { message: `These two were judged within different ranges (${names[0]}: ${a}, ${names[1]}: ${b}), so their numbers cannot be compared yet. Both must be matched within ${d.range_text}. `
       + 'That needs no GPU and is only for comparisons: the numbers of each run alone stay as they are.', steps };
+  } else if (err.code === 'areas_differ') {
+    for (const m of d.match || []) steps.push({ label: `Match ${names[m.index]} again`, do: 'match', value: { match_set_id: m.match_set_id } });
+    return { message: `${(d.match || []).map((/** @type {any} */ m) => names[m.index]).join(' and ')} ${(d.match || []).length > 1 ? 'were' : 'was'} matched before ignore areas were left out of every number, so the two cannot be compared yet. Matching again needs no GPU.`, steps };
   } else if (typeof d.lowest_score === 'number') steps.push({ label: `Use ${d.lowest_score}`, do: 'score', value: d.lowest_score });
   else if (err.code === 'timeout') steps.push({ label: 'Try again', do: 'run' }, { label: 'Open the settings', do: 'settings' });
   else if (/a fact per second/.test(message)) {
@@ -255,7 +277,7 @@ export function isEmpty(a) {
 
 /** Notes worth a line, in words of this page; what the page shows elsewhere is left out. @param {any} doc @returns {string[]} */
 export function notes(doc) {
-  return (doc.messages || []).filter((/** @type {any} */ m) => !/^0 labels:|^precision not defined|^TRY: |mixes scene and object facts|evaluation range unknown|^(run [AB]: )?(judged within|the evaluation range) /.test(m.text))
+  return (doc.messages || []).filter((/** @type {any} */ m) => !/^0 labels:|^precision not defined|^TRY: |mixes scene and object facts|evaluation range unknown|ignore areas (were left out|and count nowhere)|^(run [AB]: )?(judged within|the evaluation range) /.test(m.text))
     .map((/** @type {any} */ m) => (/pred_heading_to_path_deg/.test(m.text) ? 'The heading of boxes against our path is not stored in this match set, so conditions on it are unknown for boxes. A newer match has it.' : plain(m.text)));
 }
 

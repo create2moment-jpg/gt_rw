@@ -193,4 +193,6 @@ Additions to version 1 (only new fields and routes, the fields above are unchang
   a place, a street or a vehicle); at the top `words` (`ready`, `reading`: ask again in a moment, `failed`, `none`) and `store` (name, path, scene facts in use,
   sizes from the manifests). The full shape is in the header of `result_layers/catalogue.py`. No data file is opened in the request: `evaluated frames`
   are the rows of `run_frame` with a frame key, from its manifest; the words are read once per dataset version on a thread of their own.
+- `GET errors?family&distance&score` gives the errors of every sequence of one model (missed, wrong class, false), counted as the player counts them; for "search by model errors".
+- Labels and boxes in ignore areas (`ignored`) are "not counted", like those outside the range.
 - An error of these routes names in `details.fix` the setting that is missing (`set sensor_state.enabled`, `set sensor_state.store_folder`).

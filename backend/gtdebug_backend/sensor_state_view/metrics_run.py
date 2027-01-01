@@ -38,6 +38,12 @@ class RangesDiffer(StoreError):
     code = "ranges_differ"
 
 
+class AreasDiffer(StoreError):
+    """One of two runs was matched before ignore areas counted nowhere. ``details``: ``match``, the match sets to make again."""
+    status = 409
+    code = "areas_differ"
+
+
 class AnswerCache:
     """The last ``KEEP`` answers (small JSON documents), registered with the memory budget of the workbench."""
 
@@ -176,6 +182,8 @@ def parse(code: int, out: bytes, err: bytes) -> Any:
     msg = " ".join(x for x in said if x)
     if envelope and any(isinstance(p, dict) and p.get("code") == "RANGES_DIFFER" for p in envelope.get("problems") or []):
         raise RangesDiffer(msg, envelope["result"])
+    if envelope and any(isinstance(p, dict) and p.get("code") == "AREAS_DIFFER" for p in envelope.get("problems") or []):
+        raise AreasDiffer(msg, envelope["result"])
     if msg and code == 2:
         raise BadRequest(msg)
     raise StoreError(msg or f"The sensor_state module stopped with an error (code {code}): {(lines or ['no message'])[-1][:300]}")

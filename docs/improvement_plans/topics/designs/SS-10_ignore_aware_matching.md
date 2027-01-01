@@ -1,6 +1,8 @@
 # Ignore regions in the matching
 
-Status: design, not built. Base: `GT_range_wt` (contract 1.9). `SS/` = `modules/sensor_state/src/sensor_state/`.
+Status: **built differently on 2027-01-01** (DR-48 in `modules/sensor_state/docs/DECISIONS.md`): the owner decided that ignore areas count nowhere, in every number. We use the rule this design rejected (pair first, then leave out), because our numbers need not copy the project's. The project's own rule is used only by `commands/67_compare_ap.sh`. The text below is the older design, kept for its facts.
+
+Old status: design, not built. Base: `GT_range_wt` (contract 1.9). `SS/` = `modules/sensor_state/src/sensor_state/`.
 **Verdict: do not build before the first real result, unless the night's own config says `true`** (check below). The row `ignore` of SS-4 shows the size of the effect without it.
 
 ## Question and answer

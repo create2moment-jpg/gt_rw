@@ -248,7 +248,7 @@ class StoreLayers:
             run, match = have[i]
             matched = self._files(root, match, "match", rk)
             supported = [1] * len(label_at)
-            for (ok,) in self._sql(reader, "SELECT object_key FROM read_parquet(?) WHERE rule_id = ? AND recording_key = ? AND result IN ('not_supported', 'outside_range') "
+            for (ok,) in self._sql(reader, "SELECT object_key FROM read_parquet(?) WHERE rule_id = ? AND recording_key = ? AND result IN ('not_supported', 'ignored', 'outside_range') "
                                            "AND object_key IS NOT NULL", [matched, rules[i], rk]):
                 if ok in label_at:
                     supported[label_at[ok]] = 0
