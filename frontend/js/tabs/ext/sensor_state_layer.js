@@ -55,6 +55,7 @@ import { TAB_IDS } from '../registry.js';
  * @property {() => void} relayout the layer was opened, closed or its table was
  */
 
+const NO_RUN = 'No run here shows this recording. Set the original dataset folder (Sensor state, settings) to open every recording of the store.';
 const HAD = 'gtwb.player.had_facts';
 const recall = () => { try { return localStorage.getItem(HAD) === '1'; } catch { return false; } };
 const remember = (/** @type {boolean} */ v) => { try { localStorage.setItem(HAD, v ? '1' : '0'); } catch { /* the next start opens plain first */ } };
@@ -127,7 +128,7 @@ export function createSensorState(env) {
   const active = () => ready() && st.open && modes.length > 0;
   let settled = false;                    // whether this sequence has facts is known
   /** The sequence before had facts (kept for the next visit), or the page was opened to show them: the arrangement does not wait for the answer. */
-  let had = !!asked || recall();
+  let had = !!asked || !!ts.labelReview || recall();
   const opening = () => st.open && !settled && had;
 
   const card = new FactsCard(cardHost, { ctx, api, st, theme, env: () => ({ status, cols, link, facts, cur, counts: inside ? inside.counts : {}, recordings, judged: judged(), setInfo, sensorSet: viewSet() }),
@@ -187,7 +188,7 @@ export function createSensorState(env) {
     const my = applyTo;
     renderBar();
     try {
-      const l = await api.get('link', { run: b.run, seq: b.seq }, life.signal);
+      const l = await linkOf(b.run, b.seq);
       if (k !== key) return;
       link = l;
       if (l.ok) {
@@ -195,7 +196,7 @@ export function createSensorState(env) {
         // a number filter of another recording may read a column of the store that is neither core nor the colour mode's: load it too
         if (st.filters.range.column && !have.has(st.filters.range.column)) st.filters.range = { column: have.has('distance_m') ? 'distance_m' : '', min: '', max: '' };
         const want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have);
-        const got = await bundleOf(l.recording_key, want, life.signal, st.sensorSet);
+        const got = await factsOf(l.recording_key, want, st.sensorSet);
         if (k !== key || my !== applyTo) return;
         const doc = got.doc;
         if (got.note) setNote = got.note;
@@ -217,10 +218,28 @@ export function createSensorState(env) {
     env.relayout();
     renderAll();
     env.repoint();
+    ctx.bus.emit('facts-settled', { run: b.run, seq: b.seq });
   }
 
   /** The set the facts on screen were made with ('' = as built). */
   function viewSet() { return setInfo && setInfo.name ? st.sensorSet : ''; }
+
+  /** One recording read ahead (the next case to judge): its link and its facts, used once. @type {Map<string, Promise<any>>} */
+  let early = new Map();
+  /** What was read ahead, else asked for now; a failed or refused read-ahead is asked again. @param {string} id @param {() => Promise<any>} ask */
+  const taken = (id, ask) => { const p = early.get(id); early.delete(id); return p ? p.then((v) => (v.ok === false ? ask() : v), ask) : ask(); };
+  const linkOf = (/** @type {string} */ run, /** @type {string} */ seq) => taken(`link ${run}|${seq}`, () => api.get('link', { run, seq }, life.signal));
+  const factsOf = (/** @type {string} */ recording, /** @type {string[]} */ want, /** @type {string} */ set) => taken(`facts ${recording}|${want}|${set}`, () => bundleOf(recording, want, life.signal, set));
+
+  /** Read a recording before it is on screen; the one read ahead before is forgotten. @param {any} row @returns {Promise<{run: string, seq: string, index: number} | null>} */
+  async function readAhead(row) {
+    const { at } = await locate(row);
+    if (!at || !cols) return null;
+    const have = new Set(cols.columns.map((/** @type {any} */ c) => c.name)), want = loadColumns(CORE_COLUMNS, mode(), st.filters, modes, have), set = st.sensorSet;
+    early = new Map([[`link ${at.run}|${at.seq}`, api.get('link', { run: at.run, seq: at.seq }, life.signal)], [`facts ${row.recording_key}|${want}|${set}`, bundleOf(row.recording_key, want, life.signal, set)]]);
+    for (const p of early.values()) p.catch(() => {});
+    return at;
+  }
 
   /** The facts of a recording under a set; a set that is gone gives the facts as built and a plain sentence. @param {string} recording @param {string[]} want @param {AbortSignal} signal @param {string} [set] */
   async function bundleOf(recording, want, signal, set) {
@@ -585,7 +604,19 @@ export function createSensorState(env) {
   /** Open a row of another recording: in this run when it has the recording, else in the original data. No frame: the first one. @param {any} row */
   async function openElsewhere(row) {
     if (link && link.ok && row.recording_key === link.recording_key && link.frames.some((/** @type {any} */ x) => x.frame_index === row.frame_index)) { seekStored(row.frame_index, row.object_key); return; }
-    for (const run of [ctx.store.getState().run, status && status.original_run]) {
+    const to = await locate(row);
+    if (life.signal.aborted) return;
+    if (!to.at) { ctx.bus.emit('toast', { kind: 'warn', message: NO_RUN }); return; }
+    pending = row.object_key ? { key: row.object_key, on: `${to.at.run}|${to.at.seq}`, frame: to.at.index } : null;
+    ctx.store.set({ run: to.at.run, seq: to.at.seq, frame: to.at.index, playing: false });
+    if (link && link.recording_key === row.recording_key) takePending();      // it was on screen already
+  }
+
+  /** Where a stored frame can be shown: in this run when it has the recording, else in the original data. `at` null: nowhere, `why` says the last reason. @param {any} row
+   * @returns {Promise<{at: {run: string, seq: string, index: number} | null, why: string}>} */
+  async function locate(row) {
+    let why = NO_RUN;
+    for (const run of new Set([ctx.store.getState().run, status && status.original_run])) {
       if (!run) continue;
       try {
         const m = await ctx.data.manifest(run);
@@ -594,14 +625,11 @@ export function createSensorState(env) {
         const l = await api.get('link', { run, seq: q.id }, life.signal);
         const timed = l.ok && row.time_ns ? l.ego.find((/** @type {any} */ x) => x.frame_time_ns === row.time_ns) : null, at = row.frame_index ?? (timed ? timed.frame_index : null);
         const f = l.ok && l.frames.find((/** @type {any} */ x) => at === null || x.frame_index === at);
-        if (!f) continue;
-        pending = row.object_key ? { key: row.object_key, on: `${run}|${q.id}`, frame: f.index } : null;
-        ctx.store.set({ run, seq: q.id, frame: f.index, playing: false });
-        if (link && link.recording_key === row.recording_key) takePending();      // it was on screen already
-        return;
-      } catch (err) { if (isAbortError(err)) return; }
+        if (f) return { at: { run, seq: q.id, index: f.index }, why: '' };
+        why = l.ok ? 'This run does not have that frame.' : l.reason || NO_RUN;
+      } catch (err) { if (isAbortError(err)) break; why = errorText(err); }
     }
-    ctx.bus.emit('toast', { kind: 'warn', message: 'No run here shows this recording. Set the original dataset folder (Sensor state, settings) to open every recording of the store.' });
+    return { at: null, why };
   }
 
   /** The sequence on screen has no facts: open the first one that has, in this run or in the original data. */
@@ -831,7 +859,7 @@ export function createSensorState(env) {
     selectKey(list[(i < 0 ? (d > 0 ? 0 : list.length - 1) : i + d + list.length) % list.length].object_key);
   }
 
-  start();
+  const started = start();
   return {
     bar, chip, tableButton, setupHost, cardHost, tableHost,
     /** The button back to the metrics view when the player was opened from there, else null; the bar of the models shows it too (it hides this one). */
@@ -851,6 +879,24 @@ export function createSensorState(env) {
     seekFrame(frameKey, objectKey) { const f = link && link.frames.find((/** @type {any} */ x) => x.frame_key === frameKey); if (f) seekStored(f.frame_index, objectKey); return f ? f.index : null; },
     /** Select an object of the frame on screen by its stored key. */
     selectObject: selectKey,
+    /** `locate`, once the store is known. @param {any} row */
+    async locate(row) {
+      await started;
+      if (!cols) return { at: null, why: note || 'The stored facts cannot be read.' };
+      const to = await locate(row), b = env.bundle();
+      if (to.at && b && settled && !ready() && key === `${to.at.run}|${to.at.seq}`) { key = ''; onFrame(b); }      // its facts failed before: a second try reads them again
+      return to;
+    },
+    readAhead,
+    /** Are the stored rows of this frame paired with its boxes? 'none': the sequence has none. @param {{run: string, seq: string, index: number}} at */
+    placed: (at) => (key !== `${at.run}|${at.seq}` || !settled ? 'waiting' : !ready() ? 'none' : cur && cur.bundle.index === at.index ? 'yes' : 'waiting'),
+    /** The box of a stored object in the frame on screen: null = it has none; `shown`: the filters of the workbench let it through. @param {string} key */
+    boxOf(key) {
+      const id = cur ? cur.gtOf.get(key) : undefined, g = cur && id !== undefined ? (cur.bundle.frame.gt || []).find((/** @type {any} */ x) => x.id === id) : null;
+      return g ? { box: g, shown: visibleObjects(cur?.bundle, ctx.store.getState()).gts.includes(g) } : null;
+    },
+    showEveryBox: resetWorkbenchFilters,
+    settings: () => toggleSetup(true),
     /** Show the stored facts (never hides them). */
     open() { if (st.open) return; st.open = true; env.relayout(); renderAll(); env.repoint(); },
     /** Why the sequence on screen has no stored facts, '' while it has or while that is not known. */

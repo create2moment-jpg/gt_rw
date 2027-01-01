@@ -7,10 +7,12 @@ Status: **plan reviewed 2027-01-01 (Fable): build with changes; being built**. O
 |---|---|
 | Plan | done |
 | Review of the plan | done, see "Changes after the review" |
-| Steps 1 to 3: draw, store, routes | in progress |
-| Step 5: bar and player hooks | open |
-| Build step 6 | after `split_quality` is pushed (same page) |
-| Docs, look in the browser, code review, push: **usable here** | open |
+| Steps 1 to 3: draw, store, routes | done |
+| Step 5: bar and player hooks | done. A key press to the next case drawn: 4.2 s typical without, 0.6 to 0.8 s with the next case read ahead (made-up drives, 380,000 points, 1.2 s of disk per frame, 3 s of looking per case). Answering after 1.5 s: 2.7 s |
+| Step 6: line and buttons on GT quality | done |
+| Docs ([features/label_review.md](../../../../features/label_review.md)) and a look in the browser: 1700 and 1100 px, dark and light, scaled to 40 % | done |
+| Code review, push: **usable here** | open |
+| Real recordings on the target machine: time per case, and whether the camera picture is sharp enough at 4x zoom | open |
 | Then, each on its own: path view (4), training sample (7) | open |
 
 ## Changes after the review: these win over the plan below

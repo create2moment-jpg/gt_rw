@@ -49,6 +49,8 @@ import { BoxesTable } from './player_fp_table.js';
 import { hideUnusedWhere, isHidingUnused, scanToggleState, scanSummaryRows, SCAN_LABEL } from './player_scans_logic.js';
 import { scanTable } from './player_scans.js';
 import { createSplit } from '../../components/SplitPane.js';
+import { createCaseOpener } from './player_case.js';
+import { createLabelReview } from './label_review.js';
 import { createSensorState } from './sensor_state_layer.js';
 import { createResultLayers } from './result_layers.js';
 import { createStage } from './player_stage.js';
@@ -224,7 +226,8 @@ export function mount(root, ctx) {
   disposers.push(ctx.store.subscribe(() => { if (stage.on && !ctx.store.getState().playing) { showBelow(); loadSide(); } }, (s) => [s.playing]));
 
   // ------------------------------------------------------------------ loading
-  const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => { viewState = st; overlay.set(st, err); } });
+  const watcher = watchFrame(ctx, (b, signal) => { onFrame(b, signal); }, { tensors: false, reportsRender: true, onState: (st, err) => { viewState = st; overlay.set(st, err); if (st === 'error') frameFailed(err); } });
+  const frameFailed = (/** @type {any} */ err) => ctx.bus.emit('frame-failed', { message: String((err && err.message) || err) });
 
   const refLidar = createRefLidar({ ctx, reload: () => watcher.reload() });
 
@@ -299,6 +302,7 @@ export function mount(root, ctx) {
     } catch (err) {
       if (isAbortError(err)) return;
       showNotice(errorBox(err, () => watcher.reload()));
+      frameFailed(err);
     }
   }
 
@@ -382,7 +386,7 @@ export function mount(root, ctx) {
   /** Read-ahead of the frames around b (clouds through the frame buffer, frame JSON and camera images). @param {any} b */
   function prefetch(b) {
     const frames = frameList(b.manifest, b.seq);
-    const ahead = aheadOf(b);
+    const ahead = ts.labelReview ? 1 : aheadOf(b);               // while judging the next case matters more than the frames after this one
     frameBuffer.setWindow(ahead, Number(settings.get('player.prefetch.frames_behind', 1)), isOriginal(b) || refLidar.specs().length ? 4 : 2);      // two frames (lidar and radar) at a time
     frameBuffer.prefetch(fetchCloud, b.run, b.seq, frames, b.index,
       pointSensors().filter((/** @type {any} */ s) => ts.enabled[s.id] !== false).map((/** @type {any} */ s) => ({ sensor: s.id, fields: fieldsFor(s.id) || ['x', 'y', 'z'] })));
@@ -401,11 +405,17 @@ export function mount(root, ctx) {
     if (!bundle || e.run !== bundle.run || e.seq !== bundle.seq || !meta) return;
     const wait = playBuffer.start(bundle, e.index);
     if (wait) e.promises.push(wait);
-    for (const s of pointSensors()) if (ts.enabled[s.id] !== false) e.promises.push(loadCloud(e.run, e.seq, e.index, s.id).catch(() => null));
+    e.promises.push(...loadEarly(e));
+  }
+
+  /** The points and the shown cameras of a frame, before it is asked for. @param {{run: string, seq: string, index: number}} e @returns {Promise<any>[]} */
+  function loadEarly(e) {
+    const list = pointSensors().filter((/** @type {any} */ s) => ts.enabled[s.id] !== false).map((/** @type {any} */ s) => loadCloud(e.run, e.seq, e.index, s.id).catch(() => null));
     if (ts.cams) {
-      e.promises.push(ctx.data.frame(e.run, e.seq, e.index).then((fr) => Promise.all(((fr && fr.cameras) || [])
+      list.push(ctx.data.frame(e.run, e.seq, e.index).then((fr) => Promise.all(((fr && fr.cameras) || [])
         .filter((/** @type {any} */ c) => c.image && stage.camShown(c.id)).map((/** @type {any} */ c) => imageReady(preloadImage(ctx.client.artifactUrl(e.run, c.image)))))).catch(() => null));
     }
+    return list;
   }
   disposers.push(ctx.bus.on('play-preload', onPlayPreload));
   const playBuffer = createPlayBuffer({ ctx, bundle: () => bundle, host: viewsHost,
@@ -1335,8 +1345,16 @@ export function mount(root, ctx) {
   renderToolbar();
   renderSideDefault();
 
+  // Judging labels (label_review.js): one labelled object after the other, started on the page GT quality; else nothing is added
+  const caseView = createCaseOpener({ ctx, ss, rendered: () => (bundle && renderedKey === tab.dataset.renderedKey ? renderedKey : ''),
+    views: () => ({ bev, orbit, camera: cams.find((c) => c.native && c.native.id === stage.camId) || null, draw: () => { if (bundle) drawNow(bundle); } }) });
+  const review = createLabelReview({ ctx, ts, openCase: (c, signal) => { ss.open(); return caseView.openCase(c, signal); },
+    ahead: (c) => { ss.readAhead(c).then((/** @type {any} */ at) => { if (at && bundle) loadEarly(at); }).catch(() => {}); }, showEveryBox: ss.showEveryBox, settings: ss.settings });
+  if (review) { tab.append(review.bar); tab.classList.add('judging'); }
+
   return {
     unmount() {
+      if (review) review.destroy();
       watcher.dispose();
       disposers.forEach((d) => d());
       if (statsCtl) statsCtl.abort();

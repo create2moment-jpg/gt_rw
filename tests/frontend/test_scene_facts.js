@@ -139,6 +139,11 @@ export async function register(base) {
       expect(f.tabs.player.sensorStateOpen).toEqual({ recording_key: 'k2' });
       expect(f.log[f.log.length - 1]).toEqual(['runs-refresh', { run: 'original.test', seq: 's2', tab: 'player', fresh: true }]);
     });
+    it('a recording with a frame and an object: the player opens there and selects it', async () => {
+      const f = fake();
+      expect(await O.showRecording(f.ctx, 'k2', f.api, null, 7, 'car')).toBe(true);
+      expect(f.tabs.player.sensorStateOpen).toEqual({ recording_key: 'k2', frame_index: 7, object_key: 'car' });
+    });
     it('no sequence with facts, a store that cannot be read, a refused setting: nothing is opened', async () => {
       for (const o of [{ recordings: async () => ({ recordings: [] }) }, { status: async () => ({ store: { state: 'problem', message: 'gone' } }) },
         { status: async () => ({ store: { state: 'ok' }, dataset: { state: 'missing', message: 'no folder' }, original_run: null }) }, { saveSettings: async () => { throw new Error('refused'); } }]) {

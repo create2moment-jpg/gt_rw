@@ -7,7 +7,9 @@ Everything in the lists is a **suspicion**, not a proven error. Open a case and 
 ## Evaluated sequences
 The labels of the results folder that is open in the Sensor Player. Calculated when the page opens: a few seconds, no model, no GPU, nothing is written. Manual and automatic labels are never mixed; switch at the top right.
 
-Click a line: what the rule means, how often it fires by distance and by our turn rate, and its largest cases (at most 20, two per sequence). Click a case: the player opens at that frame.
+Click a line: what the rule means, how often it fires by distance and by our turn rate, and its largest cases (at most 20, two per sequence). Click a case: the player opens at that frame with the object selected.
+
+For the rules about labels (*Tracks* and *Boxes*) the opened line also says how far the judging is, with the buttons **Judge 30 random cases** and **Largest first**: [how many of these suspicions are right](label_review.md)?
 
 | Rule | Fires when |
 |---|---|

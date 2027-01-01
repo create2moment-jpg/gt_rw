@@ -825,6 +825,7 @@ span.rs-crit { color: var(--err); }
 .gq-wide { overflow-x: auto; } .gq-tbl { table-layout: fixed; min-width: 560px; } .gq-tbl th:first-child { width: 46%; } .gq-tbl thead:not(:first-child) th { padding-top: 14px; }
 .gq-more > td { white-space: normal; padding: 4px 8px 12px 22px; } .gq-more p { margin: 0 0 4px; max-width: 110ch; }
 .gq-cases { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.gq-judge { margin: 10px 0 14px; }
 .gq-time { margin-top: 16px; } .gq-time h4, .gq-check h4 { margin: 0 0 4px; font-size: var(--fs-md); font-weight: 600; } .gq-worst { margin-left: 10px; }
 .gq-check { padding: 12px 0; border-top: 0.5px solid var(--border); } .gq-verdict { margin: 8px 0 4px; max-width: 110ch; } .gq-lines { max-height: 340px; overflow: auto; }
 .gq-who { padding-top: 10px; border-top: 0.5px solid var(--border); } .gq-who .mx-tbl { width: auto; margin-top: 6px; } .gq-who td { white-space: normal; }

@@ -109,6 +109,7 @@ page per feature in `features/` (`features/README.md` is the catalogue).
 |---|---|---|
 | `player` | `sensors/` | `sensor_player.md` |
 | `sensor_state` (off by default; facts in the Sensor Player, original data as a run) | `sensor_state_view/`, `store_virtual.py` (a run without files: check `run.virtual` before reading files of a run) | `sensor_state.md` |
+| `label_review` (needs `sensor_state`; judging bar in the Sensor Player, started on GT quality) | `label_review/` | `label_review.md` |
 | `evidence` | `evidence/` | `query_and_cohorts.md` |
 | `insights` | `studies/` | `insights_and_ai.md` |
 | `training`, `trainprobe` | `training_logs/`, `trainprobe/` | `training_and_loss.md`, `training_timeline.md` |

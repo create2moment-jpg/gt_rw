@@ -13,6 +13,7 @@ import { refusal } from './metrics_logic.js';
 import { injectMetricsStyles } from './metrics_style.js';
 import { openCommand } from './open_command.js';
 import { showRecording } from './scene_facts_open.js';
+import { reviewLine } from './label_review_line.js';
 import { timeText } from './turning_card.js';
 import { lossBlock } from './data_quality_block.js';
 import { REPORT as LOSS_REPORT, lossRuns, lossState } from './data_quality_logic.js';
@@ -24,13 +25,13 @@ const CONCERNS = 'docs/improvement_plans/CONCERNS.md';
 
 /**
  * @param {HTMLElement} root @param {import('../registry.js').AppContext} ctx
- * @param {{state?: Pick<SensorStateApi, 'post'>, launcher?: any, play?: (recording: string, frame: number | null) => unknown, pollMs?: number}} [o] for tests
+ * @param {{state?: Pick<SensorStateApi, 'post'>, launcher?: any, play?: (recording: string, frame: number | null, object?: string) => unknown, pollMs?: number}} [o] for tests
  * @returns {{unmount(): void}}
  */
 export function mount(root, ctx, o = {}) {
   injectMetricsStyles();
   const base = ctx.client.base || '', api = o.state || new SensorStateApi(base), launcher = o.launcher || new LauncherApi(base);
-  const play = o.play || ((/** @type {string} */ recording, /** @type {number | null} */ frame) => showRecording(ctx, recording, undefined, null, frame));
+  const play = o.play || ((/** @type {string} */ recording, /** @type {number | null} */ frame, object = '') => showRecording(ctx, recording, undefined, null, frame, object));
   const ts = /** @type {{kind?: string, open?: string, loss?: {kind?: string, fault?: string}}} */ (ctx.tabState('gt_quality')), ctl = new AbortController(), client = `gt_quality_${Math.random().toString(36).slice(2, 10)}`;
   /** @type {ReturnType<typeof setTimeout> | null} */ let timer = null;
   const labels = h('section', { class: 'ov-card', 'aria-label': 'Evaluated sequences' }), training = h('section', { class: 'ov-card', 'aria-label': 'Training data' });
@@ -89,9 +90,9 @@ export function mount(root, ctx, o = {}) {
         h('td', null, can ? `${on ? '▾' : '▸'} ${rule.name}` : rule.name), h('td', { class: 'r' }, fired(r)), h('td', { class: 'r' }, share(r.fired, r.checked)), h('td', { class: 'r' }, can ? `${num(r.recordings)} of ${num(r.recordings_checked)}` : ''));
       function toggle() { ts.open = on ? '' : rule.id; drawLabels(a); /** @type {HTMLElement | null} */ (labels.querySelector(`[data-rule="${rule.id}"]`))?.focus({ preventScroll: true }); }
       line.dataset.rule = rule.id;
-      return on && can ? [line, h('tr', { class: 'gq-more' }, h('td', { colspan: '4' }, h('p', null, rule.why), splits(r).map((t) => h('p', { class: 'cg-dim' }, t)),
+      return on && can ? [line, h('tr', { class: 'gq-more' }, h('td', { colspan: '4' }, h('p', null, rule.why), reviewLine(ctx, { rule: rule.id, label_kind: k.label_kind }, ctl.signal), splits(r).map((t) => h('p', { class: 'cg-dim' }, t)),
         h('p', { class: 'cg-dim' }, r.cases.length < r.fired ? `The ${r.cases.length} largest, at most two per sequence. Click one: the player opens at this frame.` : 'Click one: the player opens at this frame.'),
-        h('div', { class: 'gq-cases' }, r.cases.map((/** @type {any} */ c) => h('button', { type: 'button', class: 'btn btn-sm', title: c.recording_key, onclick: () => play(c.recording_key, c.frame_index) }, `▶ ${caseText(c, r.unit)}`)))))] : [line];
+        h('div', { class: 'gq-cases' }, r.cases.map((/** @type {any} */ c) => h('button', { type: 'button', class: 'btn btn-sm', title: c.recording_key, onclick: () => play(c.recording_key, c.frame_index, c.object_key) }, `▶ ${caseText(c, r.unit)}`)))))] : [line];
     };
     const t = k.label_time, worst = t.by_recording.worst[0], points = pointsText(k.points_by_turn), lidar = k.moments.lidar;
     const time = h('div', { class: 'gq-time' }, h('h4', null, 'While we turn'),

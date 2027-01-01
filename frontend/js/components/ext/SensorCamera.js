@@ -143,6 +143,8 @@ export function projectPoints(cam, xs, ys, zs, mask) {
 
 /** Largest zoomed canvas width in device pixels (memory: 8192 x 4608 x 4 B ~ 150 MB worst case). */
 const MAX_CANVAS_PX = 8192;
+/** Largest zoom of focusBox: beyond it the decoded picture shows no more detail. */
+const FOCUS_ZOOM = 4;
 
 export class SensorCamera {
   /**
@@ -325,6 +327,21 @@ export class SensorCamera {
     this._resize(true);
   }
 
+  /** Zoom so that a box fills about a third of the picture, in its middle; outside the picture: the whole picture. @param {{center: number[], size: number[], yaw: number}} box */
+  focusBox(box) {
+    if (!this.cam) return;
+    this._resize();
+    const seen = projectBoxEdges(/** @type {any} */ (box), this.cam).flat();
+    const us = seen.map((p) => p[0]), vs = seen.map((p) => p[1]), [W, H] = this.cam.image_size;
+    const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+    if (!seen.length || u1 < 0 || v1 < 0 || u0 > W || v0 > H) { this.resetZoom(); return; }
+    const fit = this.baseW / W, k = Math.min((0.35 * W) / Math.max(1, u1 - u0), (0.35 * H) / Math.max(1, v1 - v0), FOCUS_ZOOM);
+    this.resetZoom();
+    this.setZoom(k);
+    this.pan = { x: ((u0 + u1) / 2) * fit * this.zoom - this.baseW / 2, y: ((v0 + v1) / 2) * fit * this.zoom - this.baseH / 2 };
+    this._clampPan();
+  }
+
   resetZoom() { this.zoom = 1; this.pan = { x: 0, y: 0 }; this._resize(true); }
 
   /** Drag the corner grip: the camera's width follows the pointer (160 px .. its container's width). @param {HTMLElement} grip */
@@ -418,6 +435,7 @@ export class SensorCamera {
     const dpr = window.devicePixelRatio || 1;
     const rw = Math.round(w * this.zoom), rh = Math.round(hh * this.zoom);
     if (!force && w === this.baseW && rw === this.width && rh === this.height && dpr === this.dpr) return;
+    if (this.baseW) this.pan = { x: (this.pan.x * w) / this.baseW, y: (this.pan.y * w) / this.baseW };      // the same part of the picture
     this.baseW = w; this.baseH = hh;
     this.viewport.style.height = hh + 'px';
     this.viewport.style.width = full ? w + 'px' : '';

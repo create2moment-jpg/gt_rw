@@ -136,6 +136,45 @@ export async function register(base) {
     });
   });
 
+  describe('sensor state layer: one case after the other (label review)', () => {
+    const SEQS = [{ id: 'A', split_sha: 'rec_A' }, { id: 'B', split_sha: 'rec_B' }, { id: 'NONE', split_sha: 'rec_NONE' }];
+    const at = (/** @type {string} */ seq, index = 0) => ({ run: 'r', seq, index });
+    const go = async (/** @type {any} */ f, /** @type {string} */ seq) => { f.setBundle(bundleOf(seq)); f.layer.onFrame(bundleOf(seq)); await tick(); };
+    it('a recording read ahead is not asked for again, and only once used', async () => {
+      const f = fixture({ sequences: SEQS });
+      try {
+        await go(f, 'A');
+        expect([(await f.layer.locate({ recording_key: 'rec_B', frame_index: 1 })).at.index, f.layer.placed(at('A')), f.layer.placed(at('B'))].join()).toBe('1,yes,waiting');
+        await f.layer.readAhead({ recording_key: 'rec_B', frame_index: 1 }); await tick();
+        const n = f.requests.length;
+        await go(f, 'B');
+        expect([f.requests.length - n, f.layer.placed(at('B')), !!f.layer.boxOf('o2'), f.layer.boxOf('o4')].join()).toBe('0,yes,true,');
+        await go(f, 'A'); await go(f, 'B');
+        expect(f.requests.length - n).toBe(4);
+      } finally { f.restore(); }
+    });
+    it('a read-ahead that failed is asked again when its turn comes', async () => {
+      const g = gate(), f = fixture({ sequences: SEQS });
+      try {
+        await go(f, 'A');
+        f.holds.push({ re: /bundle.*rec_B/, p: g.p });
+        await f.layer.readAhead({ recording_key: 'rec_B', frame_index: 0 });
+        g.fail(new Error('the disk was busy')); f.holds.length = 0; await tick();
+        await go(f, 'B');
+        expect(f.layer.placed(at('B'))).toBe('yes');
+      } finally { f.restore(); }
+    });
+    it('no run with the recording, and a sequence without facts, say why', async () => {
+      const f = fixture({ sequences: SEQS });
+      try {
+        await go(f, 'NONE');
+        expect([f.layer.placed(at('NONE')), f.layer.missing()].join()).toBe('none,This recording is not in the store.');
+        expect((await f.layer.locate({ recording_key: 'rec_X', frame_index: 0 })).why).toContain('No run here shows');
+        expect((await f.layer.locate({ recording_key: 'rec_NONE', frame_index: 0 })).why).toBe('This recording is not in the store.');
+      } finally { f.restore(); }
+    });
+  });
+
   describe('sensor state layer: opened from a list of the metrics view', () => {
     const SEQS = [{ id: 'A', split_sha: 'rec_A' }, { id: 'B', split_sha: 'rec_B' }];
     it('the object is selected in its own recording, not on the same frame number of the one before', async () => {

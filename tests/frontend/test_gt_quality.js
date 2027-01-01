@@ -11,7 +11,7 @@ export async function register(base) {
   const time = (/** @type {string} */ verdict, /** @type {number | null} */ ms = null) => ({ verdict, time: fit(ms), near: fit(ms), far: fit(ms), by_recording: { measured: 50, off: verdict === 'some_recordings' ? 7 : 0, worst: ms ? [{ recording_key: 'rec_w', ms: 90, se_ms: 2 }] : [] } });
   const rule = (/** @type {string} */ id, /** @type {number} */ fired = 0, /** @type {number} */ checked = 1000) => ({ rule: id, of: 'labels', unit: id === 'jump' ? 'm' : '', checked, fired, recordings: fired ? 3 : 0, recordings_checked: 9,
     by_distance: [{ from: 0, to: 50, checked, fired }, { from: 50, to: null, checked: 0, fired: 0 }], by_turn: [{ from: 0, to: 2, checked, fired }],
-    cases: fired ? [{ recording_key: 'rec_1', frame_index: 12, value: 2.34, note: '', class: 'PassengerCar', distance_m: 23.4 }] : [] });
+    cases: fired ? [{ recording_key: 'rec_1', frame_index: 12, value: 2.34, note: '', class: 'PassengerCar', distance_m: 23.4, object_key: 'car_1' }] : [] });
   const kind = (/** @type {any} */ o = {}) => ({ label_kind: 'manual', recordings: 9, frames: 90, labels: 1000, without_track: 0, rules: L.GROUPS.flatMap((/** @type {any} */ g) => g.rules).map((/** @type {any} */ r) => rule(r.id, r.id === 'jump' ? 4 : 0, r.id === 'empty' ? 0 : 1000)),
     label_time: time('too_few'), moments: { lidar: { median_ms: 3, max_ms: 9, without: 0 } }, points_by_turn: [], ...o });
   const run = (/** @type {string} */ name, /** @type {string} */ check, /** @type {string} */ mode, /** @type {string} */ status = 'ok', report = true) => ({ name, command: 'dataset_check', status, started: 1, facts: { check, mode }, report_files: report ? ['report/dataset_check.json'] : [] });
@@ -21,7 +21,7 @@ export async function register(base) {
     const root = document.createElement('div'), states = /** @type {any} */ ({}), log = /** @type {string[]} */ ([]);
     document.body.append(root);
     const ctx = /** @type {any} */ ({ client: { base: '', mode: 'api' }, tabState: (/** @type {string} */ id) => (states[id] ||= {}), navigate: (/** @type {string} */ t) => log.push(`go ${t}`), store: { set: (/** @type {any} */ v) => log.push(`doc ${v.doc}`) } });
-    const view = P.mount(root, ctx, { pollMs: 10, play: (/** @type {string} */ r, /** @type {number} */ f) => log.push(`play ${r} ${f}`), state: { post: o.post || (async () => ({ answer: { kinds: [kind(), kind({ label_kind: 'auto', labels: 77 })], settings } })) },
+    const view = P.mount(root, ctx, { pollMs: 10, play: (/** @type {string} */ r, /** @type {number} */ f, /** @type {string} */ object) => log.push(`play ${r} ${f}${object ? ` ${object}` : ''}`), state: { post: o.post || (async () => ({ answer: { kinds: [kind(), kind({ label_kind: 'auto', labels: 77 })], settings } })) },
       launcher: { call: async () => ({ runs: o.runs || [] }), file: async (/** @type {string} */ name) => JSON.stringify({ verdict: `verdict of ${name}`, recordings_done: 5, lines: ['a', 'b'] }) } });
     const button = (/** @type {string} */ t) => /** @type {HTMLButtonElement} */ ([...root.querySelectorAll('button')].find((b) => (b.textContent || '').includes(t)));
     return { root, states, log, button, text: () => root.textContent || '', end: () => { view.unmount(); root.remove(); } };
@@ -54,7 +54,7 @@ export async function register(base) {
       expect(p.root.querySelector('[data-rule="hole"]')?.getAttribute('role')).toBe(null);      // nothing to open
       /** @type {HTMLElement} */ (p.root.querySelector('[data-rule="jump"]')).click();
       p.button('2.3 m').click();
-      expect(p.log.join()).toBe('play rec_1 12');
+      expect(p.log.join()).toBe('play rec_1 12 car_1');
       p.button('auto labels').click();
       expect(p.text()).toContain('77 labels');
       p.button('All doubts').click();

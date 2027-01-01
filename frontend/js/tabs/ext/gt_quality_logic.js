@@ -57,10 +57,11 @@ export function splits(r) {
 }
 
 const UNIT = /** @type {Record<string, string>} */ ({ deg: '°' });
+/** By how much a rule fired, '' without a number. @param {number | null} value @param {string} unit */
+export const sizeText = (value, unit) => (value === null ? '' : `${Number.isInteger(value) ? value : value.toFixed(1)}${UNIT[unit] || (unit ? ` ${unit}` : '')}`);
 /** One case in words. @param {any} c @param {string} unit */
 export function caseText(c, unit) {
-  const size = c.value === null ? '' : `${Number.isInteger(c.value) ? c.value : c.value.toFixed(1)}${UNIT[unit] || (unit ? ` ${unit}` : '')}`;
-  return [size, c.note, c.class ? `${c.class} at ${Math.round(c.distance_m)} m` : '', `frame ${c.frame_index}`].filter(Boolean).join(' · ');
+  return [sizeText(c.value, unit), c.note, c.class ? `${c.class} at ${Math.round(c.distance_m)} m` : '', `frame ${c.frame_index}`].filter(Boolean).join(' · ');
 }
 
 /** Labels against our own position. @param {any} t label_time of the answer @param {any} settings */
