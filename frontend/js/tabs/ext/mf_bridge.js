@@ -14,7 +14,9 @@ import { h, clear, isAbortError } from '../../core/util.js';
 import { empty, errorBox, loading, badge, toast } from '../../components/ui.js';
 import { attachFullText } from '../../components/fullText.js';
 import { MfBridgeApi } from './mf_bridge_api.js';
-import { MAX_FILE_PICKS, sizeOf, applyPathToLauncher, applyToLauncher, blockedText, chosenPath, ckptLabel, confirmNeeded, defaultFileSelection, failureHint, fileGroups, fileLabel, jobView, lanParts, logText, noticeKind, orphanView, otherFolderHint, pathRoots, pickedSummary, retryTarget, mainConfigs, configLabel, runIdProblem, runKey, runList, runRows, sameRun, singleFileBlocked, stateView, wantedCkpt, ckptToExport, exitCodeOf } from './mf_bridge_logic.js';
+import { LauncherApi } from './launcher_api.js';
+import { NIGHT_COMMAND } from './overnight_logic.js';
+import { LAUNCHER_COMMAND, MAX_FILE_PICKS, checkpointTargets, sizeOf, applyPathToLauncher, applyToLauncher, blockedText, chosenPath, ckptLabel, confirmNeeded, defaultFileSelection, failureHint, fileGroups, fileLabel, jobView, lanParts, logText, noticeKind, orphanView, otherFolderHint, pathRoots, pickedSummary, retryTarget, mainConfigs, configLabel, runIdProblem, runKey, runList, runRows, sameRun, singleFileBlocked, stateView, wantedCkpt, ckptToExport, exitCodeOf } from './mf_bridge_logic.js';
 import { fold, notice, panel, pathEl, row } from './mf_bridge_parts.js';
 import { setupView } from './mf_bridge_setup.js';
 
@@ -43,6 +45,8 @@ export function mount(root, ctx) {
   /** 'choose' while the list job of "Fetch file list" runs: its end shows the files. @type {'' | 'choose'} */
   let afterList = '';
   /** @type {any} */ let runsDoc = null;
+  /** The commands of Run Control a checkpoint can go to; none = Run Control did not answer. @type {import('./mf_bridge_logic.js').Target[]} */
+  let targets = [];
   /** @type {any} */ let searchDoc = ts.searchDoc || null;
   let searching = false;
   /** @type {string} */ let searchError = '';
@@ -376,7 +380,7 @@ export function mount(root, ctx) {
   /** "On this machine": the downloaded checkpoints and configs of the run, and what to do with them. @param {any} r a runRows() row */
   function localCard(r) {
     const exported = exportedOf(r);
-    const rs = roots();
+    const rs = roots(), night = targets.find((t) => t.id === NIGHT_COMMAND), others = targets.filter((t) => t !== night && t.id !== LAUNCHER_COMMAND);
     return panel('On this machine', { role: 'local' },
       r.checkpoints.length > 1 ? row('Checkpoint',
         h('select', { class: 'select mfb-ckpt', 'aria-label': `checkpoint of ${r.run}`, onchange: (/** @type {Event} */ e) => { ts.ckptChoice[r.run] = /** @type {HTMLSelectElement} */ (e.target).value; drawDetail(); } },
@@ -388,7 +392,10 @@ export function mount(root, ctx) {
         exported ? h('div', { class: 'mfb-filerow', 'data-role': 'exported' }, h('span', { class: 'mfb-row-label' }, 'Placed'), h('span', { class: 'mfb-filename' }, exported.split(/[\\/]/).pop()), pathEl(exported, { roots: rs, max: 44 })) : null),
       !r.configs.length ? h('div', { class: 'mfb-quiet' }, 'No composed config here yet: "Fetch file list" preselects the training one.') : null,
       h('div', { class: 'mfb-line mfb-go' },
-        h('button', { class: 'btn btn-primary', type: 'button', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
+        night ? h('button', { class: 'btn btn-primary', type: 'button', disabled: !r.canUse, title: 'Put this checkpoint and its training run into Run Control ("Overnight") and open it: rehearse, tune or run the night', onclick: () => { useForRecompute(r, night); } }, 'Use for a night run') : null,
+        h('button', { class: night ? 'btn' : 'btn btn-primary', type: 'button', disabled: !r.canUse, title: 'Put this checkpoint into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useForRecompute(r); } }, 'Use for recompute'),
+        others.length ? h('select', { class: 'select', 'data-role': 'use-other', 'aria-label': 'Use this checkpoint for another command', disabled: !r.canUse, title: 'Every command of Run Control that takes a checkpoint', onchange: (/** @type {Event} */ e) => { const t = others.find((x) => x.id === /** @type {HTMLSelectElement} */ (e.target).value); if (t) useForRecompute(r, t); } },
+          h('option', { value: '' }, 'Use for another command …'), ...others.map((t) => h('option', { value: t.id }, t.title))) : null,
         exported ? h('button', { class: 'btn', type: 'button', 'data-role': 'use-exported', title: 'Put the placed file into Run Control ("Evaluate a checkpoint") and open it', onclick: () => { useExported(r); } }, 'Use the placed file') : null,
         status.checkpoint_dir ? h('button', { class: 'btn', type: 'button', 'data-role': 'export', disabled: !r.canUse || busy() || !!lanParts(status), title: `Place the selected checkpoint in ${status.checkpoint_dir} as <run name>_<file> (a link to Model Forensic's copy)`, onclick: () => { startExport(r.run, r.checkpointPath, 'ask'); } }, 'Place in checkpoint folder') : null),
       r.stages.length || r.moreConfigs.length ? fold('Details', { role: 'run-details' },
@@ -473,12 +480,12 @@ export function mount(root, ctx) {
     if (before !== shapeOf(status)) { render(); loadRuns(); if (!searchDoc && !blockedReason()) search(); } else { const old = body.querySelector('[data-role="status"]'); if (old) old.replaceWith(headerEl()); }
   }
 
-  /** @param {any} r a runRows() row */
-  async function useForRecompute(r) {
+  /** Put the checkpoint into a command of Run Control and open it. @param {any} r a runRows() row @param {import('./mf_bridge_logic.js').Target} [target] default: Evaluate a checkpoint */
+  async function useForRecompute(r, target) {
     note = '';
     try {
       const res = await api.resolve(r.run);
-      const done = applyToLauncher(ctx.tabState('launcher'), res, chosenPath(ts.ckptChoice, r.run));
+      const done = applyToLauncher(ctx.tabState('launcher'), res, chosenPath(ts.ckptChoice, r.run), target);
       if (!done.ok) { note = done.message; drawJob(); return; }
       toast(done.message);
       ctx.navigate('launcher');
@@ -631,6 +638,7 @@ export function mount(root, ctx) {
     render();
     if (status && status.available) {
       loadRuns();
+      new LauncherApi(ctx.client.base || '').catalog().then((c) => { if (!disposed) { targets = checkpointTargets(c); drawDetail(); } }).catch(() => {});   // without it "Use for recompute" still works
       if (!searchDoc && !blockedReason()) search();
       try {                                              // a job started earlier (another tab visit, a reload) is followed again
         const all = await api.jobs();

@@ -782,3 +782,13 @@ export class Latest {
   /** @returns {() => boolean} whether this request is still the newest */
   start() { const mine = ++this.n; return () => mine === this.n; }
 }
+
+/**
+ * What the sensor state draws, with the boxes of the models in the place of its own. What belongs to no box stays: the road (our path and the lanes, under the
+ * boxes) and the box the metrics view asked for. @param {any} base `scene` of sensor_state_layer.js @param {{bev: any[], boxes: any[], cam: any[]}} drawn `buildScene`
+ */
+export function replaceBoxes(base, drawn) {
+  const asked = (/** @type {any[]} */ xs) => xs.filter((x) => x.tag && !x.pick);
+  const road = base.road || { bev: [], bands: [], lines: [], ground: [] };
+  return { bev: [...road.bev, ...drawn.bev, ...asked(base.bev)], boxes: [...drawn.boxes, ...asked(base.boxes)], cam: [...drawn.cam, ...asked(base.cam)], bands: road.bands, lines: road.lines, ground: road.ground, road };
+}

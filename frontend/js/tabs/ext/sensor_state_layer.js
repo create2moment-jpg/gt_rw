@@ -346,8 +346,10 @@ export function createSensorState(env) {
     /** @type {any[]} */ const cam = [];
     const deco = pathDecoration(th);
     const lane = laneDecoration(pal, gts, row);
-    bev.push(...lane.bev, ...deco.bev);
-    const lines = [...lane.lines, ...deco.lines];
+    // the road (our path and the lanes) belongs to no box: the boxes of the models keep it (result_layers.js)
+    const road = { bev: [...lane.bev, ...deco.bev], bands: [...lane.bands, ...deco.bands], lines: [...lane.lines, ...deco.lines], ground: [...lane.ground, ...deco.ground] };
+    bev.push(...road.bev);
+    const lines = [...road.lines];
     for (const g of gts) {
       const r = cur.rowOf.get(g.id) || null;
       const isSel = g.id === sel, isHider = g.id === hiderId;
@@ -381,7 +383,7 @@ export function createSensorState(env) {
       lines.push({ points: [from, self.center], color: withAlpha(ink, 0.5), width: 1, dash: [2, 4] });
       lines.push({ points: [self.center, hider.center], color: ink, width: 1.8 });
     }
-    return { bev, boxes, cam, bands: [...lane.bands, ...deco.bands], lines, ground: lane.ground };
+    return { bev, boxes, cam, bands: road.bands, lines, ground: road.ground, road };
   }
 
   /** The predicted box of the metrics view, when its frame is on screen. */
@@ -437,11 +439,13 @@ export function createSensorState(env) {
     /** @type {any[]} */ const bev = [];
     /** @type {any[]} */ const bands = [];
     /** @type {any[]} */ const lines = [];
+    /** @type {any[]} the borders ahead, for the cameras */ const ground = [];
     const w = link && link.lane && link.lane.width_m;
-    if (!st.path || !cur || !link || !link.ego || !(w > 0)) return { bev, bands, lines };
+    if (!st.path || !cur || !link || !link.ego || !(w > 0)) return { bev, bands, lines, ground };
     const at = link.ego.findIndex((/** @type {any} */ e) => e.frame_index === cur?.at);
     const p = pathInFrame(link.ego, at, extOf());
-    if (!p) return { bev, bands, lines };
+    if (!p) return { bev, bands, lines, ground };
+    const flat = (/** @type {any[]} */ pts) => pts.map((q) => [q[0], q[1], 0.03]);
     const ink = PALETTE[th][0];
     // the extension: no centre line, wide dashes, fading out
     for (const pts of [p.before, p.after]) {
@@ -452,6 +456,7 @@ export function createSensorState(env) {
         bev.push({ kind: 'area', points: [...left, ...right.slice().reverse()], fill: withAlpha(ink, 0.08 * a) });
         for (const e of [left, right]) bev.push({ kind: 'line', points: e, stroke: edge, width: 1, dash: [2, 5] });
         bands.push({ left, right, fill: withAlpha(ink, 0.08 * a), edge, dash: [2, 5] });
+        if (pts === p.after) for (const e of [left, right]) ground.push({ points: flat(e), color: edge, width: 1.6, dash: [2, 5] });
       }
     }
     for (const [pts, a] of /** @type {[any, number][]} */ ([[p.points.slice(0, p.here + 1), 0.05], [p.points.slice(p.here), 0.16]])) {
@@ -462,6 +467,7 @@ export function createSensorState(env) {
       bands.push({ left: b.left, right: b.right, fill: withAlpha(ink, a), edge: withAlpha(ink, a * 3.5), dash: [6, 4] });
       if (pts[0] !== p.points[0] || p.here === 0) {              // the part ahead: centre line and where it ends
         bev.push({ kind: 'line', points: b.mid, stroke: withAlpha(ink, 0.75), width: 1.4 });
+        for (const e of [b.left, b.right]) ground.push({ points: flat(e), color: withAlpha(ink, 0.85), width: 2 });
         lines.push({ points: b.mid.map((/** @type {any} */ q) => [q[0], q[1], 0.03]), color: withAlpha(ink, 0.75), width: 1.4 });
         const l = b.left[b.left.length - 1], r = b.right[b.right.length - 1], end = b.mid[b.mid.length - 1];
         bev.push({ kind: 'line', points: [l, r], stroke: ink, width: 2, top: true });
@@ -469,7 +475,7 @@ export function createSensorState(env) {
         bev.push({ kind: 'text', x: end[0] + 0.8, y: end[1] - w / 2 - 0.6, text: 'recording ends', color: withAlpha(ink, 0.95), top: true, reserve: true });
       }
     }
-    return { bev, bands, lines };
+    return { bev, bands, lines, ground };
   }
 
   // ------------------------------------------------------------------ points
@@ -830,6 +836,8 @@ export function createSensorState(env) {
     /** The button back to the metrics view when the player was opened from there, else null; the bar of the models shows it too (it hides this one). */
     back: () => (fromMetrics ? backButton() : null),
     active, onFrame,
+    /** The switch of our path and the lanes, for the bar of the models (it hides this one): null when this recording has no path. */
+    road: () => (active() && link.ego && link.lane && link.lane.width_m > 0 ? { on: !!st.path, toggle: () => { st.path = !st.path; renderBar(); env.redraw(); } } : null),
     /** Whether the player shows the arrangement of the sensor state: 'on', 'opening' while the facts are on their way, '' = the plain player. */
     stage: () => /** @type {'on' | 'opening' | ''} */ (active() ? 'on' : opening() ? 'opening' : ''),
     /** Which recording and stored frame is on screen, for the result layers (null while it is not known). */

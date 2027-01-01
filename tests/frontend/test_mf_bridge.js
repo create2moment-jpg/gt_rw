@@ -422,6 +422,43 @@ export async function register(base) {
       });
     });
 
+    it('a downloaded checkpoint goes to the night with its training run, or to any other command that takes one', async () => {
+      const field = (/** @type {string} */ name, /** @type {string} */ role) => ({ name, role });
+      const catalog = { commands: [{ id: 'eval_capture', title: 'Evaluate a checkpoint', params: [field('EVAL_CHECKPOINT_PATH', 'checkpoint')] }, { id: 'overnight', title: 'Overnight', params: [field('NIGHT_CHECKPOINT', 'checkpoint'), field('NIGHT_TRAINING_RUN', 'training_run')] },
+        { id: 'validate', title: 'Validate a checkpoint', params: [field('VAL_CHECKPOINT_PATH', 'checkpoint')] }, { id: 'facts', title: 'Facts', params: [field('FACTS_DATA', 'data_root')] }, { id: 'old', title: 'Old', hidden: true, params: [field('X', 'checkpoint')] }] };
+      const answers = (/** @type {string} */ u) => {
+        if (u.endsWith('/status')) return jsonRes(STATUS);
+        if (u.endsWith('/downloads')) return jsonRes({ jobs: [] });
+        if (u.endsWith('/runs')) return jsonRes({ cache_dir: STATUS.cache_dir, runs: [RUN] });
+        if (u.includes('/resolve?run=')) return jsonRes({ run: 'ws1:sleepy_1', ...RUN });
+        if (u.endsWith('/launcher/catalog')) return jsonRes(catalog);
+        return jsonRes({ error: { code: 'not_found', message: 'x' } }, 404);
+      };
+      const open = async (/** @type {HTMLElement} */ root) => {
+        await wait(() => !!root.querySelector('.mfb-item'));
+        /** @type {HTMLButtonElement} */ (root.querySelector('.mfb-item')).click();
+        await wait(() => !!button(root, 'Use for a night run'));
+      };
+      await withTab(answers, async (root, ctx) => {
+        await open(root);
+        button(root, 'Use for a night run').click();
+        await wait(() => ctx.nav === 'launcher');
+        const ls = ctx.tabState('launcher');
+        expect(ls.command).toBe('overnight');
+        expect(ls.values.overnight).toEqual({ NIGHT_STORE: '/mine', NIGHT_CHECKPOINT: RUN.checkpoint.path, NIGHT_TRAINING_RUN: 'ws1:sleepy_1' });
+        expect(ls.recentNote.overnight.text).toContain('choose the config');
+      }, (ctx) => { ctx.tabState('launcher').values = { overnight: { NIGHT_STORE: '/mine' } }; });
+      await withTab(answers, async (root, ctx) => {
+        await open(root);
+        const pick = /** @type {HTMLSelectElement} */ (root.querySelector('[data-role="use-other"]'));
+        expect([...pick.options].map((o) => o.value).join()).toBe(',validate');
+        pick.value = 'validate';
+        pick.dispatchEvent(new Event('change'));
+        await wait(() => ctx.nav === 'launcher');
+        expect(ctx.tabState('launcher').values.validate).toEqual({ VAL_CHECKPOINT_PATH: RUN.checkpoint.path });
+      });
+    });
+
     const CK = (/** @type {string} */ rel, /** @type {number} */ size, /** @type {any} */ extra = {}) => ({ rel_path: rel, path: `/data/mf/art/runs/ws1/funny/${rel}`, size, mtime: 1766224800, ...extra });
     const PIPE = { run: 'ws1:funny', backend: 'ws1', run_id: 'funny', updated_at: '2026-12-20T10:00:00+00:00', configs: [], checkpoints_total: 4,
       stages: [{ stage: 'train', folder: '8d3b3a73-aaaa', backend: 'ws1' }],

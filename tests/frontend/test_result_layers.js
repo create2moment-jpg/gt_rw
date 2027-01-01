@@ -84,10 +84,21 @@ const pr = (row) => [row.tp, row.fn, row.fp];
 
 /** @param {string} base */
 export async function register(base) {
+  const logicOfScene = await import(base + 'js/tabs/ext/result_layers_logic.js');
   const L = await import(base + 'js/tabs/ext/result_layers_logic.js');
   const S = await import(base + 'js/tabs/ext/result_layers_strip.js');
   const D = await import(base + 'js/tabs/ext/result_layers_draw.js');
   const mk = () => L.makeLayerSet(fixture(), INFOS);
+
+  describe('result_layers.scene', () => {
+    it('the boxes of the models replace the stored ones; our path and the lanes stay in every view, under the boxes', () => {
+      const road = { bev: [{ kind: 'area' }], bands: ['band'], lines: ['centre'], ground: ['border'] };
+      const own = { kind: 'box', pick: { type: 'gt', id: 1 }, tag: 'covered' }, asked = { kind: 'box', tag: 'asked for' };
+      const s = logicOfScene.replaceBoxes({ bev: [...road.bev, own, asked], boxes: [own], cam: [own, asked], bands: road.bands, lines: ['centre', 'sight line'], ground: road.ground, road }, { bev: ['m'], boxes: ['m'], cam: ['m'] });
+      expect(s).toEqual({ bev: [{ kind: 'area' }, 'm', asked], boxes: ['m'], cam: ['m', asked], bands: ['band'], lines: ['centre'], ground: ['border'], road });
+      expect(logicOfScene.replaceBoxes({ bev: [], boxes: [], cam: [] }, { bev: [], boxes: [], cam: [] }).bands).toEqual([]);
+    });
+  });
 
   describe('result layers: layer set', () => {
     it('reads columns, per-frame index, floors and default limits', () => {

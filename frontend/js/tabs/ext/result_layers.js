@@ -15,7 +15,7 @@ import { isTypingTarget } from '../../core/keyboard.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
-import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, onlyWhy, pairFacts, popcount, stepDisagreement, whyCounts } from './result_layers_logic.js';
+import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, onlyWhy, pairFacts, popcount, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks } from './result_layers_draw.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
@@ -267,9 +267,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
     drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false,
       dash: (i) => DASHES[lineOf(i)] });
-    const asked = (/** @type {any[]} */ xs) => xs.filter((x) => x.tag && !x.pick);                 // the box the metrics view asked for stays
     renderFrame();
-    return { bev: [...drawn.bev, ...asked(base.bev)], boxes: [...drawn.boxes, ...asked(base.boxes)], cam: [...drawn.cam, ...asked(base.cam)], bands: [], lines: [] };
+    return replaceBoxes(base, drawn);
   }
 
   /** The points step back behind the boxes: half way to the background. @param {Uint32Array | null} colors packed RGBA of the quiet points */
@@ -378,8 +377,10 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (kinds) kinds.value = st.why || '';
     const layer = (/** @type {'gt' | 'pred'} */ k, /** @type {string} */ text, /** @type {string} */ title) => { const on = st[k] !== false;
       return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), title: `${title}. Click to ${on ? 'hide' : 'show'} them`, onclick: () => { st[k] = st[k] === false; changed(); } }, text); };
+    const road = ss.road();
     patchRegion(bar, [
-      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT', 'The labelled boxes (white, or black on a light background)'), layer('pred', 'Predictions', 'The boxes of the ticked models, in their colours')),
+      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT', 'The labelled boxes (white, or black on a light background)'), layer('pred', 'Predictions', 'The boxes of the ticked models, in their colours'),
+        road ? h('button', { class: `chip${road.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(road.on), title: `The path we really drove with a band one lane wide, and the lanes beside it. Estimates: no map, no lane detector. Click to ${road.on ? 'hide' : 'show'} them`, onclick: () => { const r = ss.road(); if (r) r.toggle(); renderBar(); } }, 'Ego lane') : null),
       h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
         class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
         onclick: () => { st.diff = v === 'diff'; st.solo = ''; changed(); } }, t))),
@@ -391,7 +392,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       h('span', { class: 'spacer' }),
       ss.back(),
       h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
-      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
+      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${!!road}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */

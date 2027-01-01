@@ -403,13 +403,14 @@ function rowOf(r) {
  * Recent setup from overwriting it). Returns what was done, in words.
  * @param {Record<string, any>} launcherState ctx.tabState('launcher') @param {any} resolved the resolve route's answer
  * @param {string} [chosen] the checkpoint picked in the tab (must be one of the run's listed checkpoints; else the run's default)
+ * @param {Target} [target] the command it is for (default: Evaluate a checkpoint)
  * @returns {{ok: boolean, message: string}}
  */
-export function applyToLauncher(launcherState, resolved, chosen) {
+export function applyToLauncher(launcherState, resolved, chosen, target) {
   const listed = ckptList(resolved);
   const ck = chosen && listed.find((c) => c.path === chosen) ? { path: chosen } : resolved && resolved.checkpoint;
   if (!ck || typeof ck.path !== 'string' || !ck.path) return { ok: false, message: 'This run has no checkpoint to use.' };
-  return putCheckpoint(launcherState, ck.path, resolved);
+  return putCheckpoint(launcherState, ck.path, resolved, target);
 }
 
 /**
@@ -421,16 +422,30 @@ export function applyPathToLauncher(launcherState, path, resolved) {
   return putCheckpoint(launcherState, path, resolved);
 }
 
-/** @param {Record<string, any>} launcherState @param {string} path @param {any} resolved */
-function putCheckpoint(launcherState, path, resolved) {
+/** @typedef {{id: string, title: string, checkpoint: string, training: string}} Target  a command of Run Control; checkpoint, training: the names of its fields ('' = it has none) */
+/** @type {Target} */
+const RECOMPUTE = { id: LAUNCHER_COMMAND, title: 'Evaluate a checkpoint', checkpoint: LAUNCHER_CHECKPOINT_PARAM, training: '' };
+
+/** The commands of Run Control that take a checkpoint. @param {any} catalog GET launcher/catalog @returns {Target[]} */
+export function checkpointTargets(catalog) {
+  return ((catalog && catalog.commands) || []).filter((/** @type {any} */ c) => !c.hidden).map((/** @type {any} */ c) => {
+    const field = (/** @type {string} */ role) => String(((c.params || []).find((/** @type {any} */ p) => p.role === role) || {}).name || '');
+    return { id: String(c.id), title: String(c.title), checkpoint: field('checkpoint'), training: field('training_run') };
+  }).filter((/** @type {Target} */ t) => t.checkpoint);
+}
+
+/** @param {Record<string, any>} launcherState @param {string} path @param {any} resolved @param {Target} [to] */
+function putCheckpoint(launcherState, path, resolved, to = RECOMPUTE) {
   const ck = { path };
-  launcherState.command = LAUNCHER_COMMAND;
+  launcherState.command = to.id;
   launcherState.values = launcherState.values || {};
   launcherState.touched = launcherState.touched || {};
-  launcherState.values[LAUNCHER_COMMAND] = { ...(launcherState.values[LAUNCHER_COMMAND] || {}), [LAUNCHER_CHECKPOINT_PARAM]: ck.path };
-  launcherState.touched[LAUNCHER_COMMAND] = true;
+  launcherState.values[to.id] = { ...(launcherState.values[to.id] || {}), [to.checkpoint]: ck.path, ...(to.training ? { [to.training]: String(resolved.run) } : {}) };
+  launcherState.touched[to.id] = true;
+  if (launcherState.undo) delete launcherState.undo[to.id];
+  launcherState.recentNote = { ...(launcherState.recentNote || {}), [to.id]: { text: `Checkpoint ${String(ck.path).split(/[\\/]/).pop()} of ${resolved.run} is filled in. The other fields are those of the last start: choose the config it was trained with, then Start.` } };
   const cfg = (resolved.configs || []).length ? ` Its composed config (${resolved.configs.map((/** @type {any} */ c) => c.name).join(', ')}) is shown in the Model Forensic tab: pick the matching config name in Run Control.` : '';
-  return { ok: true, message: `Checkpoint ${String(ck.path).split(/[\\/]/).pop()} of ${resolved.run} put into "Evaluate a checkpoint".${cfg}` };
+  return { ok: true, message: `Checkpoint ${String(ck.path).split(/[\\/]/).pop()} of ${resolved.run} put into "${to.title}".${cfg}` };
 }
 
 
