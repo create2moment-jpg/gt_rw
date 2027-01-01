@@ -4,11 +4,11 @@
  * the card of the selected object. Elements only; the state and what follows from it belong to result_layers.js.
  */
 import { h } from '../../core/util.js';
-import { palette } from '../../core/colors.js';
+import { GT_COLORS, gtColor, palette } from '../../core/colors.js';
 import { segmented } from '../../components/ui.js';
 import { patchRegion } from './sensor_state_patch.js';
-import { BOX, LABEL, bitsOf, clusterFacts, labelFreeSummary, limitFor, pairFacts, popcount, sequenceCounts } from './result_layers_logic.js';
-import { DASHES, SLOT_COLORS, drawCloseup } from './result_layers_draw.js';
+import { BOX, LABEL, bitsOf, clusterFacts, classesOf, labelFreeSummary, limitFor, modelBeside, pairFacts, popcount, rangeWords, sequenceCounts } from './result_layers_logic.js';
+import { DASHES, NEUTRAL, SLOT_COLORS, drawCloseup, gtInk } from './result_layers_draw.js';
 import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
 
 const ROLES = [['', 'no role'], ['online', 'online'], ['offline', 'offline'], ['reference', 'reference']];
@@ -18,6 +18,7 @@ const META = [['model_family', 'model'], ['config_name', 'config'], ['checkpoint
 /** What a model has at a chosen box without a label (`clusterFacts`); 'box' = the same without labels. @type {Record<string, string>} */
 export const CLUSTER_WORDS = { hit: 'found the label', false: 'false box', box: 'has a box', low: 'score too low', out: 'not counted', none: 'no box', range: 'out of its range', gap: 'not evaluated' };
 const CLUSTER_PIPS = /** @type {Record<string, string>} */ ({ hit: 'full', false: 'full', low: 'half', out: 'none', none: 'empty', range: 'none', gap: 'none' });
+const GT_ROW = 'gt';
 const fam = (/** @type {any} */ i) => i.family || i.id;
 const GONE = 'not evaluated here', NBSP = '\u00a0';        // never empty: the row keeps its elements when the text comes and goes
 const RAD = 180 / Math.PI;
@@ -34,7 +35,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, /** @type {s
 export class LayersPanel {
   /**
    * @param {{st: any, color: (i: number) => string, line: (i: number) => string, base: string, env: () => PanelEnv, show: (k: string, on: boolean) => void, solo: (k: string) => void,
-   *   limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void}} o
+   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void}} o
    */
   constructor(o) {
     this.o = o;
@@ -115,12 +116,16 @@ export class LayersPanel {
           h('span', { class: 'spacer' }),
           h('button', { class: `btn btn-sm rl-solo${st.solo === k ? ' active' : ''}`, type: 'button', disabled: !ly, 'aria-pressed': String(st.solo === k), title: 'Only this model, with all its boxes', onclick: () => this.o.solo(k) }, 'Solo'),
           h('button', { class: 'btn btn-icon', type: 'button', title: 'Name, colour, line and role; what is known about the model', 'aria-label': `Details of ${title}`, 'aria-expanded': String(this.editing === k), onclick: () => { this.editing = this.editing === k ? '' : k; this.renderList(); } }, '⋯')),
+        modelBeside(i) ? h('div', { class: 'rl-row-config', title: 'The config and the checkpoint this model was evaluated with' }, modelBeside(i)) : null,
+        rangeWords(i) || classesOf(i).length ? h('div', { class: 'rl-row-config', title: `Judged within: ${rangeWords(i) || 'not recorded'}\nClasses: ${classesOf(i).join(', ') || 'not recorded'}` },
+          [rangeWords(i), classesOf(i).length ? plural(classesOf(i).length, 'class', 'classes') : ''].filter(Boolean).join(' · ')) : null,
         ly ? h('div', { class: 'rl-row-limit' }, h('span', null, 'score from'), range, val, h('span', { class: 'rl-here' }, gone ? GONE : NBSP), i.synthetic ? h('span', { class: 'rl-synthetic', title: 'Made from the labels with known noise, not by a model' }, 'synthetic') : null)
           : h('div', { class: 'rl-row-limit' }, e.set ? `not matched within ${st.distance} m` : ''),
         ly && i.release_score && typeof i.release_score === 'object' ? h('div', { class: 'rl-row-limit', title: 'The run was matched with a limit per class. Moving the slider sets one limit for all of them.' }, `${perClass ? '' : 'one limit for all; matched with '}${Object.entries(i.release_score).map(([c, v]) => `${c} ${v}`).join(', ')}, others ${i.release_base}`) : null,
         this.editing === k ? this.editor(i) : null);
     });
-    patchRegion(this.list, rows, `${e.infos.map((i) => i.id)}|${!!e.set}|${e.set ? e.set.layers.map((l) => l.id) : ''}|${this.editing}|${e.infos.map((i) => [i.title, i.slot, i.line, i.role])}`);
+    if (e.set && !e.set.labelFree) rows.unshift(this.gtRow());
+    patchRegion(this.list, rows, `${gtInk(this.theme())}|${this.o.gtShown()}|${e.infos.map((i) => i.id)}|${!!e.set}|${e.set ? e.set.layers.map((l) => l.id) : ''}|${this.editing}|${e.infos.map((i) => [i.title, i.slot, i.line, i.role])}`);
     const more = e.all.length - e.infos.length, notes = [more > 0 ? `${plural(more, 'more model')} of this recording ${more === 1 ? 'is' : 'are'} not listed: at most 8 are shown at once. Use Choose to pick others.` : '',
       e.absent > 0 ? `${plural(e.absent, 'chosen model')} ${e.absent === 1 ? 'is' : 'are'} not available on this recording.` : ''];
     const main = e.state === 'loading' ? 'Loading the boxes …' : e.message || (e.state === 'empty' ? 'No model was computed for this recording yet. Add the saved results of a run, or choose another recording.' : '');
@@ -147,14 +152,35 @@ export class LayersPanel {
   /** @param {any} i */
   metaText(i) {
     const m = i.meta || {};
-    return [i.title || i.name, i.about || '', ...META.filter(([k]) => m[k] !== null && m[k] !== undefined).map(([k, t]) => `${t}: ${k === 'created_utc' ? shortDate(m[k]) : m[k]}`)].filter(Boolean).join('\n');
+    return [i.title || i.name, i.about || '', `range: ${rangeWords(i) || 'not recorded'}`, `classes: ${classesOf(i).join(', ') || 'not recorded'}`, ...META.filter(([k]) => m[k] !== null && m[k] !== undefined).map(([k, t]) => `${t}: ${k === 'created_utc' ? shortDate(m[k]) : m[k]}`)].filter(Boolean).join('\n');
+  }
+
+  theme() { return /** @type {'dark' | 'light'} */ (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'); }
+
+  /** The dots to choose a colour; one that another row has says so and cannot be taken. @param {{color: string, label: string, on: boolean, taken: string, pick: () => void}[]} dots */
+  dots(dots) {
+    return h('div', { class: 'rl-slots', role: 'radiogroup', 'aria-label': 'Colour' }, dots.map((d) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(d.on), 'aria-label': d.label, class: d.on ? 'on' : '',
+      style: `background:${d.color}`, disabled: !!d.taken && !d.on, title: d.taken && !d.on ? `${d.label}: used by ${d.taken}` : d.label, onclick: d.pick })));
+  }
+
+  /** The labels, as the first row: shown or not, and their colour. */
+  gtRow() {
+    const th = this.theme(), on = this.o.gtShown(), open = this.editing === GT_ROW, used = (/** @type {number} */ s) => this.o.env().infos.filter((i) => i.slot === s).map((i) => i.title || i.name).join(', ');
+    return h('div', { class: `rl-row${on ? '' : ' off'}`, dataset: { id: GT_ROW } },
+      h('div', { class: 'rl-row-top' },
+        h('label', { class: 'rl-name', title: 'The labelled boxes' }, h('input', { type: 'checkbox', checked: on, 'aria-label': 'Show GT', onchange: (/** @type {Event} */ x) => this.o.showGt(/** @type {HTMLInputElement} */ (x.target).checked) }),
+          lineSwatch(gtInk(th), 'solid'), h('span', null, 'GT (labels)')),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn btn-icon', type: 'button', title: 'Colour of the labels', 'aria-label': 'Colour of the labels', 'aria-expanded': String(open), onclick: () => { this.editing = open ? '' : GT_ROW; this.renderList(); } }, '⋯')),
+      open ? h('div', { class: 'rl-edit' }, this.dots(GT_COLORS.map((name, n) => ({ color: n ? SLOT_COLORS[th][n - 1] : NEUTRAL[th], label: n ? `Colour ${n}` : 'Automatic', on: n ? gtColor(th) === SLOT_COLORS[th][n - 1] : !gtColor(th),
+        taken: n ? used(n - 1) : '', pick: () => this.o.gtLook(name) })))) : null);
   }
 
   /** Name, colour, line and role of one model, and what is recorded about it. @param {any} i */
   editor(i) {
     const save = (/** @type {any} */ x) => this.o.look({ [i.model_key]: x });
     const th = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-    const name = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'text', value: i.name, maxlength: '60', 'aria-label': 'Name', onchange: () => { if (name.value.trim()) save({ name: name.value.trim() }); } }));
+    const name = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'text', value: i.name, maxlength: '120', 'aria-label': 'Name', onchange: () => { if (name.value.trim()) save({ name: name.value.trim() }); } }));
     const about = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'input', rows: '2', value: i.about || '', maxlength: String(MAX_ABOUT), placeholder: 'What is special about this model', 'aria-label': 'About this model', onchange: () => save({ about: about.value }) }));
     const pick = (/** @type {string} */ k, /** @type {string[][]} */ options, /** @type {string} */ label) => {
       const s = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': label, onchange: () => save({ [k]: s.value }) }, options.map(([v, t]) => h('option', { value: v }, t))));
@@ -163,9 +189,10 @@ export class LayersPanel {
     };
     const m = i.meta || {};
     return h('div', { class: 'rl-edit' }, name, about,
-      h('div', { class: 'rl-slots', role: 'radiogroup', 'aria-label': 'Colour' }, SLOT_COLORS[th].map((c, n) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(n === i.slot), 'aria-label': `Colour ${n + 1}`, class: n === i.slot ? 'on' : '', style: `background:${c}`, onclick: () => save({ slot: n }) }))),
+      this.dots(SLOT_COLORS[th].map((c, n) => ({ color: c, label: `Colour ${n + 1}`, on: n === i.slot, pick: () => save({ slot: n }),
+        taken: gtColor(th) === c ? 'GT' : this.o.env().infos.filter((x) => x.model_key !== i.model_key && x.slot === n).map((x) => x.title || x.name).join(', ') }))),
       h('div', { class: 'rl-edit-row' }, pick('line', LINES, 'Line'), pick('role', ROLES, 'Role')),
-      h('dl', { class: 'ss-kv' }, META.flatMap(([k, t]) => [h('dt', null, t), h('dd', m[k] === null || m[k] === undefined ? { class: 'ss-unknown' } : null, m[k] === null || m[k] === undefined ? 'not recorded' : k === 'created_utc' ? shortDate(m[k]) : String(m[k]))])));
+      h('dl', { class: 'ss-kv' }, [['range', rangeWords(i)], ['classes', classesOf(i).join(', ')]].flatMap(([t, v]) => [h('dt', null, t), h('dd', v ? null : { class: 'ss-unknown' }, v || 'not recorded')]), META.flatMap(([k, t]) => [h('dt', null, t), h('dd', m[k] === null || m[k] === undefined ? { class: 'ss-unknown' } : null, m[k] === null || m[k] === undefined ? 'not recorded' : k === 'created_utc' ? shortDate(m[k]) : String(m[k]))])));
   }
 
   // ------------------------------------------------------------------ scores of the sequence

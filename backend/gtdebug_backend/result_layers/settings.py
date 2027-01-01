@@ -4,6 +4,7 @@ model on every recording and after every import. One text (JSON) per model in th
 For the import: ``save({model_key: {name, slot, line, role, about}})`` (what is left out stays as it is stored) and ``displays([(model_key, name)])`` (what a model gets by itself)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -15,9 +16,10 @@ from ..api.errors import BadRequest
 OWNER = "backend/gtdebug_backend/result_layers (result layers of the Sensor Player)"
 KEY = "result_layers.models"
 SLOTS = 8
+LANE_SLOT = 3  # green, as the ego lane: nobody gets it by itself while another colour is free
 LINES = ("solid", "dashed", "dotted", "dashdot")
 ROLES = ("", "online", "offline", "reference")
-MAX_NAME = 60
+MAX_NAME = 120  # a run is called type_config_addition: a config alone can have 60
 MAX_ABOUT = 300
 MAX_MODELS = 200
 _MODEL = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")
@@ -42,10 +44,10 @@ def checked(d: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _entry(text: object) -> tuple[str, dict[str, Any]] | None:
-    """One stored model, None when it cannot be used."""
+    """One stored model, None when it cannot be used. ``given``: its name was typed by the user; any other name is the one of the run it was seen with."""
     try:
         d = json.loads(text) if isinstance(text, str) else None
-        return (d["model_key"], checked(d)) if isinstance(d, dict) and _MODEL.match(d["model_key"]) else None
+        return (d["model_key"], {**checked(d), "given": d.get("given") is True}) if isinstance(d, dict) and _MODEL.match(d["model_key"]) else None
     except (ValueError, KeyError, TypeError, BadRequest):
         return None
 
@@ -78,8 +80,13 @@ def guess_role(name: str) -> str:
     return "offline" if "offline" in words else "online" if "online" in words else ""
 
 
+def _plain(name: str) -> str:
+    return "".join(c for c in name if c.isprintable())[:MAX_NAME].strip()
+
+
 def displays(models: Iterable[tuple[str, str]]) -> dict[str, dict[str, Any]]:
-    """The look of every model ``(model_key, run name)``: what is stored, else the next free colour in the order given. ``saved`` says which."""
+    """The look of every model ``(model_key, run name)``: what is stored, else a colour of its own. ``saved`` says which.
+    The colour comes from the model key, so a model has the same one in every results folder; one that is taken goes to the next free colour."""
     stored = _stored()
     used = [d["slot"] for d in stored.values()]
     out: dict[str, dict[str, Any]] = {}
@@ -87,12 +94,15 @@ def displays(models: Iterable[tuple[str, str]]) -> dict[str, dict[str, Any]]:
         if key in out:
             continue
         if key in stored:
-            out[key] = {**stored[key], "saved": True}
+            look = {**stored[key], "saved": True}
+            if not look.pop("given") and (now := _plain(name)):   # a colour that was chosen once must not keep the name of an older run
+                look["name"] = now
+            out[key] = look
             continue
-        slot = min(range(SLOTS), key=lambda s: (used.count(s), s))
+        own = hashlib.sha256(key.encode()).digest()[0] % SLOTS
+        slot = min(range(SLOTS), key=lambda s: (used.count(s), s == LANE_SLOT, (s - own) % SLOTS))
         used.append(slot)
-        plain = "".join(c for c in name if c.isprintable())[:MAX_NAME].strip()
-        out[key] = {"name": plain or key[:12], "slot": slot, "line": LINES[slot % len(LINES)], "role": guess_role(name), "about": "", "saved": False}
+        out[key] = {"name": _plain(name) or key[:12], "slot": slot, "line": LINES[slot % len(LINES)], "role": guess_role(name), "about": "", "saved": False}
     return out
 
 
@@ -104,8 +114,12 @@ def save(models: Mapping[str, Mapping[str, Any]], proposed: Mapping[str, Mapping
         raise BadRequest("models: name, slot, line, role and about of each model, by its model key")
     with _lock:
         stored = _stored()
-        new = {k: checked({**(proposed or {}).get(k, {}), **stored.get(k, {}), **v}) for k, v in models.items()}
-        rows = {**stored, **new}
+        new, rows = {}, dict(stored)
+        for k, v in models.items():
+            shown, old = (proposed or {}).get(k, {}), stored.get(k, {})
+            new[k] = checked({**shown, **old, **({"name": shown["name"]} if shown.get("name") else {}), **v})
+            given = bool(old.get("given")) or ("name" in v and new[k]["name"] != (shown or old).get("name"))
+            rows[k] = {**new[k], "given": given}
         if len(rows) > MAX_MODELS:
             raise BadRequest(f"at most {MAX_MODELS} models are kept; clear the setting {KEY} to start again")
         registry().set_values({KEY: [json.dumps({"model_key": k, **v}, ensure_ascii=False, sort_keys=True) for k, v in rows.items()]})

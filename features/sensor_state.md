@@ -65,6 +65,9 @@ object opens its card: a close-up from above, score, distance and heading error 
 limit of one model; it changes only what counts, the pairs stay as the store matched them. **This sequence** counts on common ground (frames and labels
 that every shown model covers) and says what was left out; an offline model is marked, because it sees more than an online one. A recording without
 labels has *agree* and *differ*, never found or missed. **Choose** lists the recordings with the models computed for them, **Add results** imports a saver folder.
+Under the name of a model stand its config and checkpoint, the range it was judged in and its number of classes (point at it for their names). The name is the
+one of its latest run, unless you typed one. **Colours**: every model gets its own, and the first row, *Ground truth*, has one too. Click **⋯** to change either; the
+colour of the ground truth holds in every view (setting `appearance.gt_color`). Green is not given by itself, as the ego lane is green.
 
 ## The original dataset as a run
 Nothing is converted or copied. `original.<split>` is a read-only run with the manifest, frames, point tensors and images of a bundle, made on

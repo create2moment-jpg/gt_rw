@@ -17,6 +17,7 @@ import pytest
 from gtdebug_backend.api.errors import BadRequest, NotFound, StoreError
 from gtdebug_backend.ext import result_layers as ROUTES
 from gtdebug_backend.result_layers import merge, store_provider
+from gtdebug_backend.result_layers import settings as DISPLAY
 from gtdebug_backend.settings import registry as REG
 
 duckdb = pytest.importorskip("duckdb")
@@ -176,22 +177,38 @@ def test_a_colour_is_proposed_over_the_whole_store(env):
     both = provider.models()
     assert [n for _, n in both] == ["online_a", "offline_b"]
     one = types.SimpleNamespace(models=lambda: both, layers=lambda rk: ("v", [x for x in provider.layers(rk)[1] if x.run_name == "offline_b"]))
-    assert [x["slot"] for x in ROUTES.layers(one, recordings(Path(str(env.store)))[0])["layers"]] == [1]
+    assert [x["slot"] for x in ROUTES.layers(one, recordings(Path(str(env.store)))[0])["layers"]] == [DISPLAY.displays(both)[both[1][0]]["slot"]]
 
 
 def test_the_look_of_a_model_is_given_once_and_kept(env, store):
     rk = recordings(store)[0]
     a, b = env.get("layers", recording_key=rk)["layers"]
-    assert (a["slot"], a["line"], a["role"], b["slot"], b["line"], b["role"]) == (0, "solid", "online", 1, "dashed", "offline")
+    assert (a["role"], b["role"]) == ("online", "offline") and a["slot"] != b["slot"] and 3 not in (a["slot"], b["slot"])
     assert a["score_floor"] == 0.05 and a["release_base"] == 0.3 and a["release_score"]["PassengerCar"] == 0.6 and a["family"] and a["family"] != b["family"] and a["distances"] == [0.5, 2.0] and a["synthetic"] and not a["saved"]
     env.post("display", doc={"models": {b["model_key"]: {"name": "Big one", "slot": 5, "line": "dotted", "role": "offline"}}})
     a2, b2 = env.get("layers", recording_key=rk)["layers"]
-    assert (b2["name"], b2["slot"], b2["line"], b2["saved"]) == ("Big one", 5, "dotted", True) and a2["slot"] == 0
+    assert (b2["name"], b2["slot"], b2["line"], b2["saved"]) == ("Big one", 5, "dotted", True) and a2["slot"] == a["slot"]
     for bad in ({"slot": 8}, {"line": "wavy"}, {"role": "boss"}, {"name": ""}, {"name": "a\nb"}, {"slot": True}):
         with pytest.raises(BadRequest):
             env.post("display", doc={"models": {b["model_key"]: {"name": "x", "slot": 1, "line": "solid", "role": "", **bad}}})
     with pytest.raises(BadRequest):
         env.post("display", doc={"models": {"../x": {"name": "x", "slot": 1, "line": "solid", "role": ""}}})
+
+
+def test_a_colour_keeps_no_old_name_and_follows_the_model(env):
+    """A name is kept only when the user typed it: a run of the same checkpoint with another name is shown with its own."""
+    key = "ckpt:abc:gt"
+    first = DISPLAY.displays([(key, "old_run")])[key]
+    DISPLAY.save({key: {"slot": 5}}, {key: first})
+    now = DISPLAY.displays([(key, "nightly_gt_v2")])
+    assert (now[key]["name"], now[key]["slot"]) == ("nightly_gt_v2", 5)
+    DISPLAY.save({key: {"name": "Lidar light"}}, now)
+    DISPLAY.save({key: {"slot": 2}}, DISPLAY.displays([(key, "x")]))
+    assert DISPLAY.displays([(key, "third")])[key]["name"] == "Lidar light"
+    # the same colour in every results folder; a taken one goes to another
+    alone, other = DISPLAY.displays([("ckpt:m1:c", "a")])["ckpt:m1:c"]["slot"], DISPLAY.displays([("ckpt:zz:c", "z"), ("ckpt:m1:c", "a")])
+    assert alone == DISPLAY.displays([("ckpt:m1:c", "renamed")])["ckpt:m1:c"]["slot"] and len({x["slot"] for x in other.values()}) == 2
+    assert len(DISPLAY.displays([(f"ckpt:{i}:c", "long_" * 20) for i in range(5)])["ckpt:0:c"]["name"]) == 100
 
 
 def test_the_words_about_a_model_survive_a_new_colour(env, store):

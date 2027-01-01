@@ -44,7 +44,7 @@ export function injectResultLayersStyles() {
 .rl-list .rl-row:first-child { margin-top: 6px; }
 .rl-row-top { display: flex; align-items: center; gap: 6px; min-height: 22px; }
 .rl-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; cursor: pointer; }
-.rl-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.rl-name span { overflow-wrap: anywhere; font-weight: 550; }
 .rl-name input { margin: 0; flex: none; }
 .rl-swatch { flex: none; }
 .rl-role { flex: none; color: var(--text-dim); font-size: var(--fs-xs); border: 0.5px solid var(--border-strong); border-radius: 999px; padding: 0 6px; line-height: 15px; }
@@ -67,6 +67,8 @@ export function injectResultLayersStyles() {
 .rl-edit .ss-kv { font-size: var(--fs-xs); margin: 0; }
 .rl-slots { display: flex; gap: 7px; }
 .rl-slots button { width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; }
+.rl-slots button:disabled { opacity: .25; cursor: not-allowed; }
+.rl-row-config { color: var(--text-dim); font-size: var(--fs-xs); padding-left: 21px; overflow-wrap: anywhere; }
 .rl-slots button.on { box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 3.5px var(--text); }
 .rl-slots button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 

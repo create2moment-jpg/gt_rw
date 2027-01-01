@@ -99,6 +99,34 @@ class NightResults(unittest.TestCase):
             self.lc.night_trash("other", dry_run=False)
         self.assertTrue(all(os.path.isdir(p) for p in (self.folder, plain, empty)))
 
+    def test_a_rehearsal_goes_with_its_work_folder_and_comes_back(self) -> None:
+        for base in ("", "/facts"):   # its work folder stands beside the store, or is in it
+            chosen = os.path.join(self.top, "s" + str(len(base)))
+            store = chosen + ("_rehearsal" if base else "_gt_light_rehearsal")
+            work = os.path.join(store, "night_gt_light") if base else chosen + ".night_gt_light_rehearsal"
+            for d in (store, work):
+                os.makedirs(d, exist_ok=True)
+            for path, doc in ((os.path.join(store, "store.json"), {}), (os.path.join(work, "state.json"), STATE)):
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(doc, fh)
+            facts = {"mode": "rehearse", "store": chosen, "run": "gt_light", "base": base}
+            row = {"name": "r1", "command": "overnight", "status": "ok", "facts": facts}
+            with mock.patch.object(self.lc, "runs", return_value={"runs": [row]}):
+                got = self.lc.nights()["nights"]["r1"]
+                self.assertEqual((got["can_delete"], got["why"], got["folder"]), (True, "", store))
+                row["status"] = "running"
+                with self.assertRaises(BadRequest):
+                    self.lc.night_trash("r1", dry_run=False)
+                row["status"] = "ok"
+                tid = self.lc.night_trash("r1", dry_run=False)["trash_id"]
+                self.assertFalse(os.path.exists(store) or os.path.exists(work))
+                self.assertEqual([x["trash_id"] for x in self.lc.night_trash_list()["items"]], [tid])
+                self.lc.night_restore("r1", tid)
+                self.assertTrue(os.path.isfile(os.path.join(store, "store.json")) and os.path.isfile(os.path.join(work, "state.json")))
+                os.remove(os.path.join(store, "store.json"))   # not a store: never touched
+                with self.assertRaises(BadRequest):
+                    self.lc.night_trash("r1", dry_run=False)
+
     def test_restore_refuses_a_foreign_or_taken_place(self) -> None:
         tid = self.lc.night_trash("n1", dry_run=False)["trash_id"]
         for bad in ("../x", "2026_12_30_000000__20270101T000000", ""):

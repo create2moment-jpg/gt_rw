@@ -16,6 +16,24 @@
  * @property {string[]} cls @property {string[]} layers @property {string[]} sensors
  */
 
+/** Okabe-Ito, ordered so that neighbours differ in hue and in lightness; the light theme has darker versions of the pale ones. Models and GT choose from these. */
+export const SLOT_COLORS = {
+  dark: ['#56B4E9', '#E69F00', '#CC79A7', '#009E73', '#F0E442', '#D55E00', '#4C8FD6', '#B9A6F2'],
+  light: ['#1F83BD', '#B87400', '#B0457F', '#00805D', '#8A7F00', '#C04E00', '#0A4F8F', '#6A4FC4'],
+};
+/** The values of the setting appearance.gt_color: auto = the neutral colour of the theme, then the slots in their order. */
+export const GT_COLORS = ['auto', 'sky', 'orange', 'pink', 'green', 'yellow', 'red', 'blue', 'violet'];
+let gtChoice = 0;
+
+/** The chosen colour of the labels in this theme, '' = none was chosen. @param {'dark' | 'light'} theme */
+export const gtColor = (theme) => (gtChoice > 0 ? SLOT_COLORS[theme][gtChoice - 1] : '');
+
+/** Use this colour for the labels (GT) in every view. @param {string} name one of GT_COLORS */
+export function setGtColor(name) {
+  gtChoice = Math.max(0, GT_COLORS.indexOf(name));
+  invalidatePalette();
+}
+
 /** @type {Palette | null} */
 let cached = null;
 
@@ -75,7 +93,10 @@ export function palette() {
   return cached;
 }
 
+/** The theme or the colour of the labels changed: the tokens are read again. */
 export function invalidatePalette() {
+  const root = document.documentElement, own = gtColor(root.dataset.theme === 'light' ? 'light' : 'dark');
+  if (own) root.style.setProperty('--gt', own); else root.style.removeProperty('--gt');
   cached = null;
 }
 

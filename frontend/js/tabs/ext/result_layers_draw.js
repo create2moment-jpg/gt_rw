@@ -11,17 +11,16 @@
  * `buildScene` makes the boxes for the views of player.js and the marks (pips, crosses); `drawMarks` draws the marks over the boxes. No state.
  */
 import { withAlpha } from '../../core/colors.js';
+import { SLOT_COLORS, gtColor } from '../../core/colors.js';
 import { boxCorners3d, boxCornersBev } from '../../core/geometry.js';
 import { hull } from '../../components/ext/boxDraw.js';
 import { BOX, LABEL, bitsOf, frameDraw, groupCover, hasBit, pairFacts, popcount } from './result_layers_logic.js';
 
-/** Okabe-Ito, ordered so that neighbours differ in hue and in lightness; the light theme has darker versions of the pale ones. */
-export const SLOT_COLORS = {
-  dark: ['#56B4E9', '#E69F00', '#CC79A7', '#009E73', '#F0E442', '#D55E00', '#4C8FD6', '#B9A6F2'],
-  light: ['#1F83BD', '#B87400', '#B0457F', '#00805D', '#8A7F00', '#C04E00', '#0A4F8F', '#6A4FC4'],
-};
+export { SLOT_COLORS };
 export const DASHES = /** @type {Record<string, number[] | undefined>} */ ({ solid: undefined, dashed: [7, 4], dotted: [2.5, 2.5], dashdot: [8, 3, 2, 3] });
 export const NEUTRAL = { dark: '#eef2f7', light: '#27313f' };
+/** The colour of the labels: the chosen one, else the neutral one. @param {'dark' | 'light'} theme */
+export const gtInk = (theme) => gtColor(theme) || NEUTRAL[theme];
 
 /** other: a ring with a dot, something is there but with the wrong class. @typedef {'full' | 'half' | 'empty' | 'other' | 'none'} PipState */
 /** @typedef {{color: string, state: PipState}} Pip */
@@ -85,7 +84,7 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
     if (!gt && !mine) continue;
     const quiet = (!loud(l) || !pred) && !mine;
     const under = l.state === 'some' && !mine && pred;         // a soft wide band, so that the line of the model on it keeps its hue and dash
-    put(b, withAlpha(ink, (quiet ? 0.5 : under ? 0.34 : 0.85) * a), { width: quiet ? 1.2 : under ? 4.4 : mine ? 1.4 : 2.2, selected: mine, dash: l.state === 'open' ? [4, 4] : undefined, pick: { type: 'layer', label: l.label }, priority: mine ? 2 : 0, heading: true, camera: quiet ? 1 : 0.8 });
+    put(b, withAlpha(gtInk(theme), (quiet ? 0.5 : under ? 0.34 : 0.85) * a), { width: quiet ? 1.2 : under ? 4.4 : mine ? 1.4 : 2.2, selected: mine, dash: l.state === 'open' ? [4, 4] : undefined, pick: { type: 'layer', label: l.label }, priority: mine ? 2 : 0, heading: true, camera: quiet ? 1 : 0.8 });
     if (!pred) continue;
     const named = [...new Set(layers.filter((i) => ev.layers[i].other[l.label] >= 0).map((i) => set.layers[i].box.cls[ev.layers[i].other[l.label]]))];
     marks.push({ ...b, pips: labelPips(ev, layers, l.label, color), cross: null, slash: l.state === 'none' && layers.length > 0 && !named.length, quiet, alpha: a,
@@ -192,7 +191,7 @@ export function drawCloseup(canvas, { width, height, theme, bg, dim, labels, mod
     c.stroke();
     if (dot) { c.fillStyle = color; c.beginPath(); c.arc(mid[0], mid[1], 3, 0, Math.PI * 2); c.fill(); }
   };
-  for (const l of labels) box(l.box, withAlpha(NEUTRAL[theme], l.mine ? 0.8 : 0.35), l.mine ? 3 : 1.2, undefined, l.mine);
+  for (const l of labels) box(l.box, withAlpha(gtInk(theme), l.mine ? 0.8 : 0.35), l.mine ? 3 : 1.2, undefined, l.mine);
   for (const m of models) box(m.box, withAlpha(m.color, m.low ? 0.65 : 1), m.low ? 1.2 : 2, m.dash, true);
   c.fillStyle = c.strokeStyle = dim;
   c.lineWidth = 1;
@@ -227,7 +226,7 @@ export function drawMarks(ctx, marks, outline, W, H, { bg, theme }) {
     ctx.globalAlpha = m.alpha;
     if (m.slash) {
       const a = o.reduce((p, q) => (q[0] - q[1] > p[0] - p[1] ? q : p)), b = o.reduce((p, q) => (q[0] - q[1] < p[0] - p[1] ? q : p));
-      ctx.strokeStyle = withAlpha(ink, 0.8);
+      ctx.strokeStyle = withAlpha(gtInk(theme), 0.8);
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(a[0], a[1]);

@@ -28,6 +28,7 @@ class LayerInfo:
     meta: dict[str, Any] = field(default_factory=dict)      # what is recorded about the model (``catalogue.meta_of``)
     family: str = ""            # the layer over time: stays when a run grows, differs for other limits; ``model_key`` is only for the look
     release_base: float = 0.0   # the limit of the classes ``release_score`` does not name
+    judged: dict[str, Any] | None = None   # the range it was judged in: {all_m, by_class, grid?}; None = not known
 
 
 @dataclass

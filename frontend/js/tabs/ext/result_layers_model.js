@@ -129,7 +129,7 @@ export class ModelApi extends SensorStateApi {
  */
 export function lookEditor(m, o) {
   const api = new ModelApi(o.base || '', o.fetchImpl);
-  const name = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'text', value: m.name, maxlength: '60', required: true }));
+  const name = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'text', value: m.name, maxlength: '120', required: true }));
   const role = /** @type {HTMLSelectElement} */ (h('select', { class: 'select' }, ROLES.map(([v, t]) => h('option', { value: v, selected: v === m.role }, t))));
   const about = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'input', rows: '2', maxlength: String(MAX_ABOUT), placeholder: 'What is special about this model, in your words', value: m.about || '' }));
   const first = { name: m.name, role: m.role || '', about: m.about || '' };

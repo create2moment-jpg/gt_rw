@@ -310,6 +310,24 @@ export async function register(base) {
       const shared = d.boxes.filter((b) => b.status === L.BOX.FALSE);
       expect(shared.every((b) => b.shared === 3 && b.mask === 7 && b.cluster === 100)).toBe(true);
     });
+    it('the ground truth has a colour of its own, automatic by itself', async () => {
+      const C = await import(`${base}js/core/colors.js`);
+      C.setGtColor('red');
+      expect(C.SLOT_COLORS.light.includes(C.gtColor('light')) && C.SLOT_COLORS.dark.includes(C.gtColor('dark'))).toBe(true);
+      C.setGtColor('no such colour');
+      expect(!!C.gtColor('light')).toBe(false);
+      C.setGtColor('auto');
+      expect(!!C.gtColor('dark')).toBe(false);
+    });
+    it('under the name of a model: its config and checkpoint, the range it was judged in and its classes', () => {
+      const meta = { config_name: 'gt_light', checkpoint_sha256: 'da391a8933fc' };
+      expect(L.modelBeside({ name: 'full_run', meta })).toBe('gt_light · checkpoint da391a89');
+      expect(L.modelBeside({ name: 'nightly_gt_light_v2', meta: { ...meta, training_run: 'sleepy_1', checkpoint_name: 'last.ckpt' } })).toBe('training sleepy_1, last.ckpt (da391a89)');
+      expect(L.modelBeside({ name: 'night', meta })).toBe('');                // the name is made of both already
+      expect(L.rangeWords({ judged: { all_m: 144, by_class: { Pedestrian: 60 }, grid: { x_min: -48, x_max: 144, y_min: -48, y_max: 48 } } })).toBe('144 m (Pedestrian 60 m), x -48 to 144 m, 48 m to each side');
+      expect(L.rangeWords({ judged: { all_m: 100, by_class: {} } })).toBe('100 m');
+      expect(`${L.rangeWords({})}|${L.classesOf({ limits: {} }).length}|${L.classesOf({ limits: { classes: ['b', 'a'] } })}`).toBe('|0|a,b');
+    });
     it('GT and Predictions each on or off: with one model every box of it is drawn beside the labels, also the found ones', () => {
       const set = mk(), ev = L.evaluate(set, LIM);
       const at = (/** @type {number} */ mask, /** @type {any} */ o = {}) => D.buildScene({ set, ev, mask, frame: 0, mode: 'normal', sel: null, theme: 'light', labelBox: () => ({ center: [0, 0, 0], size: [4, 2, 1.6], yaw: 0 }),

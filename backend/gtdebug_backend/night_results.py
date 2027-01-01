@@ -1,7 +1,7 @@
 """The results folders of the overnight runs: what is in each, and a trash for them (routes in ext/launcher.py; contract: worklog/run_menu.md).
 
 A folder is only ever touched when a run in Run Control says that it wrote it (``results_folder.json``) and it looks like one: named by date and time, with
-``night/state.json``. So scene facts, datasets and folders someone chose by hand cannot be deleted here. Moving to the trash is one rename to ``_trash`` beside
+``night/state.json``. A rehearsal has no such name: its folder is the one the driver makes for it, ``<results>..._rehearsal`` with ``store.json`` and its state. So scene facts, datasets and folders someone chose by hand cannot be deleted here. Moving to the trash is one rename to ``_trash`` beside
 the folder; only ``empty`` deletes, and only what its preview named.
 """
 from __future__ import annotations
@@ -18,7 +18,9 @@ from typing import Any
 from .store import BadRequest
 
 STAMP = re.compile(r"(?:\d{4}_\d\d_\d\d|\d{8})_\d{6}")  # tools/sensor_state/run_folder.py
-_TRASHED = re.compile(r"((?:\d{4}_\d\d_\d\d|\d{8})_\d{6})__(\d{8}T\d{6})(?:_\d+)?")
+_TRASHED = re.compile(r"([^/\\]+)__(\d{8}T\d{6})(?:_\d+)?")
+REHEARSAL = "_rehearsal"
+_WORK = "_work_beside"  # in the trash: the work folder of a rehearsal that stood beside its store
 TRASH = "_trash"
 STATE_MAX = 64 << 20
 
@@ -61,6 +63,26 @@ def summary(folder: str, facts: dict[str, str] | None = None) -> dict[str, Any]:
             "models": [str(m.get("run_name")) for m in (st.get("models") or {}).values() if isinstance(m, dict) and m.get("run_name")]}
 
 
+def work_beside(facts: dict[str, str]) -> str:
+    """The work folder of a rehearsal that is not inside its store ("" = it is inside, or there is none). Both go together: with its work alone the next
+    rehearsal would take everything for done."""
+    if facts.get("mode") != "rehearse" or facts.get("base", "").strip():   # a results folder of one model holds its work folder
+        return ""
+    last = work_folders("", facts)[-1:]
+    return last[0] if last and last[0].endswith(REHEARSAL) and os.path.isdir(last[0]) and not os.path.islink(last[0]) else ""
+
+
+def rehearsal_refusal(folder: str, facts: dict[str, str]) -> str:
+    """As ``refusal``, of the folder of a rehearsal."""
+    if not folder or not os.path.isdir(folder):
+        return "its results folder is not there"
+    if os.path.islink(folder) or facts.get("mode") != "rehearse" or not os.path.normpath(folder).endswith(REHEARSAL) or not os.path.isfile(os.path.join(folder, "store.json")):
+        return "the folder does not look like the one of a rehearsal: delete it by hand"
+    if not any(_state(w) for w in (*work_folders(folder, facts)[:2], work_beside(facts)) if w):
+        return "the folder does not look like the results of a night"
+    return ""
+
+
 def refusal(folder: str) -> str:
     """Why this folder is not deleted from here; "" = it can be."""
     if not folder or not os.path.isdir(folder):
@@ -84,10 +106,12 @@ def measure(folder: str) -> tuple[int, bool]:
     return total, not bad
 
 
-def trash(folder: str, dry_run: bool) -> dict[str, Any]:
-    if why := refusal(folder):
-        raise BadRequest(why)
+def trash(folder: str, dry_run: bool, beside: str = "") -> dict[str, Any]:
+    """``folder``: one that ``refusal`` or ``rehearsal_refusal`` allows. ``beside``: the work folder that goes with it."""
     size, complete = measure(folder)
+    if beside:
+        more, all_of_it = measure(beside)
+        size, complete = size + more, complete and all_of_it
     out: dict[str, Any] = {"folder": folder, "bytes": size, "complete": complete, "dry_run": dry_run}
     if dry_run:
         return out
@@ -101,13 +125,19 @@ def trash(folder: str, dry_run: bool) -> dict[str, Any]:
         tries = [name, *(f"{name}_{i}" for i in range(1, 10))]
         name = next(n for n in tries if not os.path.lexists(os.path.join(bin_, n)))
         os.rename(folder, os.path.join(bin_, name))
+        if beside:
+            try:
+                os.rename(beside, os.path.join(bin_, name, _WORK))
+            except OSError:
+                os.rename(os.path.join(bin_, name), folder)   # both or none
+                raise
     except (OSError, StopIteration) as exc:
         raise BadRequest(f"the folder could not be moved: {getattr(exc, 'strerror', None) or exc}") from exc
     return {**out, "trash_id": name}
 
 
-def restore(folder: str, trash_id: str) -> dict[str, Any]:
-    """Back to where the run says it was."""
+def restore(folder: str, trash_id: str, beside: str = "") -> dict[str, Any]:
+    """Back to where the run says it was. ``beside``: where its work folder stood."""
     folder = os.path.normpath(folder)
     m = _TRASHED.fullmatch(trash_id)
     if not m or m[1] != os.path.basename(folder):
@@ -117,8 +147,18 @@ def restore(folder: str, trash_id: str) -> dict[str, Any]:
         raise BadRequest(f"{folder} exists already")
     if not os.path.isdir(source) or os.path.islink(source):
         raise BadRequest("it is not in the trash any more")
+    work = os.path.join(source, _WORK)
+    if os.path.isdir(work) and (not beside or os.path.lexists(beside)):
+        raise BadRequest(f"{beside or 'its work folder'} exists already or is not known")
     try:
-        os.rename(source, folder)
+        if os.path.isdir(work):
+            os.rename(work, beside)
+        try:
+            os.rename(source, folder)
+        except OSError:
+            if beside and os.path.isdir(beside):
+                os.rename(beside, work)   # both or none
+            raise
     except OSError as exc:
         raise BadRequest(f"the folder could not be moved back: {exc.strerror or exc}") from exc
     return {"folder": folder}
@@ -126,7 +166,7 @@ def restore(folder: str, trash_id: str) -> dict[str, Any]:
 
 def listing(folders: Iterable[tuple[str, str]]) -> list[dict[str, Any]]:
     """The trashed folders of these runs [(run, its results folder)], newest first."""
-    of = {os.path.normpath(f): run for run, f in folders if f and STAMP.fullmatch(os.path.basename(os.path.normpath(f)))}
+    of = {os.path.normpath(f): run for run, f in folders if f and (STAMP.fullmatch(os.path.basename(os.path.normpath(f))) or os.path.normpath(f).endswith(REHEARSAL))}
     out = []
     for parent in {os.path.dirname(f) for f in of}:
         bin_ = os.path.join(parent, TRASH)

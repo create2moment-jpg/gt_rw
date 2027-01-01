@@ -176,7 +176,7 @@ class StoreLayers:
         n = self._sql(reader, f"SELECT count(*) FROM read_parquet(?) WHERE {_LINKED}", [self._files(reader.v.root, match, "run_frame", rk), rk])[0][0]
         return LayerInfo(match["id"], run["id"], str(run.get("run_name") or run["id"][:12]), model_key(run), floor, release, tuple(R.distances(match)), limits,
                          int(n), run.get("source_kind") == "synthetic", {**meta_of(run), **self._said(reader.v.root).get(run["id"], NOTHING)},
-                         family_of(run), base)
+                         family_of(run), base, match["evaluation_range"] if isinstance(match.get("evaluation_range"), dict) else None)
 
     @staticmethod
     def _sql(reader: StateReader, sql: str, params: list[Any]) -> list[tuple]:

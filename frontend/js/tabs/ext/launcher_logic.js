@@ -32,7 +32,7 @@ export function initialValues(cmd, saved) {
     // a value of an older version, or nothing to choose
     if (p.kind === 'choice' && p.choices && p.choices.length && !p.choices.includes(out[p.name]) && (p.default || onlyChoice(p))) out[p.name] = p.choices.includes(p.default) ? p.default : p.choices[0];
   }
-  return named(cmd, out);
+  return runNamed(cmd, out);
 }
 
 // ------------------------------------------------------------------ the run name: config + "_" + what the user adds
@@ -55,7 +55,7 @@ const nameFields = (cmd) => {
   return name && config ? { name: String(name.name), config: String(config.name) } : null;
 };
 /** The values with a run name that begins with their config. @param {any} cmd @param {Record<string, string>} v @returns {Record<string, string>} */
-function named(cmd, v) {
+export function runNamed(cmd, v) {
   const f = nameFields(cmd), config = f ? v[f.config] || '' : '';
   return f && config ? { ...v, [f.name]: runNameOf(config, nameSuffix(v[f.name] || '', config)) } : v;
 }
@@ -73,7 +73,7 @@ export const onlyChoice = (p) => p.kind === 'choice' && (p.choices || []).length
 export function defaultValues(cmd) {
   /** @type {Record<string, string>} */ const out = {};
   for (const p of cmd.params) out[p.name] = p.default ?? '';
-  return named(cmd, out);
+  return runNamed(cmd, out);
 }
 
 /** Suggestions for a text field: recent values first, then the field's own choices, no duplicates. @param {any} p */

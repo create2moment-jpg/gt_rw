@@ -277,7 +277,8 @@ export function deleteWords(e, m = {}, now = Date.now()) {
     title: night ? `Delete the results of this ${e.kind === 'rehearsal' ? 'rehearsal' : 'night'}?` : 'Delete this capture?',
     name,
     lines: [
-      night ? `Its results folder goes to the trash: the boxes of the model, the matches and the tables${e.facts ? ` (${e.facts})` : ''}. The scene facts, the original data and the log in Run Control stay.`
+      e.kind === 'rehearsal' ? `Everything this rehearsal made goes to the trash: boxes, matches, tables and its own scene facts${e.facts ? ` (${e.facts})` : ''}. The results of your nights, the original data and the log in Run Control stay.`
+        : night ? `Its results folder goes to the trash: the boxes of the model, the matches and the tables${e.facts ? ` (${e.facts})` : ''}. The scene facts, the original data and the log in Run Control stay.`
         : `Its folder goes to the trash${e.facts ? ` (${e.facts})` : ''}. Original data is not touched.`,
       names.length > 1 ? `${names.length} runs wrote to this folder (${names.join(', ')}): the results of all of them go.` : '',
       size ? `Size: ${size}${m.complete === false ? ' or more (not everything could be measured)' : ''}.` : 'Size: not measured yet (Storage page, Scan now).',

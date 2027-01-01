@@ -11,6 +11,7 @@
  */
 import { h, isAbortError, rafCoalesce } from '../../core/util.js';
 import { palette } from '../../core/colors.js';
+import { settings } from '../../core/settings.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { isFc1View } from '../../components/cameraDock_logic.js';
@@ -102,6 +103,9 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     solo: (k) => { st.solo = st.solo === k ? '' : k; changed(); },
     limit: (k, v) => { st.limits[k] = v; judge(); },
     look: (models) => keepLook(models),
+    gtShown: () => st.gt !== false,
+    showGt: (on) => { st.gt = on; changed(); },
+    gtLook: (name) => settings.put({ 'appearance.gt_color': name }).then(changed, (/** @type {any} */ err) => ctx.bus.emit('toast', { kind: 'error', message: errorText(err) })),
     scope: (v) => { st.scope = v; panel.renderTable(); },
     recording: () => key,
     compare: (k, ids) => { wanted = ids; stale = true; if (k === key) load(true); else ss.openRecording(k); },
@@ -379,7 +383,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), title: `${title}. Click to ${on ? 'hide' : 'show'} them`, onclick: () => { st[k] = st[k] === false; changed(); } }, text); };
     const road = ss.road();
     patchRegion(bar, [
-      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT', 'The labelled boxes (white, or black on a light background)'), layer('pred', 'Predictions', 'The boxes of the ticked models, in their colours'),
+      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT', 'The labelled boxes. Their colour: button Models, the row GT'), layer('pred', 'Predictions', 'The boxes of the ticked models, in their colours'),
         road ? h('button', { class: `chip${road.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(road.on), title: `The path we really drove with a band one lane wide, and the lanes beside it. Estimates: no map, no lane detector. Click to ${road.on ? 'hide' : 'show'} them`, onclick: () => { const r = ss.road(); if (r) r.toggle(); renderBar(); } }, 'Ego lane') : null),
       h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
         class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',

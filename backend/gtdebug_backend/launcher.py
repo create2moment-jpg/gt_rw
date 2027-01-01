@@ -855,8 +855,15 @@ class Launcher:
         return _real(written(command_id, facts)) if written is not None and facts is not None else ""
 
     def _night_folders(self) -> list[tuple[str, str]]:
-        """(run, the results folder it says it wrote) of the overnight runs, newest first."""
-        return [(str(r["name"]), str(r["facts"]["folder"])) for r in self._night_rows() if r["facts"].get("folder")]
+        """(run, its results folder) of the overnight runs, newest first: the one it says it wrote, or the one made for its rehearsal."""
+        return [(str(r["name"]), f) for r in self._night_rows() if (f := self._results_of(r["facts"]))]
+
+    @staticmethod
+    def _results_of(facts: dict[str, str]) -> str:
+        return str(facts.get("folder") or "") or (commands_data().written_store("overnight", facts) if facts.get("mode") == "rehearse" else "")
+
+    def _night_facts(self, run: str) -> dict[str, str]:
+        return next((r["facts"] for r in self._night_rows() if str(r["name"]) == run), {})
 
     def _night_rows(self) -> list[dict[str, Any]]:
         return [r for r in self.runs(limit=500)["runs"] if r.get("command") == "overnight" and r.get("facts") and not r.get("is_workbench")]
@@ -867,25 +874,27 @@ class Launcher:
             raise NotFound(f"no overnight run {run!r} with a results folder of its own")
         return folder
 
-    def _night_refusal(self, folder: str, live: set[str]) -> str:
-        return "it is running: stop it first" if _real(folder) in live else NR.refusal(folder)
+    def _night_refusal(self, folder: str, live: set[str], facts: dict[str, str]) -> str:
+        if _real(folder) in live:
+            return "it is running: stop it first"
+        return NR.refusal(folder) if facts.get("folder") else NR.rehearsal_refusal(folder, facts)
 
     def _live_nights(self) -> set[str]:
-        return {_real(r["facts"]["folder"]) for r in self.runs(limit=500)["runs"] if r["status"] in ("running", "stopping") and (r.get("facts") or {}).get("folder")}
+        return {_real(f) for r in self._night_rows() if r["status"] in ("running", "stopping") and (f := self._results_of(r["facts"]))}
 
     def nights(self) -> dict[str, Any]:
         """What each overnight run has evaluated and where it is, and whether it can go to the trash."""
         rows, out = self._night_rows(), {}
-        live = {_real(r["facts"]["folder"]) for r in rows if r["status"] in ("running", "stopping") and r["facts"].get("folder")}
+        live = {_real(f) for r in rows if r["status"] in ("running", "stopping") and (f := self._results_of(r["facts"]))}
         for r in rows:
             facts = r["facts"]
             if facts.get("mode") not in ("night", "rehearse"):
                 continue
             own = str(facts.get("folder") or "")
             folder = own or commands_data().written_store("overnight", facts)
-            why = self._night_refusal(folder, live) if own else "it has no results folder of its own: delete it by hand"
+            why = self._night_refusal(folder, live, facts) if self._results_of(facts) else "it has no results folder of its own: delete it by hand"
             no = "it is running" if own and _real(own) in live else NC.refusal(own, str(facts.get("folder_base") or ""))
-            out[str(r["name"])] = {**NR.summary(folder, facts), "shared": not own, "can_delete": not why, "why": why,
+            out[str(r["name"])] = {**NR.summary(folder, facts), "shared": not self._results_of(facts), "can_delete": not why, "why": why,
                                    "compare": {"facts": "" if no else NC.facts_id(own), "why": no}}
         return {"nights": out}
 
@@ -901,12 +910,16 @@ class Launcher:
 
     def night_trash(self, run: str, dry_run: bool = True) -> dict[str, Any]:
         folder = self._night_folder(run)
-        if why := self._night_refusal(folder, self._live_nights()):
+        facts = self._night_facts(run)
+        if why := self._night_refusal(folder, self._live_nights(), facts):
             raise BadRequest(why)
-        return {"run": run, **NR.trash(folder, dry_run)}
+        if user := self._store_in_use(_real(folder)):   # also a run that was started a moment ago
+            raise BadRequest(f"{user} is writing to it: stop it first")
+        return {"run": run, **NR.trash(folder, dry_run, NR.work_beside(facts))}
 
     def night_restore(self, run: str, trash_id: str) -> dict[str, Any]:
-        return NR.restore(self._night_folder(run), trash_id)
+        facts = self._night_facts(run)
+        return NR.restore(self._night_folder(run), trash_id, NR.work_folders("", facts)[-1] if facts.get("mode") == "rehearse" else "")
 
     def night_trash_list(self) -> dict[str, Any]:
         items = NR.listing(self._night_folders())

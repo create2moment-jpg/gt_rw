@@ -389,6 +389,7 @@ export async function register(base) {
       // the run is named after its config, with what the user adds; another config keeps the addition
       const cmd = /** @type {any} */ ({ params: [{ name: 'C', role: 'config', kind: 'config', default: 'gt' }, { name: 'N', role: 'run_name', kind: 'name', default: 'night' }] });
       expect(L.initialValues(cmd, undefined)).toEqual({ C: 'gt', N: 'gt' });
+      expect(L.runNamed(cmd, { C: 'gt', N: 'full_run_old' }).N).toBe('gt');   // Run the night from a rehearsal with an older name
       expect(L.initialValues(cmd, { C: 'gt', N: 'gt_new lidar' }).N).toBe('gt_new_lidar');
       expect(L.withConfig(cmd, { C: 'gt', N: 'gt_a' }, 'gt_light')).toEqual({ C: 'gt_light', N: 'gt_light_a' });
       expect(`${L.runNameOf('gt', ' _../x ')}|${L.runNameOf('gt', '')}|${L.nameSuffix('other_a', 'gt')}`).toBe('gt_x|gt|');

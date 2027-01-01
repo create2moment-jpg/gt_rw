@@ -29,7 +29,7 @@ import {
 } from './launcher_setups_logic.js';
 import {
   RUN_FILTERS, filterRuns, fmtSize, progressFrac, relTime, sortRuns, statusCounts,
-  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, nameSuffix, onlyChoice, modeOf, needsText, runNameOf, typedName, withConfig,
+  startQuestion, stopQuestion, stoppable, busyGpu, captureChoices, captureMeta, changedParams, configInfo, configOptions, crossesScene, defaultValues, fieldShown, fmtDuration, presetLabel, replacedBy, replayRunsToLoad, runChoices, shownChanges, suggestions, formProblems, initialValues, logLineKind, nameSuffix, onlyChoice, modeOf, needsText, runNamed, runNameOf, typedName, withConfig,
   progressText, runElapsed, runOfJob, sourceFields, sourceRows, statusInfo, withJobs,
 } from './launcher_logic.js';
 
@@ -1583,7 +1583,9 @@ export function mount(root, ctx) {
     /** @type {any} */ let got;
     try { got = await api.runValues(r.name); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
     const take = r.command === TAKE_COMMAND;
-    const c = fillForm(take ? TAKE_COMMAND : NIGHT_COMMAND, (cmd) => valuesOfRun(defaultValues(cmd), got.values, { [take ? 'TAKE_MODE' : 'NIGHT_MODE']: mode, ...(goOn && !take ? { NIGHT_RUNS: 'resume' } : {}) }));
+    // a run that goes on keeps its name; a new one is named after its config, also when the run before had a name of its own
+    const again = (/** @type {LCommand} */ cmd) => valuesOfRun(defaultValues(cmd), got.values, { [take ? 'TAKE_MODE' : 'NIGHT_MODE']: mode, ...(goOn && !take ? { NIGHT_RUNS: 'resume' } : {}) });
+    const c = fillForm(take ? TAKE_COMMAND : NIGHT_COMMAND, (cmd) => (goOn ? again(cmd) : runNamed(cmd, again(cmd))));
     if (!c) return;
     const asked = JSON.stringify(ts.values[c.id]), why = await training.ready();   // after a reload nothing is known about its training run yet
     if (disposed) return;
@@ -1596,7 +1598,7 @@ export function mount(root, ctx) {
   const useTuning = async (r) => {
     /** @type {any} */ let got;
     try { got = await api.runValues(r.name); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); return; }
-    const c = fillForm(NIGHT_COMMAND, (cmd) => { const now = initialValues(cmd, ts.values[cmd.id]); return valuesOfRun(now, got.values, { ...BEST_OF_TUNE, NIGHT_STORE: now.NIGHT_STORE, NIGHT_RUNS: now.NIGHT_RUNS }); });
+    const c = fillForm(NIGHT_COMMAND, (cmd) => { const now = initialValues(cmd, ts.values[cmd.id]); return runNamed(cmd, valuesOfRun(now, got.values, { ...BEST_OF_TUNE, NIGHT_STORE: now.NIGHT_STORE, NIGHT_RUNS: now.NIGHT_RUNS })); });
     if (!c) return;
     ts.recentNote[c.id] = { text: 'Filled from this Tune. Batch and Loader processes are on Automatic: they take the best it found. Check the results folder, then Start.' };
     renderForm();

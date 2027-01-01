@@ -21,7 +21,7 @@ import { filterNow, sequencesOf, setShown, shownOn, withResults } from './tabs/e
 import { SPEEDS, PlayMeter, RENDER_TIMEOUT_MS, playInterval, waitRendered } from './core/playback.js';
 import { carrySelection, linkFromDetection, linkFromQuery } from './core/selection.js';
 import { tabLabel, configLabel, sameConfig, radarKLabel } from './core/profile.js';
-import { invalidatePalette, palette } from './core/colors.js';
+import { invalidatePalette, palette, setGtColor } from './core/colors.js';
 import { installShortcuts } from './core/keyboard.js';
 import { createClientFromLocation } from './api/client.js';
 import { DataService } from './api/data.js';
@@ -71,6 +71,7 @@ function resolveTheme(pref) {
 function applyAppearance() {
   document.documentElement.toggleAttribute('data-developer', developerMode());
   setEgoOptions({ style: String(settings.get('appearance.ego_style', 'car')), dims: settings.get('appearance.ego_dims', []), origin: String(settings.get('appearance.ego_origin', 'rear_axle')) });
+  setGtColor(String(settings.get('appearance.gt_color', 'auto')));
   document.documentElement.dataset.density = String(settings.get('appearance.density', 'normal'));
   setEmoji(settings.get('appearance.emoji', 'off') === 'on');
   document.documentElement.dataset.emoji = String(settings.get('appearance.emoji', 'off'));
@@ -874,6 +875,7 @@ async function boot() {
   settings.on('appearance.', (k) => {
     applyAppearance();
     if (k === 'appearance.theme') store.set({ theme: resolveTheme(String(settings.get('appearance.theme', 'dark'))) });
+    if (k === 'appearance.gt_color') showTab(store.getState().tab);   // canvases read the palette when drawing
     if (k === 'appearance.nav_order') rearrangeNav();
     if (k === 'appearance.emoji' || k === 'appearance.nav_icons') updateNav();
   });

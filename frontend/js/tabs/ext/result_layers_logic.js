@@ -750,6 +750,28 @@ export function plainName(i) {
 }
 
 /**
+ * What is said under the name of a model: a name can be of any run, its config and checkpoint say what was evaluated. Not again what the name says.
+ * @param {any} i @returns {string}
+ */
+export function modelBeside(i) {
+  const m = i.meta || {}, title = String(i.title || plainName(i)), config = String(m.config_name || '');
+  return [config && !title.includes(config) ? config : '', plainName(i) === String(i.name || '').trim() ? checkpointWords(m, 8) : ''].filter(Boolean).join(' · ');
+}
+
+/** The range a model was judged in, as `EvalRange.words` of the module: "144 m (Pedestrian 60 m), 48 m to each side"; '' = not known. @param {any} i */
+export function rangeWords(i) {
+  const d = i.judged, far = d && Math.max(d.all_m, ...Object.values(d.by_class || {}).map(Number)), g = d && d.grid;
+  if (!d || !Number.isFinite(far)) return '';
+  const own = Object.entries(d.by_class || {}).map(([c, v]) => `${c} ${v} m`).join(', '), out = [`${d.all_m} m${own ? ` (${own})` : ''}`];
+  if (g && (g.x_min > -far || g.x_max < far)) out.push(`x ${g.x_min} to ${g.x_max} m`);
+  if (g && (g.y_min > -far || g.y_max < far)) out.push(g.y_min === -g.y_max ? `${g.y_max} m to each side` : `y ${g.y_min} to ${g.y_max} m`);
+  return out.join(', ');
+}
+
+/** The classes a model knows, [] = not known. @param {any} i @returns {string[]} */
+export const classesOf = (i) => (Array.isArray((i.limits || {}).classes) ? i.limits.classes.map(String).sort() : []);
+
+/**
  * Name and line to show per result. Name, colour and line belong to the model; two results of one model (imported with other limits) get what differs
  * between them, else their number, behind the name, and different lines. @param {LayerInfo[]} infos @returns {{name: string, line: string}[]}
  */

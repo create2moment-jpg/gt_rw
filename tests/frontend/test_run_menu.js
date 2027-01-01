@@ -176,6 +176,7 @@ export async function register(base) {
       expect(`${c.title}|${c.ok}|${c.folder}|${c.lines[1]}`).toBe('Delete this capture?|Move to trash|D:/runs/sens_c|Size: not measured yet (Storage page, Scan now).');
       expect(L.deleteWords(by['night:n_reh'], { bytes: 10, complete: false }, NOW).lines[1]).toBe('Size: 10 B or more (not everything could be measured).');
       expect(L.deleteWords(by['night:n_reh'], {}, NOW).title).toBe('Delete the results of this rehearsal?');
+      expect(L.deleteWords(by['night:n_reh'], {}, NOW).lines[0]).toContain('its own scene facts');
     });
   });
 
