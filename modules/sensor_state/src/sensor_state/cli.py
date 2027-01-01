@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -507,6 +509,25 @@ def _filters_list(args: argparse.Namespace) -> int:
     return 0
 
 
+@contextlib.contextmanager
+def _answer_alone_on_stdout() -> Iterator[None]:
+    """While a command calculates, whatever a library writes to the standard output (the progress bar of DuckDB) goes to the error output: a program reads the
+    answer there, and one foreign character makes it unreadable."""
+    sys.stdout.flush()
+    try:
+        kept = os.dup(1)
+    except OSError:  # no standard output
+        yield
+        return
+    try:
+        os.dup2(2, 1)
+        yield
+    finally:
+        sys.stdout.flush()
+        os.dup2(kept, 1)
+        os.close(kept)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
@@ -515,7 +536,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "metrics" and args.filters_list:
         return _filters_list(args)
     refused = app.refuse_result_file(args.command, args.result_file, store=getattr(args, "store", None), base=getattr(args, "base", None)) if args.result_file else None
-    res = refused or _dispatch(args)
+    with _answer_alone_on_stdout():
+        res = refused or _dispatch(args)
     if args.result_file and refused is None:
         Path(args.result_file).write_text(json.dumps(_envelope(res), sort_keys=True), encoding="utf-8")
     if args.json:

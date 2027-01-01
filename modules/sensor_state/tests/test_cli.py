@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import sensor_state
-from sensor_state import cli
+from sensor_state import app, cli
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
@@ -82,3 +83,16 @@ def test_list_describes_the_store_beside_its_older_keys_and_writes_a_readme_only
     assert cli.main(["list", "--store", out]) == 0
     assert (tmp_path / "s" / "README.txt").read_text(encoding="utf-8").rstrip() in capsys.readouterr().out.replace("\r\n", "\n")
     assert run(capsys, "list", "--readme", "--json")[0] == 2 and run(capsys, "list", "--store", out, "--item", "nope", "--json")[0] == 2
+
+
+def test_what_a_library_prints_never_gets_into_the_answer(tmp_path):
+    """DuckDB drew its progress bar in front of the JSON when the computer was busy: the page then said "no readable answer"."""
+    code = ("import os, sys; from sensor_state import cli, app\n"
+            "real = app.capabilities\n"
+            "def noisy(*a, **k):\n    os.write(1, b'50% ####'); print('python too'); return real(*a, **k)\n"
+            "app.capabilities = noisy\n"
+            "sys.exit(cli.main(['capabilities', '--json']))")
+    run = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, cwd=tmp_path, timeout=120,
+                         env={**os.environ, "PYTHONPATH": str(Path(app.__file__).parents[1])}, check=False)
+    assert run.returncode == 0 and json.loads(run.stdout)["command"] == "capabilities"
+    assert "####" in run.stderr and "python too" in run.stderr
