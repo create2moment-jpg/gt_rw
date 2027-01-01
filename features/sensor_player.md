@@ -36,7 +36,7 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      *class* and *false* are kept apart. P, R and F1 do not change: a wrong class still is one label not found and one false box. A box with the wrong class
      goes before "score too low" here; the Scorecard names the low score first, so its "wrong class" count can be smaller.
    - **Only objects of** (boxes above the views): one box for GT and one for each ticked model. Ticked = it has the object, empty = it does not; all ticked is
-     the overlap, GT alone is what every model missed, a model alone is its own false boxes. No box ticked shows everything. The views, the step arrows, `n` and
+     the overlap, GT alone is what every model missed, a model alone is its own false boxes. No box ticked, or **All objects**, shows everything. The views, the step arrows, `n` and
      the blue row of the strip follow. The list beside the views, **Who has the object?**, shows every combination that occurs with the number of objects, and
      the objects that match (a click goes there); its rows can be ticked too, several at once.
      Not found = no box, a score under the limit, or the wrong class (own row). Rows where a model cannot judge (out of range, not evaluated) are folded.

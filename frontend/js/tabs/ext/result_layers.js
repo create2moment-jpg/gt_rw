@@ -437,12 +437,16 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   window.addEventListener('keydown', onKey);
 
   // ------------------------------------------------------------------ rendering
+  /** Filtered and nothing in this frame: the views are empty then, and this says why and leads to the next match. */
+  const emptyHere = () => h('button', { class: 'rl-empty', type: 'button', hidden: !nothingHere(), title: 'No object of this frame fits the ticked boxes. Click to go to the next one that does (key n)', onclick: () => step(dis && dis.events.length && dis.events[dis.events.length - 1].frame < at() ? -1 : 1) }, 'none in this frame, go to one');
+  function nothingHere() { const f = at(); return !!picks().length && mode() === 'normal' && f >= 0 && !!dis && dis.events.length > 0 && !dis.perFrame[f]; }
+  function tellEmpty() { const b = /** @type {HTMLElement | null} */ (bar.querySelector('.rl-empty')); if (b) b.hidden = !nothingHere(); }
   /** The bar over the views. Its elements stay (an open menu, the focus, a click on its way); only what differs is written. */
   function renderBar() {
     const have = [...new Set(infos.flatMap((i) => i.distances))].sort((a, b) => a - b);
     bar.hidden = !(active() && (set || have.length));
     if (bar.hidden) return;
-    const free = !!set && set.labelFree, n = dis ? dis.events.length : 0, m = mode(), key2 = (/** @type {string} */ k) => h('kbd', null, k);
+    const free = !!set && set.labelFree, n = dis ? dis.events.length : 0, m = mode();
     const item = (/** @type {string} */ cls, /** @type {string} */ text) => h('span', { class: 'rl-key' }, h('i', { class: `rl-pip ${cls}`, 'aria-hidden': 'true' }), text);
     const known = have.includes(st.distance);
     const within = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Match distance', onchange: () => { st.distance = Number(within.value); load(true); } },
@@ -455,11 +459,10 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const ids = set && ev ? bitsOf(mask()) : [], fams = ids.map((i) => famOf(/** @type {any} */ (set).layers[i].info)), boxes = boxesOf(fams, picks()), off = { gt: false, has: fams.map(() => false) };
     const tick = (/** @type {number} */ n) => { const b = boxesOf(fams, picks()) || off; st.picks = boxKeys(fams, n < 0 ? !b.gt : b.gt, b.has.map((v, i) => (i === n ? !v : v))); if (st.picks.length) { st.diff = false; st.solo = ''; st.why = ''; } changed(); };
     const who = (/** @type {number} */ n, /** @type {string} */ name, /** @type {string} */ c) => { const on = !!boxes && (n < 0 ? boxes.gt : boxes.has[n]);
-      return h('label', { class: `rl-who${on ? ' on' : ''}`, title: `Ticked: ${name} has the object. Empty while another box is ticked: ${name} does not have it` }, h('input', { type: 'checkbox', checked: on, 'aria-label': `Only objects of ${name}`, onchange: () => tick(n) }),
-        h('i', { class: 'rl-pip full', style: `--rl:${c}`, 'aria-hidden': 'true' }), h('span', null, name)); };
+      return h('label', { class: `rl-who${on ? ' on' : ticked && boxes ? ' not' : ''}`, style: `--rl:${c}`, title: `Ticked: ${name} has the object. Empty while another box is ticked: ${name} does not have it` },
+        h('input', { type: 'checkbox', checked: on, 'aria-label': `Only objects of ${name}`, onchange: () => tick(n) }), h('span', null, name)); };
     const words = !ticked ? 'all objects' : !boxes ? 'the rows ticked beside the views' : boxes.gt && boxes.has.every(Boolean) ? 'the overlap' : `${[boxes.gt && !free ? 'GT' : '', ...ids.map((i, n) => (boxes.has[n] ? /** @type {any} */ (set).layers[i].name : ''))].filter(Boolean).join(' and ')}, but not ${[!boxes.gt && !free ? 'GT' : '', ...ids.map((i, n) => (boxes.has[n] ? '' : /** @type {any} */ (set).layers[i].name))].filter(Boolean).join(', not ') || 'another'}`;
-    const only = !ids.length ? null : h('span', { class: 'rl-only', role: 'group', 'aria-label': 'Only objects of' }, h('b', null, 'Only objects of'), free ? null : who(-1, 'GT', gtInk(theme())), ids.map((i, n) => who(n, /** @type {any} */ (set).layers[i].name, color(i))),
-      h('span', { class: 'rl-hint', role: 'status' }, `= ${words}`), ticked ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { st.picks = []; changed(); } }, 'Show all') : null);
+    const only = !ids.length ? null : h('span', { class: 'rl-only', role: 'group', 'aria-label': 'Only objects of' }, h('span', { class: 'rl-hint' }, 'Only objects of'), free ? null : who(-1, 'GT', gtInk(theme())), ids.map((i, n) => who(n, /** @type {any} */ (set).layers[i].name, color(i))));
     const kinds = free || ticked || !everything || !everything.events.length ? null : /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Kind of difference', title: 'Step through and show only this kind of difference',
       onchange: (/** @type {Event} */ x) => { st.why = /** @type {any} */ (/** @type {HTMLSelectElement} */ (x.target).value); event = -1; if (st.why) { st.diff = true; st.solo = ''; } changed(); } },
       h('option', { value: '' }, `all kinds (${everything.events.length})`), KINDS.map(([v, t]) => h('option', { value: v, disabled: !have2[v] }, `${t} (${have2[v]})`)),));
@@ -468,25 +471,32 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), title: `${title}. Click to ${on ? 'hide' : 'show'} them`, onclick: () => { st[k] = st[k] === false; changed(); } }, text); };
     const road = ss.road(), counts = ss.counts(), near = set ? bitsOf(mask()).map((i) => /** @type {any} */ (set).layers[i]) : [];
     const said = near.map((l) => `${l.name}: ${rangeWords(l.info) || 'not recorded (match it again)'}`).join('\n'), anyRange = near.some((l) => l.info.judged), ringOn = st.range !== false && anyRange;
-    patchRegion(bar, [only,
-      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT', 'The labelled boxes. Their colour: button Models, the row GT'), layer('pred', 'Predictions', 'The boxes of the ticked models, in their colours'),
+    patchRegion(bar, [
+      // which objects: everything, the differences, or those of the ticked ones; and the way through them
+      h('div', { class: 'rl-which' },
+      h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
+        class: `seg-btn${(ticked ? 'ticked' : m) === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String((ticked ? 'ticked' : m) === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
+        onclick: () => { st.diff = v === 'diff'; st.picks = []; st.solo = ''; changed(); } }, t))),
+      only,
+      ticked ? h('span', { class: 'rl-words', role: 'status', title: words }, words) : null,
+      h('span', { class: 'spacer' }),
+      h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: `Previous ${ticked ? 'ticked object' : 'difference'} (Shift n)`, 'aria-label': `Previous ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(-1) }, '‹'),
+        h('span', { role: 'status' }, count),
+        ticked ? emptyHere() : null,
+        kinds,
+        h('button', { class: 'btn btn-icon', type: 'button', title: `Next ${ticked ? 'ticked object' : 'difference'} (key n)`, 'aria-label': `Next ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(1) }, '›'))),
+      // how they are drawn
+      h('div', { class: 'rl-how' },
+      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT boxes', 'The labelled boxes. Their colour: button Models, the row GT'), layer('pred', 'Model boxes', 'The boxes of the ticked models, in their colours'),
         road ? h('button', { class: `chip${road.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(road.on), title: `The path we really drove with a band one lane wide, and the lanes beside it. Estimates: no map, no lane detector. Click to ${road.on ? 'hide' : 'show'} them`, onclick: () => { const r = ss.road(); if (r) r.toggle(); renderBar(); } }, 'Ego lane') : null),
       h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Help lines' },
         h('button', { class: `chip${ringOn ? ' on' : ''}`, type: 'button', 'aria-pressed': String(ringOn), disabled: !anyRange, title: `The area each ticked model is judged in, in its colour. What lies outside is neither found nor missed\n${said}`, onclick: () => { st.range = st.range === false; changed(); } }, 'Range'),
         free ? null : h('button', { class: `chip${st.outside !== false ? ' on' : ''}`, type: 'button', 'aria-pressed': String(st.outside !== false), title: `The tag "out of range" under a labelled object, with a dot in the colour of each model that is not judged there. Click to ${st.outside !== false ? 'hide' : 'show'} it`, onclick: () => { st.outside = st.outside === false; changed(); } }, 'Out of range'),
         h('button', { class: `chip${counts.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(counts.on), title: 'Lidar (L) and radar (R) points inside every labelled box. Without it: point at a box, or click it', onclick: () => { ss.counts().toggle(); changed(); } }, 'Point counts')),
-      h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences'], ...(ticked ? [['ticked', 'Filtered']] : [])].map(([v, t]) => h('button', {
-        class: `seg-btn${(ticked ? 'ticked' : m) === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String((ticked ? 'ticked' : m) === v), title: v === 'ticked' ? 'Only the objects chosen with the boxes "Only objects of"' : v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
-        onclick: () => { if (v === 'ticked') return; st.diff = v === 'diff'; st.picks = []; st.solo = ''; changed(); } }, t))),
-      h('span', { class: 'rl-steps' }, h('button', { class: 'btn btn-icon', type: 'button', title: `Previous ${ticked ? 'ticked object' : 'difference'} (Shift n)`, 'aria-label': `Previous ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(-1) }, '‹'),
-        h('span', { role: 'status' }, count),
-        kinds,
-        h('button', { class: 'btn btn-icon', type: 'button', title: `Next ${ticked ? 'ticked object' : 'difference'} (key n)`, 'aria-label': `Next ${ticked ? 'ticked object' : 'difference'}`, onclick: () => step(1) }, '›')),
       h('label', { class: 'field', title: 'A box finds a label when its centre is nearer than this (on the ground, same class)' }, h('span', { class: 'rl-hint' }, 'match within'), within),
       h('span', { class: 'spacer' }),
       ss.back(),
-      h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
-      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${ticked}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}|${fams}|${!!kinds}`);
+      h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')))].filter((x) => !!x), `${free}|${ticked}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}|${fams}|${!!kinds}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */
@@ -503,6 +513,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
 
   /** What follows the frame: the play head, "not evaluated here" and the card. The bar, the list and the scores do not. */
   function renderFrame() {
+    tellEmpty();
     renderStrip();
     panel.renderFrame();
   }

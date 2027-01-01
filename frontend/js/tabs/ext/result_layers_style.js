@@ -13,7 +13,28 @@ export function injectResultLayersStyles() {
 .player.layers-on .ss-bar { display: none; }
 .player.layers-on .ss-card-host { padding-top: 10px; }
 
-.rl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; font-size: var(--fs-sm); flex: none; }
+.rl-bar { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); flex: none; }
+.rl-which, .rl-how { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 28px; }
+.rl-which { background: var(--bg-1); border-radius: 10px; padding: 6px 10px; }
+.rl-how { padding: 0 2px; }
+.rl-only { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rl-only > .rl-hint { margin-right: 2px; }
+.rl-who { display: inline-flex; align-items: center; gap: 7px; max-width: 230px; height: 26px; box-sizing: border-box; padding: 0 11px 0 7px; border: 1px solid var(--border-strong); border-radius: 999px; cursor: pointer; transition: background-color .15s, border-color .15s; }
+.rl-who:hover { background: color-mix(in srgb, var(--rl) 9%, transparent); }
+.rl-who input { appearance: none; flex: none; width: 15px; height: 15px; margin: 0; border: 1.6px solid var(--rl); border-radius: 4.5px; display: grid; place-content: center; cursor: pointer; outline: none; }
+.rl-who input::after { content: ''; width: 9px; height: 9px; background: var(--bg-1); clip-path: polygon(14% 44%, 0 62%, 42% 100%, 100% 16%, 82% 2%, 39% 66%); transform: scale(0); transition: transform .12s; }
+.rl-who input:checked { background: var(--rl); }
+.rl-who input:checked::after { transform: none; }
+.rl-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-who.on { background: color-mix(in srgb, var(--rl) 16%, transparent); border-color: color-mix(in srgb, var(--rl) 70%, transparent); font-weight: 550; }
+.rl-who.not { border-style: dashed; color: var(--text-dim); }
+.rl-who:focus-within:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rl-empty { border: 0; background: none; padding: 2px 6px; font: inherit; color: var(--accent); cursor: pointer; border-radius: 6px; }
+.rl-empty[hidden] { display: none; }
+.rl-empty:hover { text-decoration: underline; }
+.rl-words { color: var(--text-dim); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .rl-who, .rl-who input::after { transition: none; } }
+@media (forced-colors: active) { .rl-who input { appearance: auto; } .rl-who input::after { display: none; } }
 .rl-layers { display: inline-flex; gap: 6px; }
 .rl-bar .select { height: 24px; font-size: var(--fs-sm); }
 .rl-dialog { width: min(1080px, 92vw); max-height: 84vh; padding: 14px 18px 16px; border: 0.5px solid var(--border-strong); border-radius: 14px; background: var(--bg-1); color: var(--text); box-shadow: var(--shadow); font-size: var(--fs-sm); overflow: auto; }
@@ -118,13 +139,6 @@ export function injectResultLayersStyles() {
 
 .rl-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, transparent); line-height: 1.4; }
 .rl-fix[hidden] { display: none; }
-.rl-only { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.rl-only b { font-weight: 600; }
-.rl-who { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; min-height: 26px; padding: 0 10px 0 8px; border: 0.5px solid var(--border-strong); border-radius: 8px; cursor: pointer; }
-.rl-who input { margin: 0; flex: none; cursor: pointer; }
-.rl-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rl-who.on { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); }
-.rl-who:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .rl-combos table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .rl-combos th { font-weight: 400; color: var(--text-dim); font-size: var(--fs-xs); padding: 4px 3px; text-align: center; }
 .rl-combos th:first-child { width: 20px; }
