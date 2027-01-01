@@ -82,6 +82,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   const lineOf = (/** @type {number} */ i) => /** @type {any} */ (set ? set.layers[i].info : {}).draw || 'solid';
   const active = () => st.on && ss.active();
   const ready = () => active() && !!(set && ev && set.layers.length);
+  /** The stored index of the frame on screen, null without one. */
+  const frameNow = () => { const p = ss.place(); return p && p.at >= 0 ? p.at : null; };
   const at = () => { const p = ss.place(); return p && p.frameKey !== null ? frameAt.get(p.frameKey) ?? -1 : -1; };
   const mask = () => (set ? maskOf(set.layers.filter((l) => st.shown[famOf(l.info)]).map((l) => l.index)) : 0);
   const solo = () => (set ? set.layers.findIndex((l) => famOf(l.info) === st.solo) : -1);
@@ -111,7 +113,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     compare: (k, ids) => { wanted = ids; stale = true; if (k === key) load(true); else ss.openRecording(k); },
     reload: () => { stale = true; load(true); },
     jump: (l) => { if (set) goToLabel(l); },
-    addRuns: async () => { (await import('./compare_nights.js')).addRunsToPlayer(ctx, key); },
+    together: () => ctx.tabState('scorecard').nights || [],
+    addRuns: async (o) => { (await import('./compare_nights.js')).addRunsToPlayer(ctx, key, { frame: frameNow(), ...o }); },
   });
 
   // ------------------------------------------------------------------ loading

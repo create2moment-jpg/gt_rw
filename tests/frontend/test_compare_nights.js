@@ -43,6 +43,17 @@ export async function register(base) {
       const ids = (/** @type {any} */ runs, /** @type {string} */ folder) => L.chosenModels(models, runs, folder).map((/** @type {any} */ m) => m.id).join();
       expect([ids(['c', 'a', 'gone'], '/r/n1'), ids(undefined, '/r/_compare/f1'), ids(undefined, 'C:\\r\\_compare\\f1'), ids(undefined, '/r/n1')].join('|')).toBe('set_a,set_c|set_a,set_b,set_c|set_a,set_b,set_c|');
     });
+    it('for the recording on screen: who has it and is not listed yet, who is drawn now, and why one cannot be added', () => {
+      const nights = rowsOfRuns.map((r) => ({ name: r.name, started: r.started, config: r.facts.config, rehearsal: false, run: r, use: { store: r.facts.folder } }));
+      const got = { nights: /** @type {any} */ (infos()), added: { 'added:1': { folder: '/usb/lab', title: 'lab model', started: 9, evaluated: 12, compare: { facts: 'f1', why: '' } } } };
+      for (const [n, i] of Object.entries({ ...got.nights, ...got.added })) Object.assign(/** @type {any} */ (i), { has: n !== 'n3', runs: [`run_${n}`] });
+      const rows = L.allRows(nights, got), o = L.otherRows(rows, { ...got.nights, ...got.added }, 'f1', { listed: ['run_n1', 'run_n2'], shown: ['run_n1'] });
+      expect(o.open.join()).toBe('n1');
+      expect(o.rows.map((/** @type {any} */ r) => `${r.name}:${r.why}`).join('|')).toBe('n5:it is running|n4:it was judged with other scene facts|added:1:');
+      expect(o.rows[2].facts).toBe('added by hand · 12 recordings · lab');
+      const same = L.otherRows(rows, { ...got.nights, ...got.added }, 'f1', { listed: ['run_n1'], shown: ['run_n1'], together: ['n1', 'n2'] });
+      expect(same.rows.find((/** @type {any} */ r) => r.name === 'n2').why).toContain('same checkpoint');
+    });
     it('one label kind for all rows, not the largest of each pair', () => {
       const doc = (/** @type {Record<string, number>} */ n) => ({ answers: [0, 1].flatMap((run) => Object.entries(n).map(([k, labels]) => ({ run, label_kind: k, counts: { labels } }))) });
       const pairs = [doc({ auto: 500, manual: 60 }), doc({ auto: 10, manual: 70 }), doc({ manual: 50 })];
@@ -104,17 +115,40 @@ export async function register(base) {
     });
     it('from the player: the ticked runs are drawn together there; the same model run twice is drawn once; one that is not matched goes to the Scorecard', async () => {
       const go = async (/** @type {[string, string][]} */ ...listed) => {
-        const w = world(), d = D.addRunsToPlayer(w.ctx, 'rec_a', { api: w.api, store: w.store, models: { catalogue: async () => (/** @type {any} */ ({ models: listed.map(([n, state]) => ({ id: `set_${n}`, run_id: `run_${n}`, name: n, state })), recordings: [] })) },
-          play: async (/** @type {any} */ _c, /** @type {string} */ m, /** @type {any} */ p) => { w.log.push(`play ${[m, ...p.beside].join()} on ${p.recording}`); return true; } });
+        const w = world(), d = D.addRunsToPlayer(w.ctx, 'rec_a', { frame: 7, api: w.api, store: w.store, models: { catalogue: async () => (/** @type {any} */ ({ models: listed.map(([n, state]) => ({ id: `set_${n}`, run_id: `run_${n}`, name: n, state })), recordings: [] })) },
+          play: async (/** @type {any} */ _c, /** @type {string} */ m, /** @type {any} */ p) => { w.log.push(`play ${[m, ...p.beside].join()} on ${p.recording} at ${p.frame}`); return true; } });
         await d.ready;
         box(d.el, 'n2').click();
         main(d.el).click();
         await until(() => /^(play|go)/.test(w.log[w.log.length - 1] || ''));
         return w.log[w.log.length - 1];
       };
-      expect(await go(['n2', 'ready'], ['n1', 'ready'], ['n9', 'ready'])).toBe('play set_n2,set_n1 on rec_a');
-      expect(await go(['n2', 'ready'])).toBe('play set_n2 on rec_a');
+      expect(await go(['n2', 'ready'], ['n1', 'ready'], ['n9', 'ready'])).toBe('play set_n2,set_n1 on rec_a at 7');
+      expect(await go(['n2', 'ready'])).toBe('play set_n2 on rec_a at 7');
       expect(await go(['n2', 'not_matched'], ['n1', 'ready'])).toBe('go scorecard');
+    });
+    it('a folder from another computer is added by its path, ticked and shown; one click in the player goes on by itself', async () => {
+      const w = world(), lab = { folder: '/usb/lab', title: 'lab model', started: 5000, evaluated: 12, compare: { facts: 'f1', why: '' } };
+      /** @type {any} */ let added = {};
+      const api = { ...w.api, nights: async () => ({ nights: infos(), added }), nightAdd: async (/** @type {string} */ f) => { if (f !== '/usb/lab') throw new Error('no such folder'); added = { 'added:1': lab }; return { added: ['added:1'] }; },
+        nightForget: async () => { added = {}; return {}; } };
+      const d = D.openCompareNights(w.ctx, { api, store: w.store });
+      await d.ready;
+      const path = /** @type {HTMLInputElement} */ (d.el.querySelector('.cn-add-row input')), enter = (/** @type {string} */ v) => { path.value = v; path.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); };
+      enter('/nowhere');
+      await until(() => /Not added: no such folder/.test(d.el.textContent || ''));
+      enter('/usb/lab');
+      await until(() => box(d.el, 'added:1'));
+      expect(`${box(d.el, 'added:1').checked}|${main(d.el).textContent}`).toBe('true|Compare 2 nights');
+      /** @type {HTMLElement} */ (d.el.querySelector('.cn-row > button')).click();
+      await until(() => !box(d.el, 'added:1'));
+      expect(main(d.el).disabled).toBe(true);
+      d.el.close();
+      added = { 'added:1': lab };
+      const one = D.openCompareNights(w.ctx, { player: true, ticked: ['added:1'], start: 'added:1', api, store: w.store });
+      await one.ready;
+      await until(() => w.log.includes('go scorecard'));
+      expect(w.log.join('|')).toBe('copy added:1|set /r/_compare/f1|go scorecard');
     });
     it('the same results twice are no comparison, and nothing that was open changes', async () => {
       const w = world({ same: true }), d = D.openCompareNights(w.ctx, { ticked: ['n1', 'n2'], api: w.api, store: w.store });

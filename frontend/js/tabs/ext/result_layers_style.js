@@ -77,6 +77,13 @@ export function injectResultLayersStyles() {
 .rl-track-part:hover, .rl-track-part:focus-visible { filter: brightness(1.25); outline: 1px solid var(--text); outline-offset: -1px; }
 .rl-track-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
 .rl-more { width: 100%; margin-top: 8px; }
+.rl-others { margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--border); }
+.rl-others[hidden] { display: none; }
+.rl-others-head { color: var(--text-dim); font-size: var(--fs-sm); }
+.rl-other { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 0; }
+.rl-other b, .rl-other small { display: block; overflow-wrap: anywhere; }
+.rl-other b { font-weight: 600; font-size: var(--fs-sm); }
+.rl-other small { color: var(--text-dim); font-size: var(--fs-xs); }
 .rl-edit { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px 21px; }
 .rl-edit .input { width: 100%; box-sizing: border-box; }
 .rl-edit-row { display: flex; gap: 6px; }

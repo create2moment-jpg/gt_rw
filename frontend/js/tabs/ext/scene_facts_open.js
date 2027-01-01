@@ -60,11 +60,12 @@ export async function openFactsInPlayer(ctx, use, api = new SensorStateApi(ctx.c
 
 /**
  * The player on a stored recording of the current store (null: the first one that has facts). Nothing is saved.
- * @param {import('../registry.js').AppContext} ctx @param {string | null} [recording] @param {SensorStateApi} [api] @returns {Promise<boolean>}
+ * @param {import('../registry.js').AppContext} ctx @param {string | null} [recording] @param {SensorStateApi} [api] @param {any} [shown] @param {number | null} [frame] its stored index, null: the first one with facts
+ * @returns {Promise<boolean>}
  */
-export async function showRecording(ctx, recording = null, api = new SensorStateApi(ctx.client.base || ''), shown = null) {
+export async function showRecording(ctx, recording = null, api = new SensorStateApi(ctx.client.base || ''), shown = null, frame = null) {
   try {
-    await toPlayer(ctx, api, recording, shown);
+    await toPlayer(ctx, api, recording, shown, frame);
     return true;
   } catch (err) {
     toast(`Cannot open it in the player: ${/** @type {any} */ (err).message || err}`, 'error');
@@ -72,11 +73,11 @@ export async function showRecording(ctx, recording = null, api = new SensorState
   }
 }
 
-/** @param {import('../registry.js').AppContext} ctx @param {SensorStateApi} api @param {string | null} [recording] @param {import('./shown_model.js').Shown | null} [shown] */
-async function toPlayer(ctx, api, recording = null, shown = null) {
+/** @param {import('../registry.js').AppContext} ctx @param {SensorStateApi} api @param {string | null} [recording] @param {import('./shown_model.js').Shown | null} [shown] @param {number | null} [frame] */
+async function toPlayer(ctx, api, recording = null, shown = null, frame = null) {
   const target = await findSequence(ctx, api, recording);
   // the player opens a stored recording this way already (a row of the metrics view does): first frame with facts, the layer switched on
-  ctx.tabState('player').sensorStateOpen = { recording_key: target.recording };
+  ctx.tabState('player').sensorStateOpen = { recording_key: target.recording, ...(frame === null ? {} : { frame_index: frame }) };
   setShown(shown);
   ctx.bus.emit('runs-refresh', { run: target.run, seq: target.seq, tab: 'player', fresh: true });
 }

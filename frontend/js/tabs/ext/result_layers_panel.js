@@ -9,6 +9,7 @@ import { segmented } from '../../components/ui.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { BOX, LABEL, bitsOf, clusterFacts, classesOf, labelFreeSummary, limitFor, modelBeside, notJudgedWords, pairFacts, popcount, rangeWords, sequenceCounts } from './result_layers_logic.js';
 import { DASHES, NEUTRAL, SLOT_COLORS, drawCloseup, gtInk } from './result_layers_draw.js';
+import { createOtherRuns } from './other_runs.js';
 import { trackSection } from './result_layers_tracks.js';
 import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
 
@@ -36,7 +37,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one, /** @type {s
 export class LayersPanel {
   /**
    * @param {{st: any, color: (i: number) => string, line: (i: number) => string, base: string, env: () => PanelEnv, show: (k: string, on: boolean) => void, solo: (k: string) => void,
-   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void, addRuns: () => void, jump: (label: number) => void}} o
+   *   gtShown: () => boolean, showGt: (on: boolean) => void, gtLook: (name: string) => void, limit: (k: string, v: number) => void, look: (models: Record<string, any>) => void, scope: (v: 'common' | 'own') => void, recording: () => string, compare: (recording: string, ids: string[]) => void, reload: () => void, together: () => string[], addRuns: (o?: {ticked: string[], start: string}) => void, jump: (label: number) => void}} o
    */
   constructor(o) {
     this.o = o;
@@ -45,10 +46,11 @@ export class LayersPanel {
     this.note = h('div', { class: 'rl-note', role: 'status', hidden: true });
     // every run has a results folder of its own and the list shows the open one: the way to the others stands right below it
     this.more = h('button', { class: 'btn btn-sm rl-more', type: 'button', title: 'This list shows the run that is open. Tick more of your runs to see them together on this recording', onclick: () => this.o.addRuns() }, '+ Add other runs …');
+    this.others = createOtherRuns({ base: o.base, together: () => this.o.together(), add: (names, last) => this.o.addRuns({ ticked: names, start: last }) });
     this.table = h('div', { class: 'rl-table-host' });
     this.closeup = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'rl-closeup', role: 'img', 'aria-label': 'The boxes of the models and the label from above' }));
     this.card = h('div', { class: 'rl-card', hidden: true });
-    this.root = h('div', { class: 'rl-panel', hidden: true }, h('section', null, this.head, this.list, this.note, this.more), this.card, h('section', null, this.table));
+    this.root = h('div', { class: 'rl-panel', hidden: true }, h('section', null, this.head, this.list, this.note, this.others.el, this.more), this.card, h('section', null, this.table));
     /** what the card and the table show now @type {any[]} */ this.cardNow = [];
     /** @type {any[]} */ this.tableNow = [];
     /** run family whose details are open */
@@ -62,6 +64,7 @@ export class LayersPanel {
 
   destroy() {
     this.gone = true;
+    this.others.destroy();
     if (this.close) this.close();
     if (this.unwatch) this.unwatch();
   }
@@ -135,6 +138,7 @@ export class LayersPanel {
     const text = [main, ...notes].filter(Boolean).join(' ');
     this.note.hidden = !text;
     this.note.textContent = text;
+    if (st.on && e.state !== 'loading') this.others.update(this.o.recording(), e.all, e.infos.filter((i) => st.shown[fam(i)]));
     this.renderFrame();
   }
 

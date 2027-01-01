@@ -923,5 +923,7 @@ span.rs-crit { color: var(--err); }
 .cn-when { font-variant-numeric: tabular-nums; color: var(--text-dim); font-size: var(--fs-sm); }
 .cn-what { min-width: 0; } .cn-what b, .cn-what small { display: block; overflow-wrap: anywhere; } .cn-what b { font-weight: 600; } .cn-what small { color: var(--text-dim); }
 .cn-off { cursor: default; } .cn-off b, .cn-off .cn-when { opacity: .55; }
+.cn-row:has(> button) { grid-template-columns: auto 10.5em minmax(0, 1fr) auto; }
+.cn-add { margin-top: 10px; } .cn-add > summary { cursor: pointer; font-size: var(--fs-sm); } .cn-add-row { display: flex; gap: 8px; margin: 8px 0 6px; } .cn-add-row > input { flex: 1; min-width: 0; }
 .cn-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; } .cn-say { flex: 1; margin: 0; }
 .cg-name { max-width: 30em; overflow: hidden; text-overflow: ellipsis; } .cg-dim { color: var(--text-dim); } .cg-on > td { background: var(--bg-2); } .cg-on .cg-name { font-weight: 650; }

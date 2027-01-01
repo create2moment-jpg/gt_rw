@@ -27,9 +27,11 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import added_results as AR
 from . import launcher_browse as B
 from . import launcher_memory as M
 from . import launcher_stop as ST
@@ -882,8 +884,27 @@ class Launcher:
     def _live_nights(self) -> set[str]:
         return {_real(f) for r in self._night_rows() if r["status"] in ("running", "stopping") and (f := self._results_of(r["facts"]))}
 
-    def nights(self) -> dict[str, Any]:
-        """What each overnight run has evaluated and where it is, and whether it can go to the trash."""
+    def _added_path(self) -> str:
+        return os.path.join(self.runs_root(), "_launcher", "added_results.json")
+
+    def _fact_stores(self, rows: list[dict[str, Any]]) -> list[str]:
+        """Where scene facts are on this computer: the store of the settings, then those of the nights."""
+        return list(dict.fromkeys(f for f in (setting_text("sensor_state.store_folder").strip(), *(str(r["facts"].get("folder_base") or "") for r in rows)) if f))
+
+    def night_add(self, folder: str) -> dict[str, Any]:
+        """A results folder that was copied from another computer joins the nights (``added_results.py``)."""
+        if not folder.strip():
+            raise BadRequest("choose the folder of the results")
+        return {"added": AR.add(self._added_path(), B.expand_user_path(folder.strip(), self.ws), self._fact_stores(self._night_rows()))}
+
+    def night_forget(self, item: str) -> dict[str, Any]:
+        """Takes an added folder off the list; its files stay."""
+        AR.forget(self._added_path(), item)
+        return {"forgotten": item}
+
+    def nights(self, recording: str = "") -> dict[str, Any]:
+        """What each overnight run has evaluated and where it is, and whether it can go to the trash; ``added``: the folders added by hand.
+        recording: its key; each then also says whether it ``has`` this recording and the ids of its model ``runs``."""
         rows, out = self._night_rows(), {}
         live = {_real(f) for r in rows if r["status"] in ("running", "stopping") and (f := self._results_of(r["facts"]))}
         for r in rows:
@@ -896,17 +917,29 @@ class Launcher:
             no = "it is running" if own and _real(own) in live else NC.refusal(own, str(facts.get("folder_base") or ""))
             out[str(r["name"])] = {**NR.summary(folder, facts), "shared": not self._results_of(facts), "can_delete": not why, "why": why,
                                    "compare": {"facts": "" if no else NC.facts_id(own), "why": no}}
-        return {"nights": out}
+        added = AR.rows(self._added_path(), self._fact_stores(rows), {os.path.normcase(_real(x["folder"])) for x in out.values() if x["folder"]})
+        if recording:
+            for x in (*out.values(), *added.values()):
+                runs = [] if x["compare"]["why"] else NC.runs_of(Path(x["folder"]))
+                x.update(has=any(recording in r["recordings"] for r in runs), runs=[r["id"] for r in runs])
+        opened = setting_text("sensor_state.results_folder").strip()
+        return {"nights": out, "added": added, "open_facts": NC.facts_id(opened) if opened else ""}   # the results on screen were judged with these
 
-    def night_compare(self, run: str) -> dict[str, Any]:
-        """The results of this night, copied beside those of other nights (``night_compare.py``)."""
+    def night_compare(self, run: str, beside: str = "") -> dict[str, Any]:
+        """The results of this night, copied beside those of other nights (``night_compare.py``). beside: another night, when they are in several places."""
+        place = str(self._night_facts(beside).get("folder") or "") if beside else ""
+        if run.startswith(AR.PREFIX):
+            folder = AR.load(self._added_path()).get(run, "")
+            if not folder:
+                raise NotFound("this folder is not on the list")
+            return NC.collect(folder, AR.base_of(folder, self._fact_stores(self._night_rows())), beside=place, named=False)
         facts = next((r["facts"] for r in self._night_rows() if str(r["name"]) == run), None)
         if facts is None:
             raise NotFound(f"no overnight run {run!r}")
         folder = str(facts.get("folder") or "")
         if folder and _real(folder) in self._live_nights():
             raise BadRequest("This night cannot be compared: it is running")
-        return NC.collect(folder, str(facts.get("folder_base") or ""))
+        return NC.collect(folder, str(facts.get("folder_base") or ""), beside=place)
 
     def night_trash(self, run: str, dry_run: bool = True) -> dict[str, Any]:
         folder = self._night_folder(run)

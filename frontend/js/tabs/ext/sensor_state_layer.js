@@ -846,7 +846,7 @@ export function createSensorState(env) {
     /** Whether the player shows the arrangement of the sensor state: 'on', 'opening' while the facts are on their way, '' = the plain player. */
     stage: () => /** @type {'on' | 'opening' | ''} */ (active() ? 'on' : opening() ? 'opening' : ''),
     /** Which recording and stored frame is on screen, for the result layers (null while it is not known). */
-    place: () => (ready() && cur ? { recording: link.recording_key, frameKey: (link.frames.find((/** @type {any} */ f) => f.index === cur?.bundle.index) || {}).frame_key || null, keyOf: (/** @type {number} */ id) => cur?.rowOf.get(id)?.object_key ?? null } : null),
+    place: () => (ready() && cur ? { recording: link.recording_key, at: cur.at, frameKey: (link.frames.find((/** @type {any} */ f) => f.index === cur?.bundle.index) || {}).frame_key || null, keyOf: (/** @type {number} */ id) => cur?.rowOf.get(id)?.object_key ?? null } : null),
     /** Go to a stored frame by its key and select an object there. @param {string} frameKey @param {string} [objectKey] */
     seekFrame(frameKey, objectKey) { const f = link && link.frames.find((/** @type {any} */ x) => x.frame_key === frameKey); if (f) seekStored(f.frame_index, objectKey); return f ? f.index : null; },
     /** Select an object of the frame on screen by its stored key. */

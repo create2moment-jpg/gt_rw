@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -101,6 +102,45 @@ def test_what_cannot_be_compared_says_why_and_copies_nothing(made, launcher, tmp
         lc.night_compare("another")
 
 
+def test_a_folder_from_another_computer_joins_the_nights(made, launcher, tmp_path, monkeypatch):
+    lc, rows = launcher
+    del rows[1:]                                                     # this computer has n1 only
+    monkeypatch.setattr(L, "setting_text", lambda key: str(made["facts"]) if key == "sensor_state.store_folder" else str(made["n1"]))
+    copied = tmp_path / "usb"
+    for k in ("n2", "n3"):
+        shutil.copytree(made[k], copied / f"from the lab {k}")
+    before = listing(copied)
+    ids = lc.night_add(str(copied))["added"]                         # the folder that holds both
+    assert len(ids) == 2 and lc.night_add(str(copied / "from the lab n2"))["added"] == [ids[0]], "a second time adds nothing"
+    recording = next(iter(NC.runs_of(made["n1"])[0]["recordings"]))
+    got = lc.nights(recording)
+    assert set(got["added"]) == set(ids) and got["open_facts"] == got["nights"]["n1"]["compare"]["facts"]
+    for x in (got["nights"]["n1"], *got["added"].values()):
+        assert x["has"] and len(x["runs"]) == 1 and x["compare"] == {"facts": got["open_facts"], "why": ""}
+    assert not any(x["can_delete"] for x in got["added"].values()) and not lc.nights("another")["nights"]["n1"]["has"]
+    a, b = lc.night_compare("n1", "n1"), lc.night_compare(ids[0], "n1")
+    assert a["store"] == b["store"] and {m["run_id"] for m in R.overview(Path(a["store"]))["match_sets"]} >= {*a["run_ids"], *b["run_ids"]}
+    lc.night_forget(ids[0])
+    assert set(lc.nights()["added"]) == {ids[1]} and listing(copied) == before, "the files stay as they are"
+    with pytest.raises(NotFound):
+        lc.night_compare(ids[0])
+    with pytest.raises(NotFound):
+        lc.night_trash(ids[1])
+
+
+def test_a_folder_that_cannot_be_added_says_what_to_do(made, launcher, tmp_path, monkeypatch):
+    lc, rows = launcher
+    monkeypatch.setattr(L, "setting_text", lambda key: "")
+    (tmp_path / "plain").mkdir()
+    for folder, why in ((tmp_path / "gone", "no folder"), (tmp_path / "plain", "whole folder of the night"), ("", "choose the folder")):
+        with pytest.raises(BadRequest, match=why):
+            lc.night_add(str(folder))
+    rows.clear()                                                     # no night, no setting: the scene facts are not known here
+    with pytest.raises(BadRequest, match="copy the scene facts folder too"):
+        lc.night_add(str(made["n2"]))
+    assert lc.nights() == {"nights": {}, "added": {}, "open_facts": ""}
+
+
 def test_a_continued_night_gives_its_last_run(tmp_path):
     for name, doc in {"a": {"created_utc": "1"}, "b": {"created_utc": "2", "appended_from": ["a"]}, "c": {"created_utc": "3"}}.items():
         (tmp_path / "runs" / name).mkdir(parents=True)
@@ -115,5 +155,6 @@ def test_the_route_answers_only_on_this_machine(launcher, monkeypatch):
     monkeypatch.delenv("GTWB_ALLOW_LAUNCH", raising=False)
     here, wide = (SimpleNamespace(bind_host=h, ext_state={"launcher": {"launcher": lc}}) for h in ("127.0.0.1", "0.0.0.0"))
     assert X.handle(here, "POST", ["night_compare"], {}, b'{"run": "n1"}')["run_ids"]
-    with pytest.raises(Forbidden):
-        X.handle(wide, "POST", ["night_compare"], {}, b'{"run": "n1"}')
+    for route in ("night_compare", "night_add", "night_forget"):
+        with pytest.raises(Forbidden):
+            X.handle(wide, "POST", [route], {}, b'{"run": "n1"}')

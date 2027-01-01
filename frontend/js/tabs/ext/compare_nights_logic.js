@@ -7,7 +7,7 @@ import { forKind, compareLines, detectionOf } from './metrics_logic.js';
 import { runEntries, whenLabel } from './run_menu_logic.js';
 
 /** @typedef {import('./run_menu_logic.js').Night} Night */
-/** @typedef {{night: Night, name: string, when: string, title: string, facts: string, group: string, why: string}} Row  group: its scene facts; why: it cannot be compared */
+/** @typedef {{night: Night, name: string, when: string, title: string, facts: string, group: string, why: string, added?: boolean}} Row  added: a folder that was added by hand; group: its scene facts; why: it cannot be compared */
 
 export const MAX_NIGHTS = 8;          // the player draws at most this many models at once (result_layers.js)
 
@@ -22,6 +22,31 @@ export function nightRows(nights, infos, trashed = []) {
       facts: [night.rehearsal ? 'rehearsal' : '', e.facts, e.folder.split(/[\\/]/).pop() || ''].filter(Boolean).join(' · '),
       why: !c ? 'its numbers are not known: restart the workbench if it was just updated' : String(c.why || '') };
   });
+}
+
+/**
+ * The nights and the folders that were added by hand, newest first. An added one has no run in Run Control, so `night.use` is null.
+ * @param {Night[]} nights newest first @param {{nights?: Record<string, any>, added?: Record<string, any>}} got GET launcher/nights @param {string[]} [trashed] @returns {Row[]}
+ */
+export function allRows(nights, got, trashed = []) {
+  const own = nightRows(nights, got.nights || {}, trashed);
+  const added = Object.entries(got.added || {}).map(([name, i]) => ({ name, added: true, title: String(i.title), when: i.started ? whenLabel(i.started * 1000) : '', group: String(i.compare.facts || ''), why: String(i.compare.why || ''),
+    facts: ['added by hand', i.evaluated ? `${i.evaluated} recording${i.evaluated === 1 ? '' : 's'}` : '', String(i.folder).split(/[\\/]/).pop() || ''].filter(Boolean).join(' · '),
+    night: /** @type {any} */ ({ name, started: i.started, config: i.title, rehearsal: false, run: null, use: null }) }));
+  return [...own, ...added].sort((a, b) => (b.night.started || 0) - (a.night.started || 0));
+}
+
+/**
+ * For the recording on screen: the rows that have it and are not in the list of models yet, and the names of those that are drawn now.
+ * @param {Row[]} rows @param {Record<string, any>} infos with `has` and `runs` (GET launcher/nights?recording=) @param {string} facts the scene facts of the open results, '' = not known
+ * @param {{listed: string[], shown: string[], together?: string[]}} now run ids; together: names of the rows that were put together last @returns {{rows: Row[], open: string[]}}
+ */
+export function otherRows(rows, infos, facts, now) {
+  const runs = (/** @type {Row} */ r) => /** @type {string[]} */ ((infos[r.name] && infos[r.name].runs) || []);
+  const open = rows.filter((r) => runs(r).some((i) => now.shown.includes(i))).map((r) => r.name);
+  const more = rows.filter((r) => infos[r.name] && infos[r.name].has && !runs(r).every((i) => now.listed.includes(i)));
+  const beside = (/** @type {Row} */ r) => open.length > 0 && (now.together || []).includes(r.name);             // it is in the open folder and still not listed
+  return { open, rows: more.map((r) => (r.why ? r : facts && r.group !== facts ? { ...r, why: 'it was judged with other scene facts' } : beside(r) ? { ...r, why: 'the same checkpoint with the same settings is in the list above' } : r)) };
 }
 
 /** Why this row cannot be ticked now; '' = it can (a ticked one can always be taken off). @param {Row} row @param {Row[]} ticked */
