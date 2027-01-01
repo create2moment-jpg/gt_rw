@@ -72,6 +72,8 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      of one line are "or", lines are "and"; "is" can be changed to "is not". While there are conditions, the list, ‹ › and 🎲 offer only the
      matches. It uses the scene facts of the sensor state (road, place, light, weather, speed, objects per class counted as different objects); a value the
      data does not have never matches. Another run or night starts without the conditions.
+     **GT objects at once** in Find: the most labelled objects in one frame, so dense scenes. Click "20+" or type "20 objects" or "dense"; the list then
+     begins with the fullest. **GT objects in total** counts the different ones of the whole sequence. Both count only the four scored classes.
      **Model errors** in Find: missed, wrong class, false boxes, recall and precision of the first ticked model, in every sequence, with the match distance
      and the score limit of the player. A click takes about the worst tenth; the list then begins with the worst. Typed: "wrong class", "missed over 50",
      "recall under 60".

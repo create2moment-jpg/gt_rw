@@ -247,6 +247,19 @@ def test_find_says_what_is_in_every_sequence(tmp_path, store):
     assert FACTS.answer(store, None, {}, {})["state"] == "none"
 
 
+def test_find_counts_the_gt_objects_at_once_and_in_total(store):
+    """Counted here by hand from the label boxes: the four scored classes, no ignore region."""
+    import pyarrow.parquet as pq
+    version, files, columns = CATALOGUE_FACTS(store)
+    doc = FACTS.answer(store, version, files, columns)
+    for rk, parts in files["object"].items():
+        rows = [r for p in parts for r in pq.ParquetFile(store / p.file).read(columns=["frame_key", "track_id", "kind", "class"]).to_pylist() if r["kind"] == "object" and r["class"] in FACTS.MAIN]
+        frames = [r["frame_key"] for r in rows]
+        assert doc["recordings"][rk]["gt.once"] == max((frames.count(f) for f in set(frames)), default=0)
+        assert doc["recordings"][rk]["gt.all"] == len({r["track_id"] for r in rows})
+    assert max(r["gt.once"] for r in doc["recordings"].values()) > 0
+
+
 def test_what_our_car_does_in_a_sequence():
     def drive(turn_deg_s: float, v: float = 10.0, start: float = 170.0) -> list[str]:
         return FACTS.driving([(i * 0.5, (start + turn_deg_s * i * 0.5 + 180) % 360 - 180, v) for i in range(40)])

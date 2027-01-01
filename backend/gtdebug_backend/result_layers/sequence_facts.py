@@ -2,11 +2,12 @@
 weather, special places, speed and how many objects of each class. Read only; never a place name, a street, a vehicle or the metadata text.
 
     find(view) -> {"state": "ready" | "reading" | "failed" | "none",      reading: ask again in a moment; none: no scene facts yet
-                   "fields": [{"id", "label", "group", "kind": "tags" | "number", "unit"?}],      only fields that some sequence has a value for
+                   "fields": [{"id", "label", "group", "kind": "tags" | "number", "unit"?, "steps"?: [numbers to click]}],      only fields that some sequence has a value for
                    "recordings": {recording key: {field id: [tag, ...] | number}}}                a value the data does not have is left out
 
 The page filters by itself, so a change of a condition needs no request. Tags of a sequence are everything that occurs in it: a drive from a city to
-a highway has both roads. ``objects.<class>`` counts different objects (tracks), not boxes."""
+a highway has both roads. ``objects.<class>`` counts different objects (tracks), not boxes. ``gt.once`` is the most labelled objects in one frame (how
+dense a scene gets), ``gt.all`` the different ones of the whole sequence; both count the classes in ``MAIN`` only, never ignore regions."""
 from __future__ import annotations
 
 from itertools import accumulate, pairwise
@@ -32,7 +33,10 @@ FIELDS: tuple[dict[str, Any], ...] = (
     {"id": "labels", "label": "Labels", "group": "Recording", "kind": "tags"},
     {"id": "speed", "label": "Top speed", "group": "Recording", "kind": "number", "unit": "km/h"},
     {"id": "seconds", "label": "Labelled time", "group": "Recording", "kind": "number", "unit": "s"},
+    {"id": "gt.once", "label": "GT objects at once", "group": "Objects", "kind": "number", "steps": [5, 10, 20, 30, 50, 75, 100]},
+    {"id": "gt.all", "label": "GT objects in total", "group": "Objects", "kind": "number", "steps": [25, 50, 100, 200, 400]},
 )
+MAIN = ("PassengerCar", "LargeVehicle", "RidableVehicle", "Pedestrian")       # the classes the scores count; a rider or an animal is labelled besides
 
 
 TURN_DEG, TURN_S, STAND_M_S = 30.0, 5.0, 0.3   # a turn at a crossing or in a roundabout; a bend of a highway turns less in that time
@@ -102,12 +106,28 @@ def read(root: Path, files: R.Parts, columns: dict[str, dict[str, Any]]) -> dict
             for rk, name, n in con.execute("SELECT recording_key, track_class, count(*) FROM read_parquet(?, union_by_name = true) GROUP BY 1, 2", [paths("track")]).fetchall():
                 if rk in out and word(name):
                     out[rk][f"objects.{name}"] = int(n)                 # the class as the data writes it
+        _crowd(con, columns.get("object", {}), paths("object"), out)
         for doc in out.values():
             if not doc["place"]:
                 del doc["place"]
         return out
     finally:
         con.close()
+
+
+def _crowd(con: Any, have: dict[str, Any], files: list[str], out: dict[str, dict[str, Any]]) -> None:
+    """How many labelled objects a sequence has in its fullest frame, and in total. A labelled sequence without any has 0; without labels nothing is said."""
+    if not files or not {"recording_key", "frame_key", "track_id", "kind", "class"} <= set(have):
+        return
+    for doc in out.values():
+        if "labels" in doc:
+            doc.update({"gt.once": 0, "gt.all": 0})
+    rows = con.execute("WITH o AS (SELECT recording_key AS rk, frame_key AS f, track_id AS t FROM read_parquet(?, union_by_name = true) WHERE kind = 'object' AND list_contains(?, class)), "
+                       "per AS (SELECT rk, max(n) AS once FROM (SELECT rk, count(*) AS n FROM o GROUP BY rk, f) GROUP BY rk) "
+                       "SELECT rk, any_value(once), count(DISTINCT t) FROM o JOIN per USING (rk) GROUP BY rk", [files, list(MAIN)]).fetchall()
+    for rk, once, total in rows:
+        if rk in out:
+            out[rk].update({"gt.once": int(once), "gt.all": int(total)})
 
 
 def _scenes(con: Any, root: Path, files: R.Parts, columns: dict[str, dict[str, Any]], out: dict[str, dict[str, Any]]) -> None:

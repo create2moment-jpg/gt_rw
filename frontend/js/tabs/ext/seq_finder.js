@@ -29,7 +29,7 @@ export function createSeqFinder(ctx, host) {
 
   const button = h('button', { class: 'btn btn-sm sf-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Find a sequence by road, light, weather, speed, objects or the errors of a model', onclick: () => (open ? close() : show()) }, 'Find');
   const input = /** @type {HTMLInputElement} */ (h('input', { class: 'input rm-search', type: 'text', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'sf-offers', 'aria-label': 'Condition',
-    placeholder: 'Type: highway, roundabout, turns left, night, no rain, 5 pedestrians, truck, speed under 60, wrong class', oninput: () => { active = 0; draw(); }, onkeydown: onKey }));
+    placeholder: 'Type: highway, roundabout, turns left, night, no rain, 20 objects, 5 pedestrians, truck, speed under 60, wrong class', oninput: () => { active = 0; draw(); }, onkeydown: onKey }));
   const offersEl = h('div', { class: 'sf-offers', id: 'sf-offers', role: 'listbox', 'aria-label': 'What the words can mean' });
   const condsEl = h('div', { class: 'sf-conds' }), facetsEl = h('div', { class: 'sf-facets' }), countEl = h('b', { role: 'status' }), listEl = h('div', { class: 'sf-list' });
   const clearBtn = h('button', { class: 'rm-pick', type: 'button', onclick: () => apply([]) }, 'Clear all');
@@ -125,11 +125,15 @@ export function createSeqFinder(ctx, host) {
     const top = body.scrollTop, all = keyed(), byKey = new Map(all.map((x) => [String(x.split_sha), x]));
     const some = worst(known, conds, find(known.recordings, conds, keys())).map((k) => byKey.get(k));
     condsEl.replaceChildren(...conds.map(condRow));
-    const groups = facets(known, keys(), conds), tags = groups.filter((g) => g.field.kind === 'tags'), numbers = groups.filter((g) => g.field.kind === 'number' && !g.field.worse), errors = groups.filter((g) => g.field.worse);
+    const groups = facets(known, keys(), conds), tags = groups.filter((g) => g.field.kind === 'tags'), steps = groups.filter((g) => g.field.steps && g.values.length), numbers = groups.filter((g) => g.field.kind === 'number' && !g.field.worse && !g.field.steps), errors = groups.filter((g) => g.field.worse);
     facetsEl.replaceChildren(
       ...tags.map((g) => h('div', { class: 'sf-facet' }, h('span', { class: 'sf-name' }, g.field.label), h('span', { class: 'sf-values' }, g.values.map((v) => {
         const c = /** @type {Cond} */ ({ field: g.field.id, op: v.on || 'is', values: [v.value] });
         return h('button', { type: 'button', class: `rm-chip${v.on ? ' on' : ''}${v.on === 'not' ? ' sf-not' : ''}`, 'aria-pressed': String(!!v.on), disabled: !v.n && !v.on, onclick: () => apply(v.on ? remove(conds, c) : add(conds, c)) }, v.value, ' ', h('span', { class: 'rm-n' }, String(v.n)));
+      })))),
+      ...steps.map((g) => h('div', { class: 'sf-facet' }, h('span', { class: 'sf-name', title: g.field.id === 'gt.once' ? 'The most labelled objects in one frame: how dense the scene gets. Only the four classes that are scored' : 'Different labelled objects in the whole sequence. Only the four classes that are scored' }, g.field.label), h('span', { class: 'sf-values' }, g.values.map((v) => {
+        const c = /** @type {Cond} */ ({ field: g.field.id, op: 'min', n: Number(v.value) });
+        return h('button', { type: 'button', class: `rm-chip${v.on ? ' on' : ''}`, 'aria-pressed': String(!!v.on), title: `At least ${v.value}, the fullest first; change the number above`, onclick: () => apply(v.on ? remove(conds, c) : add(conds, c)) }, `${v.value}+`, ' ', h('span', { class: 'rm-n' }, String(v.n)));
       })))),
       numbers.length ? h('div', { class: 'sf-facet' }, h('span', { class: 'sf-name' }, 'With'), h('span', { class: 'sf-values' }, numbers.map((g) => h('button', { type: 'button', class: `rm-chip${g.values[0].on ? ' on' : ''}`, 'aria-pressed': String(!!g.values[0].on), disabled: !g.values[0].n && !g.values[0].on,
         title: 'Adds "at least 1"; change the number above', onclick: () => apply(g.values[0].on ? conds.filter((c) => c.field !== g.field.id) : add(conds, { field: g.field.id, op: 'min', n: 1 })) }, g.field.label, ' ', h('span', { class: 'rm-n' }, String(g.values[0].n)))))) : '',

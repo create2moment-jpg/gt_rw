@@ -94,6 +94,19 @@ export async function register(base) {
       expect(L.suggest(d, all, [], 'recall under 90')[0].cond).toEqual({ field: 'errors.recall', op: 'max', n: 90 });
       expect(L.rowWords(d, 'k19', ['errors.missed'])).toBe('19 missed');
     });
+    it('GT objects: steps to click, the fullest first, dense means the fullest tenth', () => {
+      const once = { ...num('gt.once', 'GT objects at once'), steps: [5, 10, 20, 50] }, total = { ...num('gt.all', 'GT objects in total'), steps: [100] };
+      const d = { state: 'ready', fields: [once, total], recordings: { a: { 'gt.once': 12, 'gt.all': 300 }, b: { 'gt.once': 31, 'gt.all': 40 }, c: { 'gt.once': 6, 'gt.all': 500 }, none: {} } }, keys = ['a', 'b', 'c', 'none'];
+      const at = (/** @type {number} */ n) => ({ field: 'gt.once', op: /** @type {'min'} */ ('min'), n });
+      expect(L.facets(d, keys, [at(10)])[0].values).toEqual([{ value: '5', n: 3, on: '' }, { value: '10', n: 2, on: 'is' }, { value: '20', n: 1, on: '' }]);
+      const few = { ...d, recordings: { a: { 'gt.once': 12 }, b: { 'gt.once': 3 } } };
+      expect(L.facets(few, ['a'], [])[0].values.map((/** @type {any} */ v) => v.value)).toEqual(['5', '10']);      // every sequence has them: still shown
+      expect(L.suggest(few, ['b'], [], '3 objects')[0].n).toBe(1);
+      expect(L.worst(d, [at(5)], L.find(d.recordings, [at(5)], keys))).toEqual(['b', 'a', 'c']);
+      expect(L.suggest(d, keys, [], '10 objects')[0]).toEqual({ cond: at(10), label: 'at least 10 GT objects at once', n: 2 });
+      expect(L.suggest(d, keys, [], 'dense')[0].cond).toEqual(at(31));
+      expect(L.rowWords(d, 'b', ['gt.once'])).toBe('31 GT objects at once');
+    });
     it('another run or night starts without the conditions', () => {
       S.setFilter({ conds: [is('place', 'tunnel')], keys: ['b'] });
       S.setShown(null);
