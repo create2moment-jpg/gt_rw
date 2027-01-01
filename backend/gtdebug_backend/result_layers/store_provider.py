@@ -79,6 +79,9 @@ def store_models(root: Path) -> list[tuple[str, str]]:
     return list(out.items())
 
 
+NOT_JUDGED = {"not_supported": 1, "ignored": 2, "outside_range": 3}   # LayerRecording.label_why
+
+
 class StoreLayers:
     """``ResultLayerProvider`` over the store folder of the settings. One per server; safe from several threads."""
 
@@ -247,12 +250,12 @@ class StoreLayers:
         for i in ids:
             run, match = have[i]
             matched = self._files(root, match, "match", rk)
-            supported = [1] * len(label_at)
-            for (ok,) in self._sql(reader, "SELECT object_key FROM read_parquet(?) WHERE rule_id = ? AND recording_key = ? AND result IN ('not_supported', 'ignored', 'outside_range') "
+            supported, why = [1] * len(label_at), [0] * len(label_at)
+            for ok, said in self._sql(reader, "SELECT object_key, result FROM read_parquet(?) WHERE rule_id = ? AND recording_key = ? AND result IN ('not_supported', 'ignored', 'outside_range') "
                                            "AND object_key IS NOT NULL", [matched, rules[i], rk]):
                 if ok in label_at:
-                    supported[label_at[ok]] = 0
-            rec = layers[i] = LayerRecording([e if k < cut else 0 for k, e in enumerate(evaluated[i])], supported)
+                    supported[label_at[ok]], why[label_at[ok]] = 0, NOT_JUDGED[said]
+            rec = layers[i] = LayerRecording([e if k < cut else 0 for k, e in enumerate(evaluated[i])], supported, why)
             cols: list[list[Any]] = [rec.boxes[c] for c in BOX_COLUMNS]
             for fk, pk, cls, score, x, y, z, length, width, height, yaw, track, ok, result in self._sql(
                     reader, _BOX_SQL, [self._files(root, run, "prediction", rk), self._files(root, match, "run_frame", rk), rk, matched, rules[i], rk, rk, wanted]):

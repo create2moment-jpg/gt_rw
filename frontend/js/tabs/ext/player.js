@@ -35,6 +35,7 @@ import {
   categoryLabel, categoryRGB, nearestScreenPoint, STATS_PRESETS, presetQuery, fmtField, isCategorical,
 } from './player_logic.js';
 import { settings } from '../../core/settings.js';
+import { brighten } from './sensor_state_model.js';
 import { decimate, applyFilters as applySettingsFilters } from '../../core/decimate.js';
 import { adjuster } from '../../components/AdvisoryTray.js';
 import { netEvents } from '../../api/client.js';
@@ -471,7 +472,8 @@ export function mount(root, ctx) {
       decInfo.set(sid, dec);
       const rng = ts.colorRange[sid] || {};
       const scale = colorScale(field, cl.cols[field], { lo: rng.lo, hi: rng.hi, mask });
-      const colors = rl.pointColors(ss.pointColors(cl)) || packColorsFast(cl.cols[field], scale);
+      const quiet = rl.pointColors(ss.pointColors(cl));
+      const colors = quiet ? brighten(quiet, brightness(), document.documentElement.dataset.theme === 'light' ? 'light' : 'dark') : packColorsFast(cl.cols[field], scale);
       const sizes = ts.sizeBy !== 'none' && cl.cols[ts.sizeBy] ? pointSizes(cl.cols[ts.sizeBy], ts.pointSize, 3) : null;
       L = { mask, colors, sizes, scale, field, full, counts: { afterTab, afterSettings, drawn: dec.kept, cap: max,
         strategy: String(settings.get('player.decimation', 'range-stratified')), decimated: dec.decimated } };
@@ -586,14 +588,17 @@ export function mount(root, ctx) {
     renderAll();
     bev.requestDraw();
   };
-  disposers.push(settings.on('player.', (k) => { if (k === 'player.point_size') ts.pointSize = Number(settings.get('player.point_size', 2)); onSettings(); }));
+  disposers.push(settings.on('player.', (k) => { if (k === 'player.point_brightness') ts.brightness = undefined; if (k === 'player.point_size') ts.pointSize = Number(settings.get('player.point_size', 2)); onSettings(); }));
   disposers.push(settings.on('camera.', onSettings));
   disposers.push(ctx.bus.on('adjustments-changed', onSettings));
+
+  const brightness = () => ts.brightness ?? Number(settings.get('player.point_brightness', 1.5));
+  const brighter = rafCoalesce(() => { invalidateLayers(); refreshViews(); bev.requestDraw(); });
 
   /** @param {string} sid */
   function sensorSize(sid) {
     const cl = clouds.get(sid);
-    if (stage.on && ss.pointColors(null)) return 1;       // quiet points
+    if (stage.on && ss.pointColors(null)) return brightness() >= 2.5 ? 2 : 1;       // quiet points
     return cl && cl.header.kind === 'radar' ? ts.pointSize + 2 : ts.pointSize;
   }
 
@@ -942,6 +947,10 @@ export function mount(root, ctx) {
         onclick: () => { ts.enabled[s.id] = !on; renderAll(); bev.requestDraw(); loadStats(); },
       }, `${s.id} ${cl ? `(${cl.header.total})` : none ? '(none in this frame)' : '(…)'}`));
     }
+    if (stage.on && ss.pointColors(null)) toolbar.append(h('label', { class: 'field', title: 'How bright the lidar and radar points are. In the upper half they are also larger' }, h('span', { class: 'fb-label' }, 'Brightness'),
+      h('input', { type: 'range', min: '1', max: '5', step: '0.25', value: String(brightness()), 'aria-label': 'Brightness of the points', style: 'width:84px',
+        oninput: (/** @type {Event} */ e) => { ts.brightness = Number(/** @type {HTMLInputElement} */ (e.target).value); brighter(); },
+        onchange: (/** @type {Event} */ e) => { settings.put({ 'player.point_brightness': Number(/** @type {HTMLInputElement} */ (e.target).value) }).catch((err) => ctx.bus.emit('toast', { kind: 'error', message: `player.point_brightness: ${err.message}` })); } })));
     for (const sid of clouds.keys()) {
       if (ts.enabled[sid] === false) continue;
       const cl = /** @type {Cloud} */ (clouds.get(sid));

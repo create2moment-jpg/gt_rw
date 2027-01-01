@@ -24,7 +24,7 @@ import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, formatCell, pointsInBox, rankCameras, ruleParams, COUNT_RULES } from './sensor_state_logic.js';
 import {
   CORE_COLUMNS, INSIDE_COLOR, PALETTE, UNKNOWN_COLOR, UNKNOWN_ID, activeFilters, band, boxLook, indexFacts, inSet, legendOf, ofText, partialRadar, sceneView, modesFor, numericRange, pairRows, packRGB,
-  passes, extensions, pathInFrame, quietColors, rampPos, loadColumns,
+  passes, extensions, pathInFrame, countWords, quietColors, rampPos, loadColumns,
 } from './sensor_state_model.js';
 import { cssRGB } from '../queries_logic.js';
 import { factName, fullName } from './sensor_state_facts.js';
@@ -356,7 +356,7 @@ export function createSensorState(env) {
       if (!isSel && !isHider && flt.length && !(r && flt.every((f) => passes(r, f)))) continue;
       const look = boxLook(m, r, th, rg);
       const covered = isSel && hiderId !== null && row && row.hidden_by_traffic_share > 0;
-      const tag = isHider ? 'in front' : covered ? `covered ${Math.round(100 * /** @type {any} */ (row).hidden_by_traffic_share)} %` : undefined;
+      const tag = isHider ? 'in front' : covered ? `covered ${Math.round(100 * /** @type {any} */ (row).hidden_by_traffic_share)} %` : (st.counts && countWords(r)) || undefined;
       const width = isHider ? 2.4 : look.unknown ? 1 : 1.5;
       // in the image a box behind another one is dashed whatever the colours mean
       const camDash = r && String(r.camera_visibility || '').startsWith('hidden_') ? [5, 3] : look.dash;
@@ -703,7 +703,7 @@ export function createSensorState(env) {
       h('button', { class: 'btn btn-sm', type: 'button', onclick: () => resetWorkbenchFilters() }, 'Show them')));
     const n = activeFilters(st.filters, modes).length;
     if (n) kids.push(h('button', { class: 'btn btn-sm', type: 'button', title: 'Show every object again', onclick: () => { st.filters.facets = {}; st.filters.range = { ...st.filters.range, min: '', max: '' }; filtersChanged(); } }, `Clear ${n === 1 ? 'filter' : 'filters'}`));
-    const sw = (/** @type {'path' | 'quiet'} */ k, /** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('label', { class: 'field ss-switch', title },
+    const sw = (/** @type {'path' | 'quiet' | 'counts'} */ k, /** @type {string} */ label, /** @type {string} */ title, /** @type {() => void} */ fn) => h('label', { class: 'field ss-switch', title },
       h('input', { type: 'checkbox', checked: st[k], onchange: (/** @type {Event} */ e) => { st[k] = /** @type {HTMLInputElement} */ (e.target).checked; fn(); } }), h('span', null, label));
     const lane = link.lane && link.lane.width_m, box = shownHere();
     if (box) kids.push(h('span', { class: 'ss-hidden-note', role: 'status', title: `A box of ${box.run}, drawn dashed because the metrics view asked for it.` }, `${box.tag}, ${box.cls}, ${box.run}`,
@@ -714,7 +714,8 @@ export function createSensorState(env) {
     kids.push(
       lane ? sw('path', 'Our path', `The path we really drove in this recording and a band ${lane} m wide around it. Both are estimates: there is no map and no lane detector.${link.lane.extend ? ' The dotted part beyond the end of the recording is a short extension, a weaker estimate; boxes placed on it are dashed.' : ' The path ends where the recording ends.'}`, () => { if (lanesSwitch) lanesSwitch.disabled = !st.path; env.redraw(); }) : '',
       lane && link.lane.max_lanes >= 1 ? lanesControl(lane) : '',
-      sw('quiet', 'Quiet points', 'Points in grey by height and none in the image, so that the boxes stand out. Off: the point colours of the player.', () => env.repoint()), gear);
+      sw('quiet', 'Quiet points', 'Points in grey by height and none in the image, so that the boxes stand out. Off: the point colours of the player.', () => env.repoint()),
+      sw('counts', 'Point counts', 'Lidar (L) and radar (R) points inside every labelled box', () => env.redraw()), gear);
     // what the elements and handlers depend on; counts, classes and texts are patched in place, so an open menu and the focus stay
     const setBox = setControl();
     patchRegion(partSel, [h('label', { class: 'field' }, h('span', { class: 'fb-label' }, 'Colour boxes by'), sel), ...setBox.nodes], [m.id, cats.map((x) => x.id), nums.map((x) => x.id), setBox.sig].join('|'));
@@ -838,6 +839,10 @@ export function createSensorState(env) {
     active, onFrame,
     /** The switch of our path and the lanes, for the bar of the models (it hides this one): null when this recording has no path. */
     road: () => (active() && link.ego && link.lane && link.lane.width_m > 0 ? { on: !!st.path, toggle: () => { st.path = !st.path; renderBar(); env.redraw(); } } : null),
+    /** The switch "point counts" and the stored counts of one object of the frame on screen ('' = not known). */
+    counts: () => ({ on: !!st.counts, toggle: () => { st.counts = !st.counts; renderBar(); env.redraw(); } }),
+    /** @param {string} key object key */
+    pointsOf: (key) => { const id = cur ? cur.gtOf.get(key) : undefined; return cur && id !== undefined ? countWords(cur.rowOf.get(id) || null) : ''; },
     /** Whether the player shows the arrangement of the sensor state: 'on', 'opening' while the facts are on their way, '' = the plain player. */
     stage: () => /** @type {'on' | 'opening' | ''} */ (active() ? 'on' : opening() ? 'opening' : ''),
     /** Which recording and stored frame is on screen, for the result layers (null while it is not known). */

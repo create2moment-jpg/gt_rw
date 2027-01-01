@@ -146,7 +146,7 @@ def recording(provider: ResultLayerProvider, recording_key: str, ids: str, dista
         raise BadRequest("distance is a number (metres)") from None
     m = provider.recording(recording_key, [x for x in ids.split(",") if x], metres)
     return {"version": VERSION, "recording_key": recording_key, "distance": metres, "frames": m.frames, "labels": m.labels,
-            "layers": {k: {"evaluated": v.evaluated, "boxes": v.boxes, "label_state": {"supported": v.label_supported}} for k, v in m.layers.items()},
+            "layers": {k: {"evaluated": v.evaluated, "boxes": v.boxes, "label_state": {"supported": v.label_supported, "why": v.label_why}} for k, v in m.layers.items()},
             "truncated": m.truncated}
 
 

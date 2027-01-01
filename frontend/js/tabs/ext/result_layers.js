@@ -10,13 +10,13 @@
  * Off (the button "Models" in the toolbar) only the list of the models is asked for, nothing is drawn and the player is as before.
  */
 import { h, isAbortError, rafCoalesce } from '../../core/util.js';
-import { palette } from '../../core/colors.js';
+import { palette, withAlpha } from '../../core/colors.js';
 import { settings } from '../../core/settings.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
-import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, onlyWhy, pairFacts, popcount, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
+import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, notJudgedWords, onlyWhy, pairFacts, popcount, rangeOutline, rangeWords, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks } from './result_layers_draw.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
@@ -270,9 +270,20 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const f = at();
     if (f < 0) return base;                                       // a frame the store does not have: nothing is known here, the labels stay as they were
     drawn = buildScene({ set, ev, mask: mask(), frame: f, mode: mode(), solo: solo(), sel: selection(), labelBox, color, theme: theme(), why: st.why || '', gt: st.gt !== false || set.labelFree, pred: st.pred !== false,
+      counts: (l) => (ss.counts().on ? ss.pointsOf(/** @type {any} */ (set).labels.objectKey[l]) : ''),
       dash: (i) => DASHES[lineOf(i)] });
     renderFrame();
-    return replaceBoxes(base, drawn);
+    const out = replaceBoxes(base, drawn), rings = st.range === false ? [] : ranges();
+    return { ...out, bev: [...rings.map((r) => ({ kind: 'line', points: r.points, stroke: withAlpha(r.color, 0.75), width: 1.5, dash: r.dash })), ...out.bev],
+      lines: [...rings.map((r) => ({ points: r.points.map(([x, y]) => [x, y, 0.03]), color: withAlpha(r.color, 0.75), width: 1.5, dash: r.dash })), ...out.lines] };
+  }
+
+  /** The area each shown model is judged in, in its colour. */
+  function ranges() {
+    return !set ? [] : bitsOf(solo() >= 0 ? 1 << solo() : mask()).flatMap((i, n) => {
+      const points = rangeOutline(/** @type {any} */ (set).layers[i].info.judged, 0.6 * n);
+      return points ? [{ points, color: color(i), dash: DASHES[lineOf(i)] || [10, 6] }] : [];
+    });
   }
 
   /** The points step back behind the boxes: half way to the background. @param {Uint32Array | null} colors packed RGBA of the quiet points */
@@ -315,9 +326,9 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       return [free ? 'Box without a label' : c.falses ? 'False box' : c.cls, ...c.rows.filter((r) => r.score !== null).map((r) => `${set?.layers[r.layer].name}: ${CLUSTER_WORDS[free && r.state === 'false' ? 'box' : r.state]} ${Number(r.score).toFixed(2)}`)].join('\n');
     }
     const e = ev;
-    return [set.labels.cls[p.label], ...layers.map((l) => {
+    return [[set.labels.cls[p.label], ss.pointsOf(set.labels.objectKey[p.label])].filter(Boolean).join(' · '), ...layers.map((l) => {
       const s = e.layers[l.index].label[p.label], b = l.pairBox[p.label];
-      return `${l.name}: ${e.layers[l.index].other[p.label] >= 0 ? `wrong class, ${l.box.cls[e.layers[l.index].other[p.label]]} ${l.box.score[e.layers[l.index].other[p.label]].toFixed(2)}` : s === LABEL.HIT ? `found ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_LOW ? `score too low ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_NONE ? 'not detected' : 'not judged'}`;
+      return `${l.name}: ${e.layers[l.index].other[p.label] >= 0 ? `wrong class, ${l.box.cls[e.layers[l.index].other[p.label]]} ${l.box.score[e.layers[l.index].other[p.label]].toFixed(2)}` : s === LABEL.HIT ? `found ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_LOW ? `score too low ${l.box.score[b].toFixed(2)}` : s === LABEL.MISS_NONE ? 'not detected' : s === LABEL.UNSUPPORTED ? notJudgedWords(l, p.label, set ? set.labels.cls[p.label] : '') : 'not judged'}`;
     })].join('\n');
   }
 
@@ -381,10 +392,14 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     if (kinds) kinds.value = st.why || '';
     const layer = (/** @type {'gt' | 'pred'} */ k, /** @type {string} */ text, /** @type {string} */ title) => { const on = st[k] !== false;
       return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), title: `${title}. Click to ${on ? 'hide' : 'show'} them`, onclick: () => { st[k] = st[k] === false; changed(); } }, text); };
-    const road = ss.road();
+    const road = ss.road(), counts = ss.counts(), near = set ? bitsOf(mask()).map((i) => /** @type {any} */ (set).layers[i]) : [];
+    const said = near.map((l) => `${l.name}: ${rangeWords(l.info) || 'not recorded (match it again)'}`).join('\n'), anyRange = near.some((l) => l.info.judged), ringOn = st.range !== false && anyRange;
     patchRegion(bar, [
       h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Boxes' }, free ? null : layer('gt', 'GT', 'The labelled boxes. Their colour: button Models, the row GT'), layer('pred', 'Predictions', 'The boxes of the ticked models, in their colours'),
         road ? h('button', { class: `chip${road.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(road.on), title: `The path we really drove with a band one lane wide, and the lanes beside it. Estimates: no map, no lane detector. Click to ${road.on ? 'hide' : 'show'} them`, onclick: () => { const r = ss.road(); if (r) r.toggle(); renderBar(); } }, 'Ego lane') : null),
+      h('span', { class: 'rl-layers', role: 'group', 'aria-label': 'Help lines' },
+        h('button', { class: `chip${ringOn ? ' on' : ''}`, type: 'button', 'aria-pressed': String(ringOn), disabled: !anyRange, title: `The area each ticked model is judged in, in its colour. What lies outside is neither found nor missed\n${said}`, onclick: () => { st.range = st.range === false; changed(); } }, 'Range'),
+        h('button', { class: `chip${counts.on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(counts.on), title: 'Lidar (L) and radar (R) points inside every labelled box. Without it: point at a box, or click it', onclick: () => { ss.counts().toggle(); changed(); } }, 'Point counts')),
       h('span', { class: 'seg', role: 'radiogroup', 'aria-label': 'What is shown' }, [['normal', 'All objects'], ['diff', 'Differences']].map(([v, t]) => h('button', {
         class: `seg-btn${m === v ? ' on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(m === v), title: v === 'diff' ? 'Hide everything the shown models agree on (key d)' : 'Every object; where several models agree only the label is drawn (key d)',
         onclick: () => { st.diff = v === 'diff'; st.solo = ''; changed(); } }, t))),
@@ -396,7 +411,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       h('span', { class: 'spacer' }),
       ss.back(),
       h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
-      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${!!road}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
+      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */

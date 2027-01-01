@@ -310,6 +310,29 @@ export async function register(base) {
       const shared = d.boxes.filter((b) => b.status === L.BOX.FALSE);
       expect(shared.every((b) => b.shared === 3 && b.mask === 7 && b.cluster === 100)).toBe(true);
     });
+    it('the outline of a range: a circle cut by the sides of the grid, and why a label is not judged', () => {
+      const p = L.rangeOutline({ all_m: 192, by_class: { Pedestrian: 60 }, grid: { x_min: -96, x_max: 192, y_min: -48, y_max: 48 } });
+      const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+      expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map(Math.round)).toEqual([-96, 192, -48, 48]);
+      expect(p.some(([x, y]) => Math.abs(x + 96) < 1e-6 && Math.abs(y - 48) < 1e-6)).toBe(true);     // the corner is there
+      expect(p.every(([x, y]) => Math.hypot(x, y) < 192.001)).toBe(true);
+      const round = L.rangeOutline({ all_m: 50, by_class: {} }, 1);
+      expect(round.every(([x, y]) => Math.abs(Math.hypot(x, y) - 49) < 1e-6)).toBe(true);
+      const front = L.rangeOutline({ all_m: 100, by_class: {}, grid: { x_min: 0, x_max: 128, y_min: -64, y_max: 64 } });
+      expect(Math.min(...front.map((q) => q[0])) > -1e-6 && front.every((q) => q.every(Number.isFinite))).toBe(true);
+      expect(L.rangeOutline(null)).toBe(null);
+      const ly = { labelWhy: [0, 1, 2, 3], region: { classes: new Set(['PassengerCar']) } };
+      expect([L.notJudgedWords(ly, 0, 'PassengerCar'), L.notJudgedWords(ly, 1, 'Animal'), L.notJudgedWords(ly, 2, 'PassengerCar'), L.notJudgedWords(ly, 3, 'PassengerCar')])
+        .toEqual(['not counted', 'a class it does not know', 'in an ignore area of the labels', 'outside the range it is judged in']);
+    });
+    it('brighter points, and the points of a box in words', async () => {
+      const M = await import(`${base}js/tabs/ext/sensor_state_model.js`), one = new Uint32Array([M.packRGB([40, 50, 200])]);
+      const ch = (/** @type {number} */ v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255].sort((a, b) => a - b);
+      expect(ch(M.brighten(one, 2, 'dark')[0])).toEqual([51, 64, 255]);        // the colour stays, no channel is cut
+      expect(ch(M.brighten(one, 2, 'light')[0])).toEqual([0, 12, 190]);
+      expect(M.brighten(one, 1, 'dark')).toBe(one);
+      expect([M.countWords({ lidar_points: 37, radar_points: 120 }), M.countWords({ lidar_points: 0, radar_points: null }), M.countWords(null)]).toEqual(['L 37 · R 120', 'L 0', '']);
+    });
     it('the ground truth has a colour of its own, automatic by itself', async () => {
       const C = await import(`${base}js/core/colors.js`);
       C.setGtColor('red');

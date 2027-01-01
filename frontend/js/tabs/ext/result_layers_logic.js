@@ -71,6 +71,7 @@
  * @property {number} n                             boxes
  * @property {Uint8Array} evaluated                 per frame
  * @property {Uint8Array} labelSupported            per label
+ * @property {Int32Array} labelWhy                   per label, why it is not supported (`label_why` of port.py), 0 = it is, or not told
  * @property {Int32Array} pairBox                   per label: box paired with it (highest score) or -1
  * @property {Int32Array} start                     boxes of frame f are order[start[f] .. start[f+1])
  * @property {Int32Array} order
@@ -246,7 +247,7 @@ export function makeLayerSet(rec, infos) {
     }
     return /** @type {Layer} */ ({
       id: info.id, index, info, name: info.name || info.id, floor, release, region: regionOf(info.limits), n, evaluated: ev,
-      labelSupported: u8(d.label_state && d.label_state.supported, nL, `layers.${info.id}.label_state.supported`, 1), pairBox, start: idx.start, order: idx.order,
+      labelSupported: u8(d.label_state && d.label_state.supported, nL, `layers.${info.id}.label_state.supported`, 1), labelWhy: i32(d.label_state && d.label_state.why, nL, `layers.${info.id}.label_state.why`, 0), pairBox, start: idx.start, order: idx.order,
       box: { key: list(b.key, n, 'boxes.key'), frame, cls: list(b.class, n, 'boxes.class'), score, x: f64(b.x, n, 'boxes.x'), y: f64(b.y, n, 'boxes.y'), z: f64(b.z, n, 'boxes.z'),
         l: f64(b.l, n, 'boxes.l'), w: f64(b.w, n, 'boxes.w'), h: f64(b.h, n, 'boxes.h'), yaw: f64(b.yaw, n, 'boxes.yaw'), track: list(b.track, n, 'boxes.track'),
         label, cluster: i32(b.cluster, n, 'boxes.cluster', -1), supported: u8(b.supported, n, 'boxes.supported', 1) },
@@ -766,6 +767,37 @@ export function rangeWords(i) {
   if (g && (g.x_min > -far || g.x_max < far)) out.push(`x ${g.x_min} to ${g.x_max} m`);
   if (g && (g.y_min > -far || g.y_max < far)) out.push(g.y_min === -g.y_max ? `${g.y_max} m to each side` : `y ${g.y_min} to ${g.y_max} m`);
   return out.join(', ');
+}
+
+/** Why a label is not counted for a model, in words. @param {Layer} ly @param {number} l @param {string} cls class of the label @returns {string} */
+export function notJudgedWords(ly, l, cls) {
+  const why = ly.labelWhy[l], known = ly.region.classes;
+  if (why === 3) return 'outside the range it is judged in';
+  if (why === 2) return 'in an ignore area of the labels';
+  if (why === 1) return known && !known.has(cls) ? 'a class it does not know' : 'outside its stored range';
+  return 'not counted';
+}
+
+/**
+ * The area a model is judged in as a closed line on the ground (m, ego): a circle with the farthest range of its classes, cut by the sides of its grid.
+ * `inset` draws it a little smaller, so that the lines of models with one range stay apart. null = not known.
+ * @param {any} judged @param {number} [inset] m @returns {[number, number][] | null}
+ */
+export function rangeOutline(judged, inset = 0) {
+  const far = judged ? Math.max(judged.all_m, ...Object.values(judged.by_class || {}).map(Number)) - inset : NaN;
+  if (!(far > 0)) return null;
+  const g = judged.grid, x0 = g ? g.x_min + inset : -far, x1 = g ? g.x_max - inset : far, y0 = g ? g.y_min + inset : -far, y1 = g ? g.y_max - inset : far;
+  if (x0 > 0 || x1 < 0 || y0 > 0 || y1 < 0) return null;            // the car is not in its own area: nothing a line from it can describe
+  const turn = Array.from({ length: 180 }, (_, i) => (i * Math.PI) / 90);
+  for (const [x, y] of [[x0, y0], [x0, y1], [x1, y0], [x1, y1]]) turn.push((Math.atan2(y, x) + 2 * Math.PI) % (2 * Math.PI));
+  for (const x of [x0, x1]) if (Math.abs(x) < far) { const a = Math.acos(x / far); turn.push(a, 2 * Math.PI - a); }
+  for (const y of [y0, y1]) if (Math.abs(y) < far) { const a = Math.asin(y / far); turn.push((a + 2 * Math.PI) % (2 * Math.PI), Math.PI - a); }
+  const out = turn.sort((a, b) => a - b).map((a) => {
+    const c = Math.cos(a), s = Math.sin(a), to = (/** @type {number} */ k, /** @type {number} */ lo, /** @type {number} */ hi) => (Math.abs(k) < 1e-9 ? Infinity : (k > 0 ? hi : lo) / k);
+    const r = Math.max(0, Math.min(far, to(c, x0, x1), to(s, y0, y1)));
+    return /** @type {[number, number]} */ ([r * c, r * s]);
+  });
+  return [...out, out[0]];
 }
 
 /** The classes a model knows, [] = not known. @param {any} i @returns {string[]} */

@@ -24,7 +24,7 @@ export const gtInk = (theme) => gtColor(theme) || NEUTRAL[theme];
 
 /** other: a ring with a dot, something is there but with the wrong class. @typedef {'full' | 'half' | 'empty' | 'other' | 'none'} PipState */
 /** @typedef {{color: string, state: PipState}} Pip */
-/** @typedef {{center: number[], size: number[], yaw: number, pips: Pip[], cross: string | null, slash: boolean, quiet: boolean, alpha: number, note?: string}} Mark  note: words under the box */
+/** @typedef {{center: number[], size: number[], yaw: number, pips: Pip[], cross: string | null, slash: boolean, quiet: boolean, alpha: number, note?: string, counts?: string}} Mark  note: words under the box, counts: its points */
 /** @typedef {{kind: 'label' | 'cluster', ref: number}} Selection */
 
 /** Pips of a label in the order of the layers. @param {import('./result_layers_logic.js').Evaluation} ev @param {number[]} layers @param {number} label @param {(i: number) => string} color @returns {Pip[]} */
@@ -45,7 +45,7 @@ export function labelPips(ev, layers, label, color) {
  * @param {boolean} [o.gt] the labels and their marks @param {boolean} [o.pred] the boxes of the models and what they found
  * @param {(i: number) => string} o.color @param {(i: number) => number[] | undefined} o.dash @param {'dark' | 'light'} o.theme
  */
-export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme, why = '', gt = true, pred = true }) {
+export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, color, dash, theme, why = '', gt = true, pred = true, counts = () => '' }) {
   /** @type {any[]} */ const bev = [];
   /** @type {any[]} */ const boxes = [];
   /** @type {any[]} */ const cam = [];
@@ -85,10 +85,10 @@ export function buildScene({ set, ev, mask, frame, mode, solo, sel, labelBox, co
     const quiet = (!loud(l) || !pred) && !mine;
     const under = l.state === 'some' && !mine && pred;         // a soft wide band, so that the line of the model on it keeps its hue and dash
     put(b, withAlpha(gtInk(theme), (quiet ? 0.5 : under ? 0.34 : 0.85) * a), { width: quiet ? 1.2 : under ? 4.4 : mine ? 1.4 : 2.2, selected: mine, dash: l.state === 'open' ? [4, 4] : undefined, pick: { type: 'layer', label: l.label }, priority: mine ? 2 : 0, heading: true, camera: quiet ? 1 : 0.8 });
-    if (!pred) continue;
+    if (!pred) { const text = counts(l.label); if (text) marks.push({ ...b, pips: [], cross: null, slash: false, quiet, alpha: a, counts: text }); continue; }
     const named = [...new Set(layers.filter((i) => ev.layers[i].other[l.label] >= 0).map((i) => set.layers[i].box.cls[ev.layers[i].other[l.label]]))];
     marks.push({ ...b, pips: labelPips(ev, layers, l.label, color), cross: null, slash: l.state === 'none' && layers.length > 0 && !named.length, quiet, alpha: a,
-      note: named.length ? `model: ${named.join(', ')} · GT: ${g.cls[l.label]}` : undefined });
+      note: named.length ? `model: ${named.join(', ')} · GT: ${g.cls[l.label]}` : undefined, counts: counts(l.label) });
   }
 
   // ---------------------------------------------------------------- boxes of the models
@@ -244,10 +244,11 @@ export function drawMarks(ctx, marks, outline, W, H, { bg, theme }) {
         ctx.stroke();
       }
     }
-    if (m.note && size >= 14) {
+    const text = [m.note, m.counts].filter(Boolean).join(' · ');
+    if (text && size >= (m.counts ? 7 : 14)) {
       ctx.font = '600 11px system-ui, "Segoe UI", sans-serif';
       ctx.textBaseline = 'middle';
-      const tw = ctx.measureText(m.note).width + 10, tx = Math.min(Math.max(2, (x0 + x1) / 2 - tw / 2), W - tw - 2), ty = [y1 + 5, y1 + 23, y1 + 41].find((y) => !used.some((u) => tx < u.x + u.w && tx + tw > u.x && y < u.y + u.h && y + 17 > u.y));
+      const tw = ctx.measureText(text).width + 10, tx = Math.min(Math.max(2, (x0 + x1) / 2 - tw / 2), W - tw - 2), ty = [y1 + 5, y1 + 23, y1 + 41].find((y) => !used.some((u) => tx < u.x + u.w && tx + tw > u.x && y < u.y + u.h && y + 17 > u.y));
       if (ty !== undefined) {
         used.push({ x: tx, y: ty, w: tw, h: 17 });
         ctx.fillStyle = withAlpha(bg, 0.85);
@@ -255,7 +256,7 @@ export function drawMarks(ctx, marks, outline, W, H, { bg, theme }) {
         ctx.roundRect(tx, ty, tw, 17, 5);
         ctx.fill();
         ctx.fillStyle = ink;
-        ctx.fillText(m.note, tx + 5, ty + 9);
+        ctx.fillText(text, tx + 5, ty + 9);
       }
     }
     if (!m.pips.length || (m.quiet && size < 16)) continue;

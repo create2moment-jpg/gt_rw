@@ -392,6 +392,29 @@ export function quietColors(zs, kind, theme) {
   return out;
 }
 
+/** The stored points inside a box: "L 37 · R 120"; '' = the store has neither. @param {Row | null} r */
+export const countWords = (r) => (r ? [['L', r.lidar_points], ['R', r.radar_points]].filter(([, n]) => n !== null && n !== undefined).map((x) => x.join(' ')).join(' · ') : '');
+
+/**
+ * Points farther from the background: lighter on dark, darker on light. @param {Uint32Array} colors packed RGBA @param {number} k 1 = as they are @param {'dark' | 'light'} theme
+ * @returns {Uint32Array}
+ */
+export function brighten(colors, k, theme) {
+  if (!(k > 1)) return colors;
+  const out = new Uint32Array(colors.length), flip = theme === 'dark' ? 0 : 255;       // flip: on light the distance to white grows
+  let last = -1, made = 0;
+  for (let i = 0; i < out.length; i++) {
+    const v = colors[i];
+    if (v !== last) {
+      const a = (v & 255) ^ flip, b = ((v >>> 8) & 255) ^ flip, c = ((v >>> 16) & 255) ^ flip, by = Math.min(k, 255 / Math.max(1, a, b, c));   // all three by the same, so radar stays orange
+      made = ((v & 0xff000000) | ((Math.round(c * by) ^ flip) << 16) | ((Math.round(b * by) ^ flip) << 8) | (Math.round(a * by) ^ flip)) >>> 0;
+      last = v;
+    }
+    out[i] = made;
+  }
+  return out;
+}
+
 /** @param {number[]} c @returns {number} */
 export function packRGB(c) {
   return ((255 << 24) | (Math.round(c[2]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[0])) >>> 0;

@@ -7,7 +7,7 @@ import { h } from '../../core/util.js';
 import { GT_COLORS, gtColor, palette } from '../../core/colors.js';
 import { segmented } from '../../components/ui.js';
 import { patchRegion } from './sensor_state_patch.js';
-import { BOX, LABEL, bitsOf, clusterFacts, classesOf, labelFreeSummary, limitFor, modelBeside, pairFacts, popcount, rangeWords, sequenceCounts } from './result_layers_logic.js';
+import { BOX, LABEL, bitsOf, clusterFacts, classesOf, labelFreeSummary, limitFor, modelBeside, notJudgedWords, pairFacts, popcount, rangeWords, sequenceCounts } from './result_layers_logic.js';
 import { DASHES, NEUTRAL, SLOT_COLORS, drawCloseup, gtInk } from './result_layers_draw.js';
 import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
 
@@ -252,7 +252,7 @@ export class LayersPanel {
     const rows = shown.map((i, n) => {
       const m = member(i), c = box && box.rows[n];
       const o = isLabel ? ev.layers[i].other[sel.ref] : -1;
-      const [pip, word] = o >= 0 ? ['other', `wrong class: ${set.layers[i].box.cls[o]}`] : c ? [CLUSTER_PIPS[c.state], CLUSTER_WORDS[free && c.state === 'false' ? 'box' : c.state]] : LABEL_LOOK[ev.layers[i].label[sel.ref]];
+      const [pip, word] = o >= 0 ? ['other', `wrong class: ${set.layers[i].box.cls[o]}`] : c ? [CLUSTER_PIPS[c.state], CLUSTER_WORDS[free && c.state === 'false' ? 'box' : c.state]] : ev.layers[i].label[sel.ref] === LABEL.UNSUPPORTED ? ['none', notJudgedWords(set.layers[i], sel.ref, cls)] : LABEL_LOOK[ev.layers[i].label[sel.ref]];
       const far = m && m.dLabel !== null ? `${m.dLabel.toFixed(2)} m` : '', turn = m && m.dyawLabel !== null ? `${Math.abs(m.dyawLabel * RAD).toFixed(0)}°` : '';
       return h('tr', null, h('th', { scope: 'row' }, h('i', { class: `rl-pip ${pip}`, style: `--rl:${color(i)}`, 'aria-hidden': 'true' }), h('span', { title: set.layers[i].name }, set.layers[i].name), h('small', null, word)),
         h('td', null, m ? m.score.toFixed(2) : '–'), isLabel ? h('td', null, far || '–') : null, isLabel ? h('td', null, turn || '–') : null);

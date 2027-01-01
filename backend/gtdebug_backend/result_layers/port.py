@@ -41,6 +41,7 @@ class LayerRecording:
     frame with ``evaluated`` 0. The supplier sets these from the stored results; the browser only applies them."""
     evaluated: list[int]
     label_supported: list[int]
+    label_why: list[int] = field(default_factory=list)   # why not: 1 class or limits of the model, 2 in an ignore area, 3 outside the range it is judged in; 0 = supported
     boxes: dict[str, list[Any]] = field(default_factory=lambda: {c: [] for c in (*BOX_COLUMNS, "cluster")})
 
 

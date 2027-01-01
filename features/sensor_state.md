@@ -68,6 +68,8 @@ labels has *agree* and *differ*, never found or missed. **Choose** lists the rec
 Under the name of a model stand its config and checkpoint, the range it was judged in and its number of classes (point at it for their names). The name is the
 one of its latest run, unless you typed one. **Colours**: every model gets its own, and the first row, *Ground truth*, has one too. Click **⋯** to change either; the
 colour of the ground truth holds in every view (setting `appearance.gt_color`). Green is not given by itself, as the ego lane is green.
+**Range** draws the area each ticked model is judged in, in its colour: what lies outside is neither found nor missed, and the card of an object says why it was not
+judged (range, ignore area or unknown class). **Point counts** writes the lidar (L) and radar (R) points inside every labelled box. **Brightness** lifts the grey points.
 
 ## The original dataset as a run
 Nothing is converted or copied. `original.<split>` is a read-only run with the manifest, frames, point tensors and images of a bundle, made on

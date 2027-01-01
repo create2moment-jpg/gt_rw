@@ -32,6 +32,7 @@ export const FRONTEND_SETTINGS = [
   { key: 'player.radar.max_points', type: 'int', default: 50000, min: 100, max: 1000000, unit: 'points', group: 'plot', label: 'Max radar points drawn', owner: PLAYER },
   { key: 'player.decimation', type: 'enum', default: 'range-stratified', choices: ['uniform', 'range-stratified', 'keep-in-boxes'], group: 'plot', label: 'Decimation', description: 'uniform: every k-th point; range-stratified: equal share per range band (far points survive); keep-in-boxes: every point inside a GT / detection box, the rest uniform.', owner: 'frontend/js/core/decimate.js' },
   { key: 'player.point_size', type: 'int', default: 2, min: 1, max: 6, unit: 'px', group: 'plot', label: 'Point size', owner: PLAYER },
+  { key: 'player.point_brightness', type: 'float', default: 1.5, min: 1, max: 5, group: 'plot', label: 'Brightness of the points', description: 'Of the grey points of the sensor state view; 1 = quiet.', owner: PLAYER },
   { key: 'player.color_field.lidar', type: 'str', default: '', group: 'plot', label: 'Default lidar colour field', description: 'Empty = automatic (height / intensity).', owner: PLAYER },
   { key: 'player.color_field.radar', type: 'str', default: '', group: 'plot', label: 'Default radar colour field', description: 'Empty = automatic (Doppler).', owner: PLAYER },
   { key: 'player.filter.max_range_m', type: 'float', default: null, nullable: true, min: 1, max: 2000, unit: 'm', group: 'plot', label: 'Max range', description: 'Hide points farther than this from the ego origin (empty = off).', owner: PLAYER },

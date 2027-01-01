@@ -129,6 +129,7 @@ export class FactsCard {
     h('tbody', null, checks.map(({ c, r }) => !r ? h('tr', { class: 'ss-off' }, h('td', null, h('span', { class: `ss-dot ss-dot-${c.kind}` }), c.kind), h('td', { colspan: '3', class: 'dim' }, 'not in this set')) : h('tr', null, h('td', null, h('span', { class: `ss-dot ss-dot-${c.kind}` }), c.kind, c.partial ? h('small', { class: 'dim', title: 'The player has one cloud of all radars: this count is of all radars, not only those of the set.' }, ' all radars') : null),
       h('td', r.stored === null ? { class: 'ss-unknown' } : null, r.stored === null ? 'unknown' : String(r.stored)), h('td', null, String(r.drawn)),
       h('td', { class: r.ruleCount === null || r.stored === null ? '' : r.ruleCount === r.stored ? 'ss-ok' : 'ss-diff' }, r.ruleCount === null ? '—' : `${r.ruleCount}${r.stored === null ? '' : r.ruleCount === r.stored ? ' ✓' : ' ≠'}`))))));
+    if (list.some((c) => c.kind === 'radar' && !c.off && c.count > 0)) this.claims.append(h('p', { class: 'dim' }, 'The radar points of the box are orange in the views, also those above or below it: radar measures height only roughly, so height does not count.'));
     const why = [...new Set(checks.flatMap(({ r }) => (r ? r.reasons : [])))];
     if (why.length) this.claims.append(h('details', { class: 'ss-why' }, h('summary', null, 'Why the counts differ'), h('ul', null, why.map((x) => h('li', null, x)))));
   }
