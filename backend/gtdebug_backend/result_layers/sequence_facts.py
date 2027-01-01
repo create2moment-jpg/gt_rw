@@ -9,6 +9,7 @@ The page filters by itself, so a change of a condition needs no request. Tags of
 a highway has both roads. ``objects.<class>`` counts different objects (tracks), not boxes."""
 from __future__ import annotations
 
+from itertools import accumulate, pairwise
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +26,34 @@ _YES = {"is_tunnel": "tunnel", "is_intersection": "intersection", "is_roundabout
 _META = {"is_highway": "highway", "is_ramp": "ramp"}                                                                                                # flags in the metadata
 FIELDS: tuple[dict[str, Any], ...] = (
     {"id": "road", "label": "Road", "group": "Scene", "kind": "tags"}, {"id": "place", "label": "Place", "group": "Scene", "kind": "tags"},
+    {"id": "drive", "label": "Our car", "group": "Scene", "kind": "tags"},
     {"id": "light", "label": "Light", "group": "Scene", "kind": "tags"}, {"id": "rain", "label": "Rain or snow", "group": "Scene", "kind": "tags"},
     {"id": "sky", "label": "Sky", "group": "Scene", "kind": "tags"}, {"id": "air", "label": "Air", "group": "Scene", "kind": "tags"},
     {"id": "labels", "label": "Labels", "group": "Recording", "kind": "tags"},
     {"id": "speed", "label": "Top speed", "group": "Recording", "kind": "number", "unit": "km/h"},
     {"id": "seconds", "label": "Labelled time", "group": "Recording", "kind": "number", "unit": "s"},
 )
+
+
+TURN_DEG, TURN_S, STAND_M_S = 30.0, 5.0, 0.3   # a turn at a crossing or in a roundabout; a bend of a highway turns less in that time
+
+
+def driving(poses: list[tuple[float, float, float]]) -> list[str]:
+    """What our car does in a sequence, from its poses [(s, heading in degrees, m/s)] in order of time: "turns left" / "turns right" (at least ``TURN_DEG``
+    within ``TURN_S``), "straight" (drives and never turns that much), "stands" (at some moment). [] = fewer than two poses."""
+    if len(poses) < 2:
+        return []
+    steps = ((b - a + 180.0) % 360.0 - 180.0 for (_, a, _), (_, b, _) in pairwise(poses))   # without the jump from 180 to -180
+    heading, out, first = list(accumulate(steps, initial=0.0)), set[str](), 0
+    for i, (t, _, _) in enumerate(poses):
+        while poses[first][0] < t - TURN_S:
+            first += 1
+        window = [heading[i] - h for h in heading[first:i + 1]]
+        out |= {"turns left"} if max(window) >= TURN_DEG else set()
+        out |= {"turns right"} if min(window) <= -TURN_DEG else set()
+    if not out and max(v for *_, v in poses) > STAND_M_S:
+        out.add("straight")
+    return sorted(out | ({"stands"} if min(v for *_, v in poses) < STAND_M_S else set()))
 
 
 def read(root: Path, files: R.Parts, columns: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -67,6 +90,14 @@ def read(root: Path, files: R.Parts, columns: dict[str, dict[str, Any]]) -> dict
             for rk, v in con.execute("SELECT recording_key, max(ego_speed_m_s) FROM read_parquet(?, union_by_name = true) GROUP BY 1", [paths("frame")]).fetchall():
                 if rk in out and v is not None and v == v:
                     out[rk]["speed"] = round(float(v) * 3.6)
+        if {"frame_time_ns", "ego_yaw_deg", "ego_speed_m_s"} <= set(columns.get("frame", {})) and paths("frame"):
+            drives: dict[str, list[tuple[float, float, float]]] = {}
+            for rk, t, yaw, v in con.execute("SELECT recording_key, frame_time_ns, ego_yaw_deg, ego_speed_m_s FROM read_parquet(?, union_by_name = true) "
+                                             "WHERE isfinite(ego_yaw_deg) AND isfinite(ego_speed_m_s) ORDER BY 1, 2", [paths("frame")]).fetchall():
+                drives.setdefault(rk, []).append((t / 1e9, float(yaw), float(v)))
+            for rk, poses in drives.items():
+                if rk in out and (tags := driving(poses)):
+                    out[rk]["drive"] = tags
         if "track_class" in columns.get("track", {}) and paths("track"):
             for rk, name, n in con.execute("SELECT recording_key, track_class, count(*) FROM read_parquet(?, union_by_name = true) GROUP BY 1, 2", [paths("track")]).fetchall():
                 if rk in out and word(name):

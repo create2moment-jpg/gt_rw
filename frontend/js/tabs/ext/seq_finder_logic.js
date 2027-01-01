@@ -96,7 +96,7 @@ export const words = (data, conds) => conds.map((c) => condWords(data, c)).join(
 
 const NOT = new Set(['no', 'not', 'without']), MAX = new Set(['under', 'below', 'max', 'most', '<', '<=']), SKIP = new Set(['at', 'least', 'and', 'with', 'over', 'above', 'min', '>', '>=', 'is', 'than', 'more', 'less', 'the', 'a']);
 /** Other words for what the data calls differently. @type {Record<string, string[]>} */
-const ALIAS = { motorway: ['highway'], autobahn: ['highway'], city: ['urban', 'city'], dark: ['night'], people: ['pedestrian'], person: ['pedestrian'], bike: ['ridable'], bicycle: ['ridable'], cyclist: ['ridable'], motorbike: ['ridable'], motorcycle: ['ridable'], truck: ['large'], bus: ['large'], van: ['large'], lorry: ['large'], positive: ['boxes'], fp: ['false'], fn: ['missed'], misclassified: ['wrong'], clouds: ['cloudy', 'overcast'], cloudy: ['overcast'], sunny: ['clear'], fast: ['speed'] };
+const ALIAS = { turning: ['turns'], rotating: ['turns'], rotation: ['turns'], standing: ['stands'], parked: ['stands'], motorway: ['highway'], autobahn: ['highway'], city: ['urban', 'city'], dark: ['night'], people: ['pedestrian'], person: ['pedestrian'], bike: ['ridable'], bicycle: ['ridable'], cyclist: ['ridable'], motorbike: ['ridable'], motorcycle: ['ridable'], truck: ['large'], bus: ['large'], van: ['large'], lorry: ['large'], positive: ['boxes'], fp: ['false'], fn: ['missed'], misclassified: ['wrong'], clouds: ['cloudy', 'overcast'], cloudy: ['overcast'], sunny: ['clear'], fast: ['speed'] };
 
 /** @param {Data} data @param {string[]} keys @param {Cond[]} conds @param {string} text @param {number} [limit] @returns {Suggestion[]} */
 export function suggest(data, keys, conds, text, limit = 8) {

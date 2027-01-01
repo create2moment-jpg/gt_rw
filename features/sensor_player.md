@@ -60,7 +60,7 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
      or `0` resets. The image is drawn again at the zoomed resolution, so boxes and points stay sharp, and the zoom
      stays while you step frames. ⤢ shows that camera alone at full width (for example fc1), ⛶ maximises it.
    - **Sequences:** the sequence select numbers them (#1, #2, ...); ‹ › next to it step to the previous / next
-     sequence, 🎲 jumps to a random other one (another scene each click). **Find** builds a question about the sequences: type a word ("night",
+     sequence, 🎲 jumps to a random other one (another scene each click). **Find** builds a question about the sequences (road, place, what our car does: turns left / right by 30° within 5 s, straight, stands): type a word ("night",
      "no rain", "5 pedestrians", "truck", "speed under 60") and choose what it means, or click a value; each says how many sequences it leaves. Values
      of one line are "or", lines are "and"; "is" can be changed to "is not". While there are conditions, the list, ‹ › and 🎲 offer only the
      matches. It uses the scene facts of the sensor state (road, place, light, weather, speed, objects per class counted as different objects); a value the

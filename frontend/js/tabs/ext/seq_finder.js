@@ -29,7 +29,7 @@ export function createSeqFinder(ctx, host) {
 
   const button = h('button', { class: 'btn btn-sm sf-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Find a sequence by road, light, weather, speed, objects or the errors of a model', onclick: () => (open ? close() : show()) }, 'Find');
   const input = /** @type {HTMLInputElement} */ (h('input', { class: 'input rm-search', type: 'text', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'sf-offers', 'aria-label': 'Condition',
-    placeholder: 'Type: highway, night, no rain, 5 pedestrians, truck, speed under 60, wrong class', oninput: () => { active = 0; draw(); }, onkeydown: onKey }));
+    placeholder: 'Type: highway, roundabout, turns left, night, no rain, 5 pedestrians, truck, speed under 60, wrong class', oninput: () => { active = 0; draw(); }, onkeydown: onKey }));
   const offersEl = h('div', { class: 'sf-offers', id: 'sf-offers', role: 'listbox', 'aria-label': 'What the words can mean' });
   const condsEl = h('div', { class: 'sf-conds' }), facetsEl = h('div', { class: 'sf-facets' }), countEl = h('b', { role: 'status' }), listEl = h('div', { class: 'sf-list' });
   const clearBtn = h('button', { class: 'rm-pick', type: 'button', onclick: () => apply([]) }, 'Clear all');

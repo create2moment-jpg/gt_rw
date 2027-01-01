@@ -247,6 +247,16 @@ def test_find_says_what_is_in_every_sequence(tmp_path, store):
     assert FACTS.answer(store, None, {}, {})["state"] == "none"
 
 
+def test_what_our_car_does_in_a_sequence():
+    def drive(turn_deg_s: float, v: float = 10.0, start: float = 170.0) -> list[str]:
+        return FACTS.driving([(i * 0.5, (start + turn_deg_s * i * 0.5 + 180) % 360 - 180, v) for i in range(40)])
+    assert drive(0) == ["straight"] and drive(2) == ["straight"]                    # a bend of a highway: 10 degrees in 5 s
+    assert drive(12) == ["turns left"] and drive(-12) == ["turns right"]            # also over the jump from 180 to -180
+    assert drive(0, 0.0) == ["stands"]
+    assert FACTS.driving([(0, 0, 5), (5, 50, 5), (10, 50, 0), (20, 50, 5), (25, 0, 5)]) == ["stands", "turns left", "turns right"]
+    assert FACTS.driving([(0, 0, 5)]) == []
+
+
 def test_models_are_listed_before_there_are_scene_facts(tmp_path, store):
     root = tmp_path / "bare_rehearsal"
     for d in ("catalog", "runs"):
