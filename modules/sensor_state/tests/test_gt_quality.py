@@ -172,7 +172,7 @@ def test_the_answer_keeps_its_contract_and_its_cases_can_be_opened():
     con = town(0.0, recs=3)
     con.execute("UPDATE objects SET x_m = x_m + 3, lidar_points = 0 WHERE object_key LIKE 'r0-10-%'")
     got = Q.compute("x", opened=con)
-    assert not check(got, schema("gt_quality"))
+    assert not check(got, schema("gt-quality"))
     rules = {r["rule"]: r for r in got["kinds"][0]["rules"]}
     assert rules["frame_fault"]["fired"] == 1 and rules["frame_fault"]["cases"][0]["frame_index"] == 13 and rules["jump"]["fired"] == 0
     assert rules["empty"]["fired"] >= 3 and len(rules["empty"]["cases"]) == Q.PER_RECORDING and rules["empty"]["cases"][0]["recording_key"] == "r0"
@@ -242,7 +242,7 @@ def test_the_draw_of_a_store_names_the_right_labels():
     con.execute("UPDATE objects SET lidar_points = 0 WHERE object_key LIKE '%-10-%'")
     con.execute("UPDATE objects SET track_id = 'x' WHERE object_key LIKE 'r1-10-%'")      # one number for several objects at one time
     got = Q.compute("x", opened=con)
-    assert not check(got, schema("gt_quality")) and got["usage"] == "test" and len(got["rules_sha256"]) == 64
+    assert not check(got, schema("gt-quality")) and got["usage"] == "test" and len(got["rules_sha256"]) == 64
     rules = {r["rule"]: r for r in got["kinds"][0]["rules"]}
     assert all(("draw" in r) == (r["of"] == "labels") for r in rules.values())
     empty = rules["empty"]

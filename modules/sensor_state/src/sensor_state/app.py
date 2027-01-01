@@ -1104,7 +1104,7 @@ def ap_check(*, store: str, run: str | None = None, areas: str = "off", usual_sc
 @_guard("gt-quality")
 def gt_quality(*, store: str, base: str | None = None) -> Result:
     """Is the ground truth itself right: labels that contradict themselves, and their time against our pose, without a model
-    (:func:`sensor_state.metrics.gt_quality.compute`, schema ``gt_quality``)."""
+    (:func:`sensor_state.metrics.gt_quality.compute`, schema ``gt-quality``)."""
     from sensor_state.metrics import gt_quality as check
 
     return Result("gt-quality", 0, check.compute(_at(store, base)), [])
