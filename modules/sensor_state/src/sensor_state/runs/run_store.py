@@ -118,8 +118,8 @@ def earlier_runs(store: FactStore, family: str) -> list[dict[str, Any]]:
 def write_run(store: FactStore, *, family: str, info: SourceInfo, limits: RunLimits, limits_source: Mapping[str, str],
               model: Mapping[str, Any], run_name: str, change_note: str, objects: Mapping[str, Mapping[str, Mapping[str, Any]]],
               appended_from: Sequence[str], problems: Sequence[Problem], notes: Sequence[str],
-              evaluation_range: EvalRange | None = None) -> tuple[str, dict[str, Any]]:
-    """The run manifest, written last. ``objects``: recording -> {table -> finished object}. ``evaluation_range`` is no part of the run id (DR-45)."""
+              evaluation_range: EvalRange | None = None, more: Mapping[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+    """The run manifest, written last. ``more``: further fields of it. ``objects``: recording -> {table -> finished object}. ``evaluation_range`` is no part of the run id (DR-45)."""
     run_id = run_id_of(family, {r: o["prediction"]["fp"] for r, o in objects.items()})
     files = {t: group_entry(t, {r: o[t] for r, o in objects.items()}) for t in ("prediction", "prediction_frame")}
     manifest = {
@@ -132,7 +132,7 @@ def write_run(store: FactStore, *, family: str, info: SourceInfo, limits: RunLim
         "evaluation_range": None if evaluation_range is None else evaluation_range.doc(),
         "recordings": {"n": len(objects)}, "appended_from": list(appended_from), "notes": list(notes),
         "problems": [p.as_dict() for p in problems], "created_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-        "files": files, "store": store.describe(),
+        "files": files, "store": store.describe(), **(more or {}),
     }
     store.commit("run", run_id, manifest, {"run_family_id": family, "run_name": run_name, "recordings": len(objects),
                                           "source_kind": info.source_kind})

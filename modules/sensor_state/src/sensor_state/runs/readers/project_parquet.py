@@ -23,6 +23,8 @@ The format is established from the saver's code, never guessed (file:line in the
 * Score limit: only boxes with ``objectness > confidence_threshold`` are saved (SAVER:417-418); the threshold is in the
   manifest (``configuration.confidence_threshold``, SAVER:558-561) and becomes the run's ``score_min``.
 * Classes: ``configuration.class_mapping`` (name -> 0-based id; the model's ids are 1-based, SAVER:104-110).
+  A model with subclasses gives them numbers after these; the saver writes ``unknown_9`` for them (SAVER:497). They count
+  as their main class, as in the project's own metric (``runs.class_names``, DR-50).
 * NOT in the files, therefore unknown unless given with ``add-run --limit``: the most boxes per frame (the project's
   head default is 224, ``tasks/sparse_detection/fusion_head.py:66``, but the saver does not store it) and the supported
   range. The checkpoint and config name are not stored either.
@@ -45,6 +47,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from sensor_state.core.errors import UsageError
+from sensor_state.runs.class_names import main_class, own_name
 from sensor_state.runs.model import PredictionBoxes, PredictionFrames, RunLimits, SourceInfo
 from sensor_state.runs.port import PredictionReaderSpec
 
@@ -249,9 +252,10 @@ class ProjectParquetReader:
             self._counted.add(recording_key)
             self._dropped += int((~keep).sum())
         source = np.asarray(t.column("class_name").to_pylist(), dtype=object)
-        mapped = np.asarray([self._class_map.get(s, s) for s in source.tolist()], dtype=object)
+        mapped = np.asarray([self._class_map.get(s) or main_class(s) for s in source.tolist()], dtype=object)
         if self._class_map:
-            self._unmapped |= {s for s in set(source[keep].tolist()) if s not in self._class_map}
+            self._unmapped |= {s for s in set(source[keep].tolist()) if s not in self._class_map and main_class(s) == s}
+        source = np.asarray([own_name(s) for s in source.tolist()], dtype=object)
         vx, vy = num("vel_x"), num("vel_y")
         return PredictionBoxes(
             frame_index=pos[keep].astype(np.int64), score=score[keep], x_m=x[keep], y_m=y[keep], z_m=z[keep],

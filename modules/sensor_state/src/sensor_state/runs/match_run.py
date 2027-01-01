@@ -33,8 +33,8 @@ from sensor_state.matching import classify, registry
 from sensor_state.matching.port import Boxes, Matcher, MatchRule
 from sensor_state.matching.rules import Rule, rules_fingerprint
 from sensor_state.ports import FactStore
+from sensor_state.runs import class_names, path_facts, tables
 from sensor_state.runs import link as linking
-from sensor_state.runs import path_facts, tables
 from sensor_state.runs.add_run import range_problems
 from sensor_state.runs.arrow_tables import to_table
 from sensor_state.runs.run_store import group_entry
@@ -450,6 +450,11 @@ def run_match(location: str, *, run_id: str | None, dataset_version: str | None,
         raise UsageError("there is no finished dataset version in this store: build one first")
     rid, run = run_unit
     did, dataset = dataset_unit
+    if not to_compare:  # a comparison looks for the match set of the run it was asked for
+        kept = run.get("store", {})
+        fmt = get_format(kept.get("format", "parquet"))
+        rid, found = class_names.corrected(open_store(location, fmt=fmt.name, options=fmt.options(**kept.get("format_options", {}))), loc, rid, run)
+        run = dict(found)
     registry.load(plugins)
     registry.get(matcher)
     score_min = run["limits"]["score_min"]

@@ -11,7 +11,7 @@ from sensor_state.core.errors import Problem, UsageError
 from sensor_state.core.eval_range import EvalRange
 from sensor_state.core.redact import safe_error
 from sensor_state.ports import FactStore
-from sensor_state.runs import run_store
+from sensor_state.runs import class_names, run_store
 from sensor_state.runs.model import LIMIT_NAMES
 from sensor_state.runs.port import PredictionReader
 from sensor_state.store import read_unit
@@ -67,6 +67,7 @@ def add_run(store: FactStore, reader: PredictionReader, *, run_name: str = "", m
     issues = getattr(reader, "issues", None)
     problems += [Problem(code, "", text) for code, text in (issues() if issues else [])]
     appended: list[str] = []
+    names_right = True
     if append is not None:
         loc = store.loc  # type: ignore[attr-defined]
         same = run_store.earlier_runs(store, family)
@@ -78,7 +79,9 @@ def add_run(store: FactStore, reader: PredictionReader, *, run_name: str = "", m
                 raise UsageError(f"--append {append}: no run of the same model (reader, settings, limits, model facts) has that id")
         if target is not None:
             _, old = read_unit(loc, "run", target)  # type: ignore[misc]
-            for table in ("prediction", "prediction_frame"):
+            names_right = old.get(class_names.FIELD) == class_names.RULE
+            # a run from before the rule on subclasses: its boxes have other class names now, so the new ones take their place (match corrects the rest)
+            for table in ("prediction", "prediction_frame") if names_right else ():
                 for rec, e in old["files"][table]["recordings"].items():
                     if rec in objects and objects[rec][table]["fp"] != e["fp"]:
                         raise UsageError(f"--append: recording {rec[:12]} is in the run with other content; nothing was changed")
@@ -101,7 +104,7 @@ def add_run(store: FactStore, reader: PredictionReader, *, run_name: str = "", m
                                            run_name=run_name, change_note=change_note, objects=objects, appended_from=appended,
                                            problems=problems,
                                            notes=[*info.notes, *(p.text for p in problems if p.code == "MODEL_UNKNOWN")],
-                                           evaluation_range=evaluation_range)
+                                           evaluation_range=evaluation_range, more={class_names.FIELD: class_names.RULE} if names_right else None)
     files = manifest["files"]
     result = {
         "status": "appended" if appended else "added", "run_id": run_id, "run_family_id": family, "appended_from": appended,
