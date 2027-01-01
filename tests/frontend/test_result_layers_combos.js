@@ -31,7 +31,9 @@ export async function register(base) {
       expect(p.objects.map((/** @type {any} */ o) => [o.cls, o.first, o.last, o.near, o.events.length])).toEqual([['bike', 0, 1, 28, 2]]);
       expect(C.eventOf(p, p.objects[0], 1)).toBe(1);
       expect(C.pickCombos(all, []).events.length).toBe(0);
-      expect(C.notFoundBy(all, 0).sort()).toEqual(['gt|fa=empty|fb=empty', 'gt|fa=empty|fb=other']);
+      const fams = ['fa', 'fb'];
+      expect(C.missedKeys(fams, all, 1, 0).sort()).toEqual(['gt|fa=full|fb=empty', 'gt|fa=full|fb=other']);      // A found, B not
+      expect([C.seenIn(all, C.missedKeys(fams, all, 1, 0)), C.seenIn(all, C.missedKeys(fams, all, 0, 1)), C.seenIn(all, C.missedKeys(fams, all, 0))]).toEqual([1, 0, 2]);
     });
     it('the views draw only the ticked objects, with the boxes of every model on them', () => {
       const draw = (/** @type {string} */ k, /** @type {number} */ f) => { const d = L.frameDraw(set, ev, 3, f, 'normal', { showHits: true, only: C.onlyOf(C.pickCombos(all, [k]), f) }); return [d.labels.map((/** @type {any} */ l) => l.label), d.boxes.map((/** @type {any} */ b) => [b.layer, b.box])]; };
@@ -43,7 +45,7 @@ export async function register(base) {
     });
     it('the section: a tick reports the row, a listed object its number', () => {
       /** @type {any[]} */ const said = [];
-      const s = C.createCombos({ color: () => '#f00', ink: () => '#fff', pick: (/** @type {string[]} */ k) => said.push(k), go: (/** @type {number} */ n) => said.push(n) });
+      const s = C.createCombos({ fam, color: () => '#f00', ink: () => '#fff', pick: (/** @type {string[]} */ k) => said.push(k), go: (/** @type {number} */ n) => said.push(n) });
       const key = 'gt|fa=empty|fb=empty';
       document.body.append(s.el);                // a tick in an element outside of the page reports no change
       s.render({ set, combos: all, picks: [key], picked: C.pickCombos(all, [key]), event: -1, look: '' });

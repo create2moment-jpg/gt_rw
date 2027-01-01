@@ -19,7 +19,7 @@ import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, rankCameras } from './sensor_state_logic.js';
 import { LABEL, Latest, bitsOf, chooseLayers, clusterFacts, defaultLimits, disagreements, evaluate, frameSummary, keepEvent, makeLayerSet, maskOf, nameLayers, notJudgedWords, onlyWhy, pairFacts, popcount, rangeOutline, rangeWords, replaceBoxes, stepDisagreement, whyCounts } from './result_layers_logic.js';
 import { DASHES, SLOT_COLORS, bevOutline, boxOutline, buildScene, drawMarks, gtInk } from './result_layers_draw.js';
-import { combosOf, createCombos, eventOf, onlyOf, pickCombos } from './result_layers_combos.js';
+import { combosOf, createCombos, eventOf, missedKeys, onlyOf, pickCombos, seenIn } from './result_layers_combos.js';
 import { createSubclassFix, isSubclass } from './subclass_fix.js';
 import { CLUSTER_WORDS, LayersPanel } from './result_layers_panel.js';
 import { patchRegion } from './sensor_state_patch.js';
@@ -123,7 +123,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     addRuns: async (o) => { (await import('./compare_nights.js')).addRunsToPlayer(ctx, key, { frame: frameNow(), ...o }); },
   });
 
-  const combos = createCombos({ color, ink: () => gtInk(theme()),
+  const combos = createCombos({ fam: famOf, color, ink: () => gtInk(theme()),
     pick: (keys) => { st.picks = keys; if (keys.length) { st.diff = false; st.solo = ''; st.why = ''; } changed(); },
     go: (n) => { const f = tally(); if (f) goTo(eventOf(f.picked, f.picked.objects[n], at())); } });
   panel.root.insertBefore(combos.el, panel.card);
@@ -251,8 +251,8 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
   /** What the steps go through: the differences under the limits of now, or the ticked objects. */
   function compare() {
     const f = tally();
-    if (f && picks().length) { everything = null; return (dis = f.picked); }
     everything = disagreements(/** @type {any} */ (set), /** @type {any} */ (ev), mask());
+    if (f && picks().length) return (dis = f.picked);
     if (st.why && !everything.events.some((e) => e.why === st.why)) st.why = '';       // none of this kind here: the choice would hide everything
     return (dis = onlyWhy(everything, st.why || ''));
   }
@@ -451,10 +451,17 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
     const ticked = m === 'normal' && !!picks().length, noun = ticked ? 'ticked' : 'difference';
     const count = !set ? '' : n ? `${event >= 0 ? `${event + 1} of ` : ''}${n} ${ticked || n === 1 ? noun : 'differences'}` : ticked ? 'none ticked here' : 'no difference';
     const have2 = whyCounts(everything), KINDS = /** @type {[import('./result_layers_logic.js').Why, string][]} */ ([['missed', 'not detected'], ['class', 'wrong class'], ['false', 'false box']]);
-    const kinds = free || !everything || !everything.events.length ? null : /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Kind of difference', title: 'Step through and show only this kind of difference',
-      onchange: (/** @type {Event} */ x) => { st.why = /** @type {any} */ (/** @type {HTMLSelectElement} */ (x.target).value); event = -1; if (st.why) { st.diff = true; st.solo = ''; } changed(); } },
-      h('option', { value: '' }, `all kinds (${everything.events.length})`), KINDS.map(([v, t]) => h('option', { value: v, disabled: !have2[v] }, `${t} (${have2[v]})`))));
-    if (kinds) kinds.value = st.why || '';
+    // "A found, B not", for every two of the shown models
+    const tallied = set && ev && !free ? tally() : null, ids = tallied && set ? bitsOf(mask()) : [], fams = ids.map((i) => famOf(/** @type {any} */ (set).layers[i].info)), chosen = picks().join('\n');
+    const pairs = !tallied || ids.length < 2 || ids.length > 4 ? [] : ids.flatMap((a, x) => ids.flatMap((b, y) => { if (a === b) return []; const keys = missedKeys(fams, tallied.combos, y, x);
+      return [{ value: `pair:${x}:${y}`, keys, n: seenIn(tallied.combos, keys), text: `${/** @type {any} */ (set).layers[a].name} found, ${/** @type {any} */ (set).layers[b].name} not` }]; }));
+    const pair = ticked ? pairs.find((p) => p.keys.join('\n') === chosen) : undefined;
+    const kinds = free || !everything || !(everything.events.length || ticked) ? null : /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': 'Which objects', title: 'Step through and show only these. More combinations: "Who has the object?" in the column beside the views',
+      onchange: (/** @type {Event} */ x) => { const v = /** @type {HTMLSelectElement} */ (x.target).value, p = pairs.find((q) => q.value === v); st.picks = p ? p.keys : []; if (p) { st.diff = false; st.solo = ''; }
+        st.why = /** @type {any} */ (p ? '' : v); event = -1; if (st.why) { st.diff = true; st.solo = ''; } changed(); } },
+      h('option', { value: '' }, `all kinds (${everything.events.length})`), KINDS.map(([v, t]) => h('option', { value: v, disabled: !have2[v] }, `${t} (${have2[v]})`)),
+      pairs.length ? h('optgroup', { label: 'Labelled objects' }, pairs.map((p) => h('option', { value: p.value, disabled: !p.n && p !== pair }, `${p.text} (${p.n})`))) : null, ticked && !pair ? h('option', { value: 'rows', disabled: true }, 'the ticked rows') : null));
+    if (kinds) kinds.value = pair ? pair.value : ticked ? 'rows' : st.why || '';
     const layer = (/** @type {'gt' | 'pred'} */ k, /** @type {string} */ text, /** @type {string} */ title) => { const on = st[k] !== false;
       return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), title: `${title}. Click to ${on ? 'hide' : 'show'} them`, onclick: () => { st[k] = st[k] === false; changed(); } }, text); };
     const road = ss.road(), counts = ss.counts(), near = set ? bitsOf(mask()).map((i) => /** @type {any} */ (set).layers[i]) : [];
@@ -477,7 +484,7 @@ export function createResultLayers({ ctx, ts, ss, bev, bundle, redraw, repoint }
       h('span', { class: 'spacer' }),
       ss.back(),
       h('span', { class: 'rl-legend', 'aria-label': 'Marks' }, item('full', free ? 'has a box' : 'found'), item('half', 'score too low'), item('empty', free ? 'has none' : 'not detected'), free ? null : item('other', 'wrong class'), free ? null : item('cross', 'false box'), item('none', 'not evaluated')),
-      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${ticked}|${!!road}|${said}|${have}|${known || st.distance}|${st.why || ''}|${Object.values(have2)}`);
+      h('span', { class: 'rl-hint' }, key2('n'), ' next ', key2('d'), ' differences')].filter((x) => !!x), `${free}|${ticked}|${!!road}|${said}|${have}|${known || st.distance}|${kinds ? kinds.value : ''}|${Object.values(have2)}|${pairs.map((p) => `${p.text}${p.n}`)}`);
   }
 
   /** What is drawn in the strip now, so that a second call for the same frame costs nothing. @type {any[]} */

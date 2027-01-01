@@ -92,8 +92,24 @@ export function onlyOf(picked, frame) {
   return { labels: new Set(here.filter((e) => e.kind === 'label').map((e) => e.ref)), clusters: new Set(here.filter((e) => e.kind !== 'label').map((e) => e.ref)) };
 }
 
-/** The rows of every labelled object this model did not find (or named wrong), whatever the others have. @param {Combos} combos @param {number} layer @returns {string[]} */
-export const notFoundBy = (combos, layer) => combos.rows.filter((r) => r.gt && r.states.some((s) => s.layer === layer && (s.state === 'empty' || s.state === 'other'))).map((r) => r.key);
+/** Every state a model can have. */
+const STATES = /** @type {ComboState[]} */ (['full', 'other', 'empty', 'none']);
+const MAX_SPELLED = 5;                                            // models: 4^5 keys; with more only the rows of this recording are ticked
+
+/**
+ * The rows of the labelled objects `missed` did not find (or named wrong) and, when given, `has` found; whatever the other models have. Also rows that
+ * do not occur in this recording, so that the choice means the same in the next one.
+ * @param {string[]} fams the shown models in order @param {Combos} combos @param {number} missed position in `fams` @param {number} [has] @returns {string[]}
+ */
+export function missedKeys(fams, combos, missed, has = -1) {
+  const fits = (/** @type {ComboState[]} */ s) => (s[missed] === 'empty' || s[missed] === 'other') && (has < 0 || s[has] === 'full');
+  if (fams.length > MAX_SPELLED) return combos.rows.filter((r) => r.gt && fits(r.states.map((s) => s.state))).map((r) => r.key);
+  const all = fams.reduce((/** @type {ComboState[][]} */ sets) => sets.flatMap((s) => STATES.map((x) => [...s, x])), /** @type {ComboState[][]} */ ([[]]));
+  return all.filter(fits).map((s) => ['gt', ...s.map((x, n) => `${fams[n]}=${x}`)].join('|'));
+}
+
+/** How many times the rows of these keys were seen over all frames. @param {Combos} combos @param {string[]} keys */
+export const seenIn = (combos, keys) => combos.rows.reduce((n, r) => n + (keys.includes(r.key) ? r.events.length : 0), 0);
 
 /** The event of an object to go to: the one of this frame, else the next, else its first. @param {Picked} picked @param {ComboObject} o @param {number} frame */
 export const eventOf = (picked, o, frame) => o.events.find((n) => picked.events[n].frame >= frame) ?? o.events[0];
@@ -106,7 +122,7 @@ const plural = (/** @type {number} */ n, /** @type {string} */ one) => `${n.toLo
 
 /**
  * The section "Who has the object?" of the column beside the player.
- * @param {{color: (i: number) => string, ink: () => string, pick: (keys: string[]) => void, go: (event: number) => void}} o
+ * @param {{fam: (info: any) => string, color: (i: number) => string, ink: () => string, pick: (keys: string[]) => void, go: (event: number) => void}} o
  */
 export function createCombos(o) {
   const head = h('div', { class: 'rl-head' }), table = h('div', { class: 'rl-combos' }), list = h('div', { class: 'rl-found' }), quick = h('div', { class: 'rl-quick', role: 'group', 'aria-label': 'Labelled, but not found by' });
@@ -132,9 +148,9 @@ export function createCombos(o) {
     };
     const first = combos.rows[0].states;
     quick.hidden = free;
-    quick.replaceChildren(h('span', null, 'Labelled, but not found by'), ...first.map((s) => {
-      const keys = notFoundBy(combos, s.layer), on = keys.length > 0 && keys.every((k) => picks.includes(k)), name = set.layers[s.layer].name;
-      return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', disabled: !keys.length, 'aria-pressed': String(on), title: keys.length ? `Tick every row with a label that ${name} did not find, or gave the wrong class` : `${name} found every label it could judge`,
+    quick.replaceChildren(h('span', null, 'Labelled, but not found by'), ...first.map((s, n) => {
+      const keys = missedKeys(first.map((x) => o.fam(set.layers[x.layer].info)), combos, n), some = seenIn(combos, keys) > 0, on = keys.length > 0 && keys.every((k) => picks.includes(k)), name = set.layers[s.layer].name;
+      return h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', disabled: !some && !on, 'aria-pressed': String(on), title: some ? `Tick every row with a label that ${name} did not find, or gave the wrong class` : `${name} found every label it could judge`,
         onclick: () => o.pick(on ? picks.filter((k) => !keys.includes(k)) : [...new Set([...picks, ...keys])]) }, h('i', { class: 'rl-pip full', style: `--rl:${o.color(s.layer)}`, 'aria-hidden': 'true' }), h('span', null, name));
     }));
     const body = h('table', null, h('thead', null, h('tr', null, h('th', null, ''), free ? null : h('th', { title: 'Labelled' }, 'GT'), first.map((s) => h('th', { title: set.layers[s.layer].name }, h('span', null, set.layers[s.layer].name))), h('th', { class: 'n' }, 'objects'))),
