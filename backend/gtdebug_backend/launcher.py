@@ -26,7 +26,7 @@ import signal
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -114,7 +114,7 @@ PARALLEL_CHOICES = ("auto", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16",
 # what the launcher offers when no plugin supplies a command table: nothing can be started
 _NO_COMMANDS = SimpleNamespace(CATALOG=(), BY_ID={}, FIXED_SOURCE={}, SOURCE_NAMES={}, VALIDATION_CAPTURES={},
                                CAPTURE_PREFERENCE=(), DATA_SOURCE_SCRIPT="", DATA_SOURCE_TAG="", PARAM_SETTINGS={},
-                               VALUE_CHECKS={}, RUN_FACTS={}, RUN_FACTS_LINE={})
+                               VALUE_CHECKS={}, LIVE_CHOICES={}, RUN_FACTS={}, RUN_FACTS_LINE={})
 
 
 def commands_data() -> Any:
@@ -363,6 +363,33 @@ def _expand(v: str, ws: str) -> str:
     return v if not v or os.path.isabs(v) else os.path.join(ws, v)
 
 
+EXIT_STATUS = {0: "ok", 130: "interrupted", 143: "stopped"}   # any other code: failed
+LIVE_RUNS = 200        # as many runs as the page GT quality asks for: the form never misses one that stands there
+DONE_ROWS_MAX = 1000
+
+
+def _started(name: str) -> float | None:
+    """When a run started, from the name of its folder."""
+    m = RUN_NAME_RE.match(name)
+    with contextlib.suppress(ValueError, OverflowError):
+        return time.mktime(time.strptime(m.group(1).replace("_", "") + m.group(2), "%Y%m%d%H%M%S")) if m else None
+    return None
+
+
+def _exit_code(d: str) -> int | None:
+    try:
+        with open(os.path.join(d, "exit_code"), encoding="utf-8") as f:
+            return int(f.read().strip() or "1")
+    except (OSError, ValueError):
+        return None
+
+
+def _launch_job(d: str) -> str:
+    """The start of Run Control a run folder belongs to; "" = started in a terminal."""
+    m = re.search(r"^launch_job:\s+(\S+)", _read_head(os.path.join(d, "env.txt")), re.M)
+    return m.group(1) if m else ""
+
+
 def _true_as_1(value: str) -> str:
     """A bool variable as the scripts read it: "true" / "yes" / "on" -> "1"; anything else is kept."""
     return "1" if value.strip().lower() in ("true", "yes", "on") else value
@@ -441,6 +468,7 @@ class Launcher:
         self.jobs: dict[str, Job] = {}
         self.stopping: set[str] = set()
         self._lock = threading.Lock()
+        self._done_rows: dict[str, dict] = {}   # run folder -> the short row of a finished run (_finished)
         self._start_lock = threading.Lock()   # one start on a results store at a time: a double click must see the first run (_store_in_use)
         self._capinfo: dict[str, tuple[float, dict]] = {}   # capture folder -> (manifest mtime, frames / state)
         self._ds: dict[str, dict] = {}   # "config\ndata_root" -> data source lookup (data_source)
@@ -625,12 +653,47 @@ class Launcher:
             raise BadRequest(f"could not save the memory: {e}") from None
         return {"ok": True, "imported": n}
 
+    def _params(self, c: Command, live: dict[str, Any]) -> tuple[Param, ...]:
+        """The fields of a command; one that offers earlier runs (``live``: LIVE_CHOICES of the command table) has them as its choices, the first as default."""
+        def filled(p: Param) -> Param:
+            if p.name not in live:
+                return p
+            command, choose = live[p.name]
+            got = choose(self._finished(command))
+            return replace(p, default=got[0][0], choices=tuple(v for v, _ in got), labels=tuple(t for _, t in got)) if got else p
+
+        return tuple(filled(p) for p in c.params)
+
+    def _finished(self, command: str, limit: int = LIVE_RUNS) -> list[dict]:
+        """The newest finished runs of one command, newest first: ``name``, ``path``, ``started``, ``status``, ``facts``. Opening the form asks for them each time,
+        so only the files these need are read, and once per run: a finished run no longer changes."""
+        root, stem, names, rows = self.runs_root(), commands_data().BY_ID[command].stem, [], []
+        with contextlib.suppress(OSError):
+            names = sorted((n for n in os.listdir(root) if (m := RUN_NAME_RE.match(n)) and m.group(3) == stem), reverse=True)[:limit]
+        for n in names:
+            d = os.path.join(root, n)
+            with self._lock:
+                row = self._done_rows.get(d)
+            if row is None:
+                rc = _exit_code(d)
+                if rc is None:   # still running, or killed hard: looked at again next time
+                    continue
+                job = _launch_job(d)
+                row = {"name": n, "path": d, "started": _started(n), "status": EXIT_STATUS.get(rc, "failed"), "facts": self._facts_of(command, self._launch_record(job) if job else None, d)}
+                with self._lock:
+                    self._done_rows[d] = row
+                    while len(self._done_rows) > DONE_ROWS_MAX:
+                        self._done_rows.pop(next(iter(self._done_rows)))
+            rows.append(row)
+        return rows
+
     def catalog(self) -> dict:
         env = self.env_local()
         mem = self.form_memory()
         ok, why = posix_ok()
         cmds = []
         data = commands_data()      # once: the lookup evaluates every plugin
+        live = getattr(data, "LIVE_CHOICES", None) or {}
         all_own = self.own_variables()
         ran: set[str] = set()       # scripts with a run folder (also terminal runs): used, so user mode keeps them listed
         with contextlib.suppress(OSError):
@@ -640,7 +703,7 @@ class Launcher:
                 continue
             ps = []
             own = self._own_for(c, all_own)
-            for p in c.params:
+            for p in self._params(c, live):
                 from_set = own[p.name] if p.name in own else setting_default(p.name, data.PARAM_SETTINGS)
                 from_env = env.get(p.name) if from_set is None else from_set
                 if p.kind == "bool" and from_env is not None:
@@ -654,7 +717,7 @@ class Launcher:
                            "setting": data.PARAM_SETTINGS.get(p.name),
                            "role": p.role, "when": p.when, "browse": p.browse, "by_run": p.by_run,
                            "minus_one": p.minus_one, "min_value": p.min_value, "max_value": p.max_value,
-                           "last": None if p.name in own else (mem["last"].get(c.id) or {}).get(p.name),   # Paths & variables is the default
+                           "last": None if p.name in own or p.name in live else (mem["last"].get(c.id) or {}).get(p.name),   # Paths & variables is the default
                            "recent": list(mem["recent"].get(p.name) or [])[:RECENT_MAX] if p.kind in RECENT_KINDS else []})
             cmds.append({"id": c.id, "script": c.script, "title": c.title, "group": c.group,
                          "description": c.description, "needs": list(c.needs), "duration": c.duration,
@@ -792,7 +855,7 @@ class Launcher:
         for p in c.params:
             if p.kind == "preset" and str(values.get(p.name, env_local.get(p.name, p.default)) or "").strip():
                 replaced |= set(p.replaces)
-        for p in c.params:
+        for p in self._params(c, getattr(commands_data(), "LIVE_CHOICES", None) or {}):
             if p.name in replaced:
                 env[p.name] = ""
                 continue
@@ -1078,13 +1141,7 @@ class Launcher:
     def _run_row(self, d: str, name: str) -> dict:
         m = RUN_NAME_RE.match(name)
         script = m.group(3) if m else name
-        started = None
-        if m:
-            try:
-                started = time.mktime(time.strptime(m.group(1).replace("_", "") + m.group(2), "%Y%m%d%H%M%S"))
-            except ValueError:
-                started = None
-        row: dict = {"name": name, "script": script, "started": started, "path": d}
+        row: dict = {"name": name, "script": script, "started": _started(name), "path": d}
         cmd = next((c for c in commands_data().CATALOG if c.stem == script), None)
         row["command"] = cmd.id if cmd else None
         row["title"] = cmd.title if cmd else script
@@ -1098,13 +1155,11 @@ class Launcher:
         except (OSError, ValueError, IndexError):
             pass
         row["pid"], row["group"] = pid, pgid
-        rc = None
-        try:
-            with open(os.path.join(d, "exit_code"), encoding="utf-8") as f:
-                rc = int(f.read().strip() or "1")
-        except (OSError, ValueError):
-            pass
-        row["exit_code"] = rc
+        rc = row["exit_code"] = _exit_code(d)
+        row["ended"] = None
+        if rc is not None:
+            with contextlib.suppress(OSError):
+                row["ended"] = os.stat(os.path.join(d, "exit_code")).st_mtime   # written once, by the end of the run
         log = os.path.join(d, "log.txt")
         try:
             st = os.stat(log)
@@ -1119,7 +1174,7 @@ class Launcher:
         if name in self.stopping:   # until every process of it is gone, also the ones outside its group
             status = "stopping"
         elif rc is not None:
-            status = {0: "ok", 130: "interrupted", 143: "stopped"}.get(rc, "failed")
+            status = EXIT_STATUS.get(rc, "failed")
         elif alive:
             status = "running"
         elif pgid:
@@ -1155,12 +1210,11 @@ class Launcher:
         row["capture_info"] = [{k: c[k] for k in ("name", "label", "about", "opens", "frames", "sequences", "state")}
                                for c in caps]
         row["capture_pick"] = caps[0]["name"] if caps else None
-        lj = re.search(r"^launch_job:\s+(\S+)", _read_head(os.path.join(d, "env.txt")), re.M)
-        if lj:
-            row["job"] = lj.group(1)
+        if job := _launch_job(d):
+            row["job"] = job
         rec = self._launch_record(row["job"]) if row.get("job") else None
         row["rerun"] = bool(rec and row["command"] in commands_data().BY_ID)
-        facts = self._run_facts(row["command"], rec) or self._line_facts(row["command"], d)
+        facts = self._facts_of(row["command"], rec, d)
         if facts is not None:
             row["facts"] = {**facts, **self._own_folder(d)}
         rep = os.path.join(d, "report")
@@ -1223,6 +1277,10 @@ class Launcher:
             return None
         return rec if isinstance(rec, dict) else None
 
+    def _facts_of(self, command: str | None, rec: dict | None, d: str) -> dict[str, str] | None:
+        """The options of a run its row carries, wherever it was started."""
+        return self._run_facts(command, rec) or self._line_facts(command, d)
+
     @staticmethod
     def _run_facts(command: str | None, rec: dict | None) -> dict[str, str] | None:
         """The few options of a run its row carries (``RUN_FACTS`` of the command table: name on the row -> parameter), from
@@ -1273,8 +1331,7 @@ class Launcher:
     def run_values(self, name: str) -> dict:
         """The options a run was started with, for the form: only parameters its command still has."""
         d = self.resolve_run(name)
-        lj = re.search(r"^launch_job:\s+(\S+)", _read_head(os.path.join(d, "env.txt")), re.M)
-        rec = self._launch_record(lj.group(1) if lj else "")
+        rec = self._launch_record(_launch_job(d))
         c = commands_data().BY_ID.get(str(rec.get("command"))) if rec is not None else None
         params = rec.get("params") if rec is not None else None
         if c is None or not isinstance(params, dict):

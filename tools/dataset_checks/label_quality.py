@@ -16,6 +16,7 @@ from _labels import read
 
 TITLE = "Labels that contradict themselves"
 VERSION = 1
+RULES_FILE = R.__file__  # the limits; its digest stands in the settings of a run
 RULES = ("jump", "turn_around", "class_change", "size_change", "hole", "broken", "double", "frame_fault", "frame_gap")
 WORDS = {"jump": "jumps beside its path", "turn_around": "turns around between two frames", "class_change": "class changes in the track", "size_change": "length changes in the track", "hole": "track has a hole",
          "broken": "track ends, a new one goes on", "double": "two boxes on one place", "frame_fault": "all tracks of a frame jump", "frame_gap": "frames missing in between"}

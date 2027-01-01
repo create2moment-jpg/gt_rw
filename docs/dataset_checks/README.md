@@ -24,6 +24,7 @@ DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_d
 - Stop at any time; the same settings and folder continue. Another kind of labels later is added to what is already there.
 - The log ends with a table and a verdict. `<report folder>/<check>/report.json` has the same numbers, without recording names, places or paths. Send that file (or the table) to Claude.
 - `PARTIAL` in front of the verdict: some recordings are missing. Start it again.
+- After a full run of DC-4: **GT quality > Data quality: what would we lose?** shows if leaving out splits would help ([GT quality](../../features/gt_quality.md)).
 - The test split is refused: a check may lead to a design choice.
 
 ## From a suspicion to a decision

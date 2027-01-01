@@ -278,6 +278,15 @@ DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh 
 DCHECK_MODE=run DCHECK_DATA=/data/loomy DCHECK_OUT=/data/checks sh commands/66_dataset_check.sh   # all recordings, both kinds of labels
 ```
 
+## Data quality: what would we lose? (68_data_quality.sh)
+
+Takes a finished run of the check `label_quality` and shows if its faults pile up in a few splits, and what a limit would leave out by group (Run Control: "Data quality: what would we lose?"; the result stands on GT quality > Training data). CPU only, a few minutes, the dataset is only read. What it means and how to write a policy: `features/gt_quality.md`.
+
+```sh
+DQ_RESULTS=/data/checks/label_quality sh commands/68_data_quality.sh                          # report only, nothing is left out
+DQ_RESULTS=/data/checks/label_quality DQ_POLICY=my_policy.toml sh commands/68_data_quality.sh # with limits; exit 3 = the list was refused, the log says why
+```
+
 ## Scene facts without a model (64_scene_facts.sh)
 
 Builds only the facts of the sequences of a local Loomy folder into a results store (Run Control: "Build scene facts (no model)"; also the button

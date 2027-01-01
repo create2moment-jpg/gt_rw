@@ -75,7 +75,7 @@ export async function register(base) {
       let n = 0;
       const p = page({ post: async (/** @type {string} */ path) => { if (path.endsWith('cancel')) return {}; if (n++) return { answer: { kinds: [], settings } }; throw Object.assign(new Error('the store cannot be read'), { status: 400, code: 'x' }); } });
       await until(() => p.root.querySelector('[role=alert]'));
-      expect(p.root.querySelectorAll('[data-check]').length).toBe(4);
+      expect(p.root.querySelectorAll('[data-check]').length).toBe(5);      // four checks and the block Data quality
       p.button('Try again').click();
       await until(() => p.text().includes('no labelled frames'));
       p.end();

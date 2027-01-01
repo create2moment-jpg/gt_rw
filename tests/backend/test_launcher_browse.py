@@ -178,6 +178,9 @@ class ListDir(unittest.TestCase):
         self.assertTrue({e["name"]: e for e in self.ls("exps/runB")["entries"]}["checkpoints_qat"]["ckpt_dir"])
         self.assertEqual(self.names("exps/runC", only="ckpt"), ["model.safetensors"])
         self.assertEqual(self.names("exps/runB", only="dirs"), ["checkpoints_qat"])
+        for name in ("limits.toml", "notes.txt"):
+            open(os.path.join(self.root, "exps", "runB", name), "w").close()
+        self.assertEqual(sorted(self.names("exps/runB", only="policy")), ["checkpoints_qat", "limits.toml"])      # the field Policy file
         self.assertEqual(self.names("exps/runC", q="READ"), ["readme.txt"])
 
     def test_bin_is_a_checkpoint_only_inside_a_checkpoints_folder(self):

@@ -18,6 +18,7 @@ to_records: Any = importlib.import_module("_to_records")
 run: Any = importlib.import_module("run")
 sq: Any = importlib.import_module("split_quality")
 RULES = importlib.import_module("label_quality").RULES
+TODAY = run.text_digest(Path(importlib.import_module("label_quality").RULES_FILE))
 STREAM = "label_dyo_ground_truth"
 
 
@@ -37,11 +38,11 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
     w = NS(results=tmp_path / "label_quality", out=tmp_path / "out", data=tmp_path / "data")
     w.data.mkdir()
     w.results.mkdir()
-    w.settings = {"data": str(w.data), "split": "train", "label_stream": STREAM, "dataset_name": "made_up", "dataset_version": 3, "check": "label_quality", "version": 1}
+    w.settings = {"data": str(w.data), "split": "train", "label_stream": STREAM, "dataset_name": "made_up", "dataset_version": 3, "check": "label_quality", "version": 1, "rules_sha256": TODAY}
     w.rows = [NS(recording_key=key(i), label_kind=("manual", *["auto"] * 4, None)[i]) for i in range(6)]
     w.lines = [row(0, "manual"), *(row(i) for i in range(1, 5))]
     w.fields = {key(1): {"time_of_day": ["night", "dusk", "night", None], "precipitation": ["rain"], "sky": ["not used"]}}
-    (w.results / "report.json").write_text("{}")
+    (w.results / "report.json").write_text('{"recordings_chosen": 6}')
     w.reader = NS(recordings=lambda: w.rows, labelled_recordings=lambda: {STREAM: [key(i) for i in range(5)]}, metadata=lambda k: NS(fields=w.fields.get(k, {})))
     monkeypatch.setattr(run, "open_reader", lambda _p: w.reader)
 
@@ -66,9 +67,72 @@ def test_ids_sums_and_groups(world: NS) -> None:
     assert (got[key(5)].status, got[key(0)].label_kind, got[key(5)].label_kind) == ("not_applicable", "manual", None)
     groups = {s.split_id: s.groups for s in population}
     assert groups[key(1)] == {"time_of_day": ("dusk", "night"), "precipitation": ("rain",), "road_type": ()}
-    assert got[key(0)].source == sq.Source("made_up", 3, STREAM) and got[key(0)].rules_sha256 == to_records.rules_digest()
+    assert got[key(0)].source == sq.Source("made_up", 3, STREAM) and got[key(0)].rules_sha256 == TODAY
     assert str(world.data) not in (world.out / "records.jsonl").read_text()
     assert sq.decide(got.values(), population, sq.load_policy()).n_expected == 6
+
+
+def test_a_run_from_before_the_digest_was_stored_is_used_but_never_mixed(world: NS) -> None:
+    del world.settings["rules_sha256"]
+    code, log = world.go()
+    first, population = list(world.records().values()), sq.read_population(world.out / "population.jsonl")
+    assert code == 0 and "did not record which rules" in log and "two versions" in log and first[0].rules_sha256.startswith("not recorded")
+    assert sq.decide(first, population, sq.load_policy()).n_expected == 6
+    world.out = world.out.with_name("second")
+    world.lines[1] = row(1, failed="OSError")
+    world.go()
+    other = [r for r in world.records().values() if r.split_id == key(2)]
+    with pytest.raises(sq.InputError, match="different versions of its rules"):
+        sq.decide([*(r for r in first if r.split_id != key(2)), *other], population, sq.load_policy())
+
+
+@pytest.mark.parametrize(("more", "words"), [(("--dataset-version", "4"), "dataset version 3, asked for is 4"), (("--dataset-name", "other"), "dataset made_up, asked for is other")])
+def test_another_dataset_than_the_check_has_read(world: NS, more: tuple[str, str], words: str) -> None:
+    code, log = world.go(*more)
+    assert code == 2 and words in log and not world.out.exists()
+    assert world.go("--dataset-name", "made_up", "--dataset-version", "3")[0] == 0
+
+
+def test_a_selection_is_named_as_one_and_not_as_a_stopped_run(world: NS) -> None:
+    report = world.results / "report.json"
+    world.lines = world.lines[:1]   # --labels manual: one recording chosen and read
+    report.write_text('{"recordings_chosen": 1}')
+    code, log = world.go()
+    assert code == 2 and "ran on a selection (1 recordings, this task has 5)" in log and "all labels and all recordings" in log and "it continues" not in log and not world.out.exists()
+    report.write_text('{"recordings_chosen": 6}')   # all were asked for, four are missing: stopped
+    code, log = world.go()
+    assert code == 0 and "PARTIAL" in log and "it continues" in log
+
+
+def test_a_later_selection_in_a_complete_folder_changes_nothing(world: NS) -> None:
+    (world.results / "report.json").write_text('{"recordings_chosen": 1}')
+    assert world.go()[0] == 0
+
+
+@pytest.mark.parametrize(("result", "counted"), [({}, True), ({"failed": "OSError"}, True), ({"why": "no labelled frames"}, False)])
+def test_a_measured_split_outside_the_label_list_is_counted_and_said(world: NS, result: dict[str, str], counted: bool) -> None:
+    world.lines.append(row(5, "none", **result))
+    code, log = world.go()
+    got = world.records()[key(5)]
+    assert code == 0 and got.status == "not_applicable" and (got.why == to_records.NOT_LISTED) is counted
+    assert ("not used: 1 splits were measured, but" in log) is counted
+
+
+@pytest.mark.parametrize("name", ["check", "version", "dataset_version", "label_stream"])
+def test_settings_that_are_not_complete_are_an_input_error(world: NS, name: str) -> None:
+    del world.settings[name]
+    code, log = world.go()
+    assert code == 2 and f"not complete ({name})" in log and not world.out.exists()
+
+
+def test_settings_or_a_report_that_is_no_table(world: NS) -> None:
+    world.settings = []
+    refused(world, "not a table")
+
+
+def test_a_damaged_report(world: NS) -> None:
+    (world.results / "report.json").write_text("{")
+    refused(world, "report.json there cannot be read")
 
 
 def test_the_last_line_of_a_recording_counts(world: NS) -> None:
@@ -102,7 +166,10 @@ def test_a_try_is_refused(world: NS) -> None:
     refused(world, "mode Run")
 
 
-def test_an_unfinished_check_is_refused(world: NS) -> None:
+def test_an_unfinished_check_is_refused(world: NS, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "is_file", lambda p, _f=Path.is_file: p.name != "results.jsonl" and _f(p))
+    refused(world, "not finished")
+    monkeypatch.undo()
     (world.results / "report.json").unlink()
     refused(world, "not finished")
 

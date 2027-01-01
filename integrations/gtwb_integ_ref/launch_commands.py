@@ -6,13 +6,16 @@ The mechanism that checks and starts them (gates, process runner, form memory) s
 
 Contract read by the launcher: ``CATALOG``, ``BY_ID``, ``FIXED_SOURCE``, ``SOURCE_NAMES``, ``VALIDATION_CAPTURES``,
 ``CAPTURE_PREFERENCE``, ``DATA_SOURCE_SCRIPT``, ``DATA_SOURCE_TAG``, ``PARAM_SETTINGS``, ``VALUE_CHECKS`` (kind ->
-check of a value: raises ``ValueError``, returns the cleaned text) and ``RUN_FACTS``, ``RUN_FACTS_LINE``, ``written_store``, ``results_folder``, ``speeds`` (optional).
+check of a value: raises ``ValueError``, returns the cleaned text), ``LIVE_CHOICES`` (field -> the runs it offers) and ``RUN_FACTS``, ``RUN_FACTS_LINE``, ``written_store``, ``results_folder``, ``speeds`` (optional).
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
+import json
 import re
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -289,7 +292,7 @@ CATALOG: tuple[Command, ...] = (
              Param("DCHECK_SPLIT", "Split", "choice", "TRAIN", choices=("TRAIN", "VAL"), help="never the test split: a check can lead to design choices"),
              Param("DCHECK_LABELS", "Recordings with", "choice", "all", choices=("manual", "auto", "all"),
                    labels=("manual labels", "automatic labels", "both (reported apart)")),
-             Param("DCHECK_RECORDINGS", "Number of recordings", "int", "", help="empty = all; else so many of each kind of label, spread over the list. 1000 is a good first run"),
+             Param("DCHECK_RECORDINGS", "Number of recordings", "int", "", help="empty = all; else so many of each kind of label, spread over the list. 1000 is a good first run. 'Data quality: what would we lose?' needs all"),
              Param("DCHECK_WORKERS", "Workers", "parallel", "auto", choices=PARALLEL_CHOICES, advanced=True,
                    help="recordings computed side by side; auto = by cores and free memory"),
              Param("DCHECK_LABEL_STREAM", "Labels", "choice", "label_dyo_ground_truth", choices=("label_dyo_ground_truth", "label_dyo"), advanced=True),
@@ -298,6 +301,22 @@ CATALOG: tuple[Command, ...] = (
             (), "minutes to hours",
             goal="Is something wrong in the data itself, and how much?",
             keywords="lidar time sync clock moving objects dataset quality labels impact"),
+    Command("data_quality", "68_data_quality.sh", "Data quality: what would we lose?", "Sensor data (no checkpoint)",
+            "Takes a finished run of the check 'Labels that contradict themselves' and shows whether the faults pile up in a few splits (pieces of a drive) or are spread evenly, and what a "
+            "limit would leave out at night, in rain and by road type. Only the CPU works, nothing is measured again, and the dataset is only read. Without a policy file nothing is left "
+            "out. The result stands on the page GT quality > Training data.",
+            (Param("DQ_RESULTS", "Finished label check", "choice", "", required=True, choices=("",),
+                   labels=("None yet. Start 'Check the dataset' with the check 'Labels that contradict themselves', 'Run', both kinds of labels and no number of recordings",),
+                   help="the newest finished run is chosen. Only runs over both kinds of labels and all recordings are offered: a Try or a selection cannot say what would be lost"),
+             Param("DQ_POLICY", "Policy file", "file", "", browse="policy",
+                   help="empty = report only, nothing is left out. A policy is a small text file with your limits; how to write one: Docs > features > GT quality"),
+             Param("DQ_DATA", "Original data folder", "dir", "", advanced=True, role="data_root", help="only needed when the dataset has moved. Empty = the folder the check has read"),
+             Param("DQ_DATASET_NAME", "Dataset name", "name", "", advanced=True, help="empty = the one the check has read; another one is refused"),
+             Param("DQ_DATASET_VERSION", "Dataset version (a number)", "int", "", advanced=True, help="empty = the one the check has read; another one is refused"),
+             _P_PY, _P_PROF_ADV, _P_HB),
+            (), "a few minutes",
+            goal="Would leaving out bad training data help, and what would we lose?",
+            keywords="split quality policy limit filter leave out select list training faults spread worst labels"),
     Command("fix_classes", "55_fix_bundle_classes.sh", "Repair GT classes of a run", "Sensor data (no checkpoint)",
             "Repairs class ids in an already exported run or capture (the '422 schema_error gt[i].cls' or "
             "'detections[i].cls: expected integer in [0, n)' message): subclass ids get class names.",
@@ -806,7 +825,8 @@ RUN_FACTS = {"scene_facts": {"mode": "FACTS_MODE", "store": "FACTS_STORE", "data
                              "sequences": "FACTS_SEQUENCES", "name": "FACTS_DATASET_NAME", "version": "FACTS_DATASET_VERSION", "labels": "FACTS_LABELS"},
              "overnight": {"mode": "NIGHT_MODE", "store": "NIGHT_STORE", "data": "NIGHT_DATA", "split": "NIGHT_SPLIT",
                            "name": "NIGHT_DATASET_NAME", "version": "NIGHT_DATASET_VERSION", "labels": "NIGHT_LABELS", "run": "NIGHT_RUN_NAME", "base": "NIGHT_BASE", "runs": "NIGHT_RUNS", "config": "NIGHT_CONFIG"},
-             "dataset_check": {"mode": "DCHECK_MODE", "check": "DCHECK_NAME", "split": "DCHECK_SPLIT"},
+             "dataset_check": {"mode": "DCHECK_MODE", "check": "DCHECK_NAME", "split": "DCHECK_SPLIT", "out": "DCHECK_OUT", "labels": "DCHECK_LABELS", "recordings": "DCHECK_RECORDINGS"},
+             "data_quality": {"results": "DQ_RESULTS", "policy": "DQ_POLICY"},
              "take_run": {"mode": "TAKE_MODE", "from": "TAKE_FROM", "store": "TAKE_STORE", "run": "TAKE_RUN", "base": "TAKE_BASE"}}
 # the same names from command.txt of a run started in a terminal: the command line of 64_scene_facts.sh (in its order), and the
 # "# NIGHT_..." lines 63_overnight.sh writes there (its settings are environment variables, not arguments)
@@ -815,9 +835,42 @@ RUN_FACTS_LINE = {
         r"scene_facts\.py --mode (?P<mode>check|try|build) --data (?P<data>.+?) --store (?P<store>.+?) --split (?P<split>\S+) "
         r"--dataset-name (?P<name>.*?) --dataset-version (?P<version>.*?) (?:--labels (?P<labels>\S+) )?--sequences (?P<sequences>.*?) ?--groups "),
     "overnight": re.compile("".join(rf"(?:^# {n}=(?P<{g}>.*)\n)?" if g in ("labels", "base", "runs", "config") else rf"^# {n}=(?P<{g}>.*)\n" for g, n in RUN_FACTS["overnight"].items()), re.M),
-    "dataset_check": re.compile(r"dataset_checks/run\.py --check (?P<check>\S+) --mode (?P<mode>\S+) --data .+? --split (?P<split>\S+) "),
+    "dataset_check": re.compile(r"dataset_checks/run\.py --check (?P<check>\S+) --mode (?P<mode>\S+) --data .+? --out (?P<out>.+?) --split (?P<split>\S+) --labels (?P<labels>\S+)(?: --recordings (?P<recordings>\d*) ?--workers)?"),
+    "data_quality": re.compile(r"_data_quality\.py --results (?P<results>.+?) --policy (?P<policy>.*?) ?--data "),
     "take_run": re.compile(r"take_run\.py --mode (?P<mode>take|match) --run (?P<run>\S+) --store (?P<store>.+?) --base (?P<base>.+?) --from (?P<from>.*?) ?--python "),
 }
+
+
+@functools.lru_cache(maxsize=256)
+def _amount(report: Path) -> str:
+    """How much a finished check has read, in words; its report no longer changes, so it is read once."""
+    doc = json.loads(report.read_text(encoding="utf-8"))
+    return f", {doc['recordings_done']:,} of {doc['recordings_chosen']:,} recordings"
+
+
+def label_results(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """The finished label checks for the field DQ_RESULTS, (folder, words): the training data first, then the newest. A Try, a stopped run, a selection of recordings and a folder that is gone are not offered: they cannot answer the question."""
+    found: dict[str, tuple[str, str]] = {}
+    ws = Path(__file__).resolve().parents[2]
+    for r in rows:
+        facts = r.get("facts") or {}
+        if facts.get("check") != "label_quality" or facts.get("mode") != "run" or r.get("status") != "ok" or not facts.get("out") \
+                or facts.get("labels") != "all" or facts.get("recordings", "") not in ("", "0"):
+            continue
+        folder = ws / facts["out"] / "label_quality"
+        if str(folder) in found or not (folder / "report.json").is_file():
+            continue
+        try:
+            amount = _amount(Path(r["path"]) / "report" / "dataset_check.json")
+        except (OSError, ValueError, KeyError, TypeError):   # a damaged report: the results can still be read
+            amount = ""
+        day = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["started"])) if r.get("started") else r["name"]
+        found[str(folder)] = (facts.get("split", ""), f"{day}, {facts.get('split') or 'split not known'}{amount} ({Path(facts['out']).name})")
+    return [(folder, words) for folder, (split, words) in sorted(found.items(), key=lambda x: x[1][0].upper() != "TRAIN")]
+
+
+# field -> (command whose runs it offers, rows of its finished runs, newest first -> (value, words)). The first one is the default, whatever the last Start used.
+LIVE_CHOICES = {"DQ_RESULTS": ("dataset_check", label_results)}
 
 
 def results_folder(command: str, env: dict[str, str]) -> dict[str, str]:

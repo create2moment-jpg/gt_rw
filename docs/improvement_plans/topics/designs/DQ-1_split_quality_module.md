@@ -1,6 +1,6 @@
 # DQ-1: a quality check for splits, usable by the dataset generation and by our tools
 
-Status: **planning** (2027-01-01). Register of the work: the last section.
+Status: **version 1 built** (2027-01-01), not run on real data. Register of the work: the last section.
 
 ## Request of the owner
 A new module for the Loomy dataset generation, so that a new dataset only takes splits that meet quality criteria. A folder in this repo, modular and multipurpose, with an external interface that our own tools use too.
@@ -27,10 +27,11 @@ Areas the owner wants in the map: data quality, performance evaluation, sensor s
 | Read how the generation chooses splits | done, plan sections 2 and 3 |
 | Map of the libraries, folder structure, dependency rules | done, plan sections 4 to 6 |
 | Plan with interface, then review by another model (Fable) | done: build with changes, see "Changes after the review". Next: build steps 1, 2, 4, then 5, then 6 |
-| Package with tests | open |
-| Workbench: form in Run Control, result on GT quality | open |
-| Guide and prompt for the generation side (the reference project is read-only for us) | open |
-| Commit and push | open; the owner said: push the split quality library once it is reviewed and built |
+| Package with tests | built; the fixes of its code review are in work |
+| Workbench: form in Run Control, result on GT quality | built: `commands/68_data_quality.sh`, `tools/dataset_checks/_data_quality.py`, `frontend/js/tabs/ext/data_quality_block.js`; tested with made-up data only |
+| Guide and prompts for xflow: training, generation, moving the library | written: [USE_IN_XFLOW.md](../../../../modules/split_quality/docs/USE_IN_XFLOW.md); nothing in it has run in xflow |
+| First real answer: label check over all training recordings, then the form | open, owner |
+| Commit and push | pushed 2027-01-01. Open: first run on the target with real data; the list in xflow |
 
 ## Changes after the review (Fable, 2027-01-01): these win over the plan below
 1. **Name: `split_quality`** (the owner's word). `data_quality` is used three times in xflow for other things. Folder `modules/split_quality`, schemas `split_quality.*/1`, later `xflow-split-quality`. Read `data_quality` below as `split_quality`. The curation table already has a column `data_quality_findings`: ask the generation team what it holds.

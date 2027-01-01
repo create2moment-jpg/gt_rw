@@ -1,10 +1,11 @@
 """Run one dataset check over many recordings, or all of them (``commands/66_dataset_check.sh``, docs/dataset_checks/README.md).
 
 A check is one file in this folder with ``TITLE``, ``VERSION``, ``measure(reader, key) -> dict`` (one recording; ``{"why": ...}`` when it cannot be
-measured), ``summary(results) -> dict``, ``lines(summary) -> list[str]`` (the table for the log) and ``verdict(summary) -> str``; if it can, ``worst(result) -> float``. This runner adds: parallel work, progress, stop and continue, the report.
+measured), ``summary(results) -> dict``, ``lines(summary) -> list[str]`` (the table for the log) and ``verdict(summary) -> str``; if it can, ``worst(result) -> float``;
+with limits in a file of their own, ``RULES_FILE``. This runner adds: parallel work, progress, stop and continue, the report.
 
 The dataset is only read. In ``<out>/<check>``: ``results.jsonl`` (one line per recording, written at once, so a stop loses nothing),
-``settings.json``, ``report.json``. Calling it again continues; recordings that failed to read are tried again.
+``settings.json``, ``report.json``. Calling it again continues; recordings that failed to read are tried again. A changed rule file never continues older results.
 The test split is refused: checks may lead to design choices.
 """
 
@@ -75,6 +76,26 @@ def _one(check: str, key: str) -> dict[str, Any]:
 
 def tag(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def text_digest(path: Path) -> str:
+    """sha256 of a text file, the same on Windows and Linux."""
+    return hashlib.sha256(path.read_text(encoding="utf-8").encode()).hexdigest()
+
+
+def settings_of(check: Any, name: str, params: dict[str, Any]) -> dict[str, Any]:
+    """What results must share to stand in one folder: the data, the check with its version and, if it has one, its rule file."""
+    rules = {"rules_sha256": text_digest(Path(check.RULES_FILE))} if hasattr(check, "RULES_FILE") else {}
+    return {**params, "check": name, "version": check.VERSION, **rules}
+
+
+def why_not_continue(old: dict[str, Any], new: dict[str, Any]) -> str:
+    """Why results with the settings ``old`` cannot be continued with ``new``; "" = they can. Runs from before the digest was stored have none and go on."""
+    if {**old, "rules_sha256": ""} != {**new, "rules_sha256": ""}:
+        return "holds results of other settings or of another version of the check"
+    if "rules_sha256" in old and old["rules_sha256"] != new.get("rules_sha256"):
+        return "holds results made with other rules: the rule file has changed since then, and old and new numbers must not be mixed"
+    return ""
 
 
 def read_results(path: Path) -> dict[str, dict[str, Any]]:
@@ -196,14 +217,19 @@ def main(argv: list[str] | None = None) -> int:
 
     folder = out / (a.check + ("_try" if a.mode == "try" else ""))
     folder.mkdir(parents=True, exist_ok=True)
-    settings = {**params, "check": a.check, "version": check.VERSION}
+    settings = settings_of(check, a.check, params)
     sf, rf = folder / "settings.json", folder / "results.jsonl"
-    if sf.is_file() and json.loads(sf.read_text(encoding="utf-8")) != settings:
+    old = json.loads(sf.read_text(encoding="utf-8")) if sf.is_file() else None
+    if old is not None and (why := why_not_continue(old, settings)):
         if a.mode == "run":
-            print(f"CHECK FAILED: {folder} holds results of other settings or of another version of the check. Choose a new result folder.")
+            print(f"CHECK FAILED: {folder} {why}. Choose a new result folder.")
             return 2
         rf.unlink(missing_ok=True)  # a try is only a try: start it afresh
-    sf.write_text(json.dumps(settings, indent=1), encoding="utf-8")
+        old = None
+    if old is not None and "rules_sha256" in settings and "rules_sha256" not in old:
+        print("note: these results are from before the rule file was recorded. If the rules have changed since, this folder will hold results of two versions.")
+    if old is None:  # else the file stays: today's digest would claim something about the results that are already there
+        sf.write_text(json.dumps(settings, indent=1), encoding="utf-8")
     have = read_results(rf)
     todo = [r for r in rows if "failed" in have.get(tag(r[0]), {"failed": ""})]
     n = int(a.workers) if a.workers != "auto" else auto_workers()

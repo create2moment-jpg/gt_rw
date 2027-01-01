@@ -2,7 +2,7 @@
 /**
  * GT quality: is the ground truth itself right? Three cards: the labels of the sequences in the open results folder (POST metrics/gt_quality, no model and no sensor
  * data needed, calculated when the page opens), the checks over the original training files (command dataset_check of Run Control, its report stands here), and the
- * doubts no check answers yet. A case opens the player at its frame. Nothing is called good or bad: no limit has been agreed.
+ * doubts no check answers yet. What leaving out bad splits would cost: data_quality_block.js. A case opens the player at its frame. Nothing is called good or bad: no limit has been agreed.
  * Words and counting: gt_quality_logic.js. Tests: tests/frontend/test_gt_quality.js.
  */
 import { h, clear, isAbortError } from '../../core/util.js';
@@ -14,6 +14,8 @@ import { injectMetricsStyles } from './metrics_style.js';
 import { openCommand } from './open_command.js';
 import { showRecording } from './scene_facts_open.js';
 import { timeText } from './turning_card.js';
+import { lossBlock } from './data_quality_block.js';
+import { REPORT as LOSS_REPORT, lossRuns, lossState } from './data_quality_logic.js';
 import { CHECKS, GROUPS, OPEN, caseText, checkState, fired, headline, labelTimeText, nearFar, newestOf, pointsText, share, splits } from './gt_quality_logic.js';
 
 const BUSY_MS = 2000, POLL_MS = 5000, RUNS = 200;
@@ -29,7 +31,7 @@ export function mount(root, ctx, o = {}) {
   injectMetricsStyles();
   const base = ctx.client.base || '', api = o.state || new SensorStateApi(base), launcher = o.launcher || new LauncherApi(base);
   const play = o.play || ((/** @type {string} */ recording, /** @type {number | null} */ frame) => showRecording(ctx, recording, undefined, null, frame));
-  const ts = /** @type {{kind?: string, open?: string}} */ (ctx.tabState('gt_quality')), ctl = new AbortController(), client = `gt_quality_${Math.random().toString(36).slice(2, 10)}`;
+  const ts = /** @type {{kind?: string, open?: string, loss?: {kind?: string, fault?: string}}} */ (ctx.tabState('gt_quality')), ctl = new AbortController(), client = `gt_quality_${Math.random().toString(36).slice(2, 10)}`;
   /** @type {ReturnType<typeof setTimeout> | null} */ let timer = null;
   const labels = h('section', { class: 'ov-card', 'aria-label': 'Evaluated sequences' }), training = h('section', { class: 'ov-card', 'aria-label': 'Training data' });
   root.append(h('div', { class: 'tab' }, h('div', { class: 'tab-scroll' }, h('div', { class: 'dbg-page' },
@@ -108,28 +110,31 @@ export function mount(root, ctx, o = {}) {
 
   async function loadTraining() {
     try {
-      const got = newestOf((await launcher.call('GET', 'runs', undefined, { q: { limit: RUNS }, signal: ctl.signal })).runs || []);
-      await Promise.all(Object.values(got).map(async ({ report }) => {
-        if (report && !reports.has(report.name)) try { reports.set(report.name, JSON.parse(await launcher.file(report.name, REPORT))); } catch { /* the run was deleted a moment ago: shown without a result */ }
+      const runs = (await launcher.call('GET', 'runs', undefined, { q: { limit: RUNS }, signal: ctl.signal })).runs || [], got = newestOf(runs), loss = lossRuns(runs);
+      await Promise.all([...Object.values(got).map((x) => [x.report, REPORT]), [loss.shown, LOSS_REPORT]].map(async ([report, file]) => {
+        if (report && !reports.has(report.name)) try { reports.set(report.name, JSON.parse(await launcher.file(report.name, file))); } catch { /* the run was deleted a moment ago: shown without a result */ }
       }));
       if (ctl.signal.aborted) return;
-      drawTraining(got);
-      if (CHECKS.some((c) => checkState(got[c.id]).live)) timer = setTimeout(() => { void loadTraining(); }, o.pollMs || POLL_MS);
+      drawTraining(got, loss);
+      if (CHECKS.some((c) => checkState(got[c.id]).live) || lossState(loss, null).live) timer = setTimeout(() => { void loadTraining(); }, o.pollMs || POLL_MS);
     } catch (err) {
       if (!ctl.signal.aborted && !isAbortError(err)) clear(training).append(h('h3', null, 'Training data'), errorBox(err, () => { void loadTraining(); }));
     }
   }
 
-  /** @param {Record<string, any>} got */
-  function drawTraining(got) {
+  const toLog = (/** @type {string} */ run) => { ctx.tabState('launcher').run = run; ctx.navigate('launcher'); };
+
+  /** @param {Record<string, any>} got @param {ReturnType<typeof lossRuns>} loss */
+  function drawTraining(got, loss) {
     clear(training).append(h('h3', null, 'Training data'), h('p', { class: 'cg-dim' }, 'Checks over the original files. Try takes minutes and shows how long all take; the full run can take hours, can be stopped and goes on later. The test data is never read.'),
       ...CHECKS.map((c) => {
         const at = got[c.id], state = checkState(at), rep = at && at.report && reports.get(at.report.name);
         const go = (/** @type {string} */ mode, /** @type {string} */ text) => h('button', { type: 'button', class: 'btn', title: 'Opens the form with this check filled in. Nothing is started yet', onclick: () => openCommand(ctx, 'dataset_check', { DCHECK_NAME: c.id, DCHECK_MODE: mode }) }, text);
         return h('div', { class: 'gq-check', dataset: { check: c.id } }, h('div', { class: 'dbg-head' }, h('div', { class: 'dbg-what' }, h('h4', null, c.name, ' ', badge(state.text, state.live ? 'info' : '')), h('p', null, c.question)),
-          at ? h('button', { type: 'button', class: 'lc-more', onclick: () => { ctx.tabState('launcher').run = at.last.name; ctx.navigate('launcher'); } }, 'Log') : '', state.live ? '' : [go('try', 'Try'), go('run', 'Run')]),
+          at ? h('button', { type: 'button', class: 'lc-more', onclick: () => toLog(at.last.name) }, 'Log') : '', state.live ? '' : [go('try', 'Try'), go('run', 'Run')]),
           rep ? [h('p', { class: 'gq-verdict' }, rep.verdict), h('details', null, h('summary', null, `Numbers (${rep.recordings_done} recordings)`), h('pre', { class: 'lc-log gq-lines', tabindex: '0' }, rep.lines.join('\n')))] : '');
       }),
+      lossBlock(ctx, ts.loss ||= {}, loss, loss.shown && reports.get(loss.shown.name), { toDoc, toLog }),
       h('details', { class: 'gq-who' }, h('summary', null, 'Who is late in a turn? How to read the results together'), h('table', { class: 'mx-tbl' }, h('thead', null, h('tr', null, ['points against labels', 'labels against our position', 'so it is'].map((x) => h('th', null, x)))),
         h('tbody', null, [['off', 'fine', 'the lidar time'], ['off', 'off by the same, other sign', 'the labels'], ['fine', 'off', 'the labels were probably drawn on the lidar points and share its error, or our position is late'], ['fine', 'fine', 'the model, if its boxes are off while we turn']].map((r) => h('tr', null, r.map((x) => h('td', null, x))))))));
   }

@@ -1,6 +1,6 @@
 # FP-23: train on fewer but better sequences
 
-Status: **idea of the owner, 2026-12-29. P2 can be built now; P1 waits for the numbers of [DC-4](../../../dataset_checks/DC-4_label_quality.md); P3 (training) after P1 and a measured baseline.**
+Status: **idea of the owner, 2026-12-29. P2 is solved by `split_quality` and a guide (2027-01-01, not tried in xflow yet); P1 waits for the numbers of [DC-4](../../../dataset_checks/DC-4_label_quality.md): the form "Data quality: what would we lose?" shows the spread and the loss by group; P3 (training) after P1 and a measured baseline.**
 
 ## Idea
 Rank the training sequences by label quality, leave the worst out, train on the rest. If quality matters more than amount, the model gets better although it sees less.
@@ -55,42 +55,19 @@ DO NOT: use validation or test sequences; put recording names into the lists or 
 STOP AND ASK WHEN: step 2 says spread evenly; quality and random differ in any class by more than 15 % after the guard.
 ```
 
-## P2: the filter (own module, nothing edited)
-```text
-ROLE AND GOAL: A recording filter that keeps only the training sequences of a list. Off unless the config names it.
+## P2: give the list to the training (no filter of our own)
+Changed 2027-01-01: the filter function planned here is not needed. xflow already takes a list of sequences per usage (`recordings`), before all iterators. The library [split_quality](../../../../modules/split_quality/README.md) writes the list; code, traps, check, undo and the prompt for Copilot: [USE_IN_XFLOW.md, section 1](../../../../modules/split_quality/docs/USE_IN_XFLOW.md).
 
-READ FIRST
-- GT_Research_Workspace: AGENTS.md, PROJECT_RULES.md (section 4), integration_package/changesets/training_probe/* (an additive change set), this page.
-- Reference (read-only), GTC = xtorch_usecases/src/xtorch_usecases/multimodal/configs/model/sparse_detection_temporal_ground_truth/ :
-  GTC/data_filters.py (get_iterator_config_for_custom_split, filter_recordings_for_auto_labels_only), GTC/model.py (iterator_configs),
-  and its test
-  test_data_filters.py below xtorch_usecases/tests/xtorch_usecases_tests/ (search the name).
+What stays from the old plan:
+- The list holds the manual sequences too: what it does not name is not read.
+- Without a list the run stops. It never trains silently on everything.
+- The digest of the decision in the log is the proof which list a training used.
+- After the start: the weights are still 0.05 and 0.95, and of 2000 drawn sequences 3.5 to 6.5 % are manual (fewer draws say nothing).
 
-CHECK FIRST AND REPORT
-C1 columns of the recordings table that reaches the filter. Is the sequence hash there ("split_hash")? Name and type.
-C2 how the function is looked up by module and function name, and whether data loader workers can import a module from gt_workbench/.
-
-TASK (additive change set integration_package/changesets/quality_filter/, new files below gt_workbench/)
-1. quality_filter.py: filter_auto_by_list(recordings_subset, *, task_name, usage) -> DataFrame.
-   Calls filter_recordings_for_auto_labels_only first. For usage TRAINING it then keeps rows whose sha256(split_hash)[:16] is in the list.
-   For every other usage it returns the result of the first call unchanged.
-2. The list path comes from the environment variable GTWB_KEEP_LIST. Not set, missing file or empty file: raise an error with a clear text.
-   Never train silently on everything.
-3. Log once: sha256 of the list file, rows before, rows after, ids of the list that were not found (a count). The composed configs of two lists are
-   identical, so this line is the only proof of which list a training used.
-4. Config: only the iterator "sparse_detection_auto" gets the new module and function name. The manual iterator and both weights stay.
-
-TESTS TO WRITE FIRST: 4 made-up rows (auto in list, auto not in list, manual, other task): TRAINING -> only the first; VALIDATION and TEST -> same
-as filter_recordings_for_auto_labels_only; no list -> error; the input table is not changed.
-
-ACCEPTANCE: tests pass; on real data the counts of rows before and after match the list; the iterator weights are still 0.05 and 0.95, and of
-2000 drawn sequences 3.5 to 6.5 % are manual (fewer draws say nothing).
-DO NOT: edit data_filters.py or model.py; filter validation or test; write names into logs.
-STOP AND ASK WHEN: C1 has no sequence hash; the row count differs from the list by more than 1 %.
-```
+**The random arm** (A2 in P3) is not in the library. It needs a plain list: all sequences of the decision, minus as many random ones per group (label kind x day/night x road type, seed 0) as the decision left out there. Set it with the same key, and log the sha256 of its file.
 
 ## P3: training and comparison
-Waits for: P1 lists, P2 reviewed, and a baseline measured on unseen manual sequences. The [training rules](../../GT_ROUTE.md#training-rules) apply.
+Waits for: P1 lists, the check of P2 passed in xflow, and a baseline measured on unseen manual sequences. The [training rules](../../GT_ROUTE.md#training-rules) apply.
 ```text
 ROLE AND GOAL: Prepare three trainings that differ only in the automatic sequences they may draw from, and evaluate them.
 
@@ -105,7 +82,7 @@ READING THE RESULT (by class, distance, day/night, speed; interval over whole re
   A1 equal to A2, both equal to A0              -> we have more automatic data than the model needs: shorter trainings, no quality effect
   A1 worse than A2                              -> the filter removed useful hard cases: reject, look at the content table
 
-ACCEPTANCE: A1 and A2 differ in one environment value only; the logged sha256 of each list is stored with its result; the table; one of the four sentences above.
+ACCEPTANCE: A1 and A2 differ in the list only; the logged digest of each list is stored with its result; the table; one of the four sentences above.
 DO NOT: choose the keep share by the result on TEST; compare arms with different numbers of steps; start the trainings yourself.
 STOP AND ASK WHEN: a protected class is worse in A1 beyond its interval; losses differ strongly in the first 1000 steps (check the loader first).
 ```

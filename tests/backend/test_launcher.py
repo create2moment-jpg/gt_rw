@@ -802,6 +802,114 @@ class RunManager(unittest.TestCase):
         with self.assertRaises(NotFound):
             lc.run_values("../../etc")
 
+    def _label_run(self, lc, root, name, out, rc=0, **more):
+        """A label check of a terminal: its command line, its results folder and its report."""
+        facts = {"check": "label_quality", "mode": "run", "split": "TRAIN", "labels": "all", "recordings": "", **more}
+        d = self._finished_run(lc, root, f"{name}_66_dataset_check", rc=rc)
+        with open(os.path.join(d, "command.txt"), "w", encoding="utf-8") as f:
+            f.write(f"python -I -B /ws/tools/dataset_checks/run.py --check {facts['check']} --mode {facts['mode']} --data /data/my set --out {out} --split {facts['split']} --labels {facts['labels']} --recordings {facts['recordings']} --workers auto\n")
+        folder = os.path.join(out, facts["check"])
+        os.makedirs(folder, exist_ok=True)
+        for path, doc in ((os.path.join(folder, "report.json"), {}), (os.path.join(d, "report", "dataset_check.json"), {"recordings_done": 1200, "recordings_chosen": 1250})):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        return folder
+
+    def test_the_data_quality_form_offers_the_finished_label_checks_only(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        for s in ("66_dataset_check.sh", "68_data_quality.sh"):
+            shutil.copy(os.path.join(WS, "commands", s), os.path.join(root, "commands"))
+        out = tmpdir()
+
+        def field():
+            return next(p for c in lc.catalog()["commands"] if c["id"] == "data_quality" for p in c["params"] if p["name"] == "DQ_RESULTS")
+        none = field()
+        self.assertEqual((none["choices"], none["default"]), ([""], ""))
+        self.assertIn("Labels that contradict themselves", none["labels"][0])
+        with self.assertRaises(BadRequest):
+            lc.build("data_quality", {})
+        self._label_run(lc, root, "2026_12_01_100000", os.path.join(out, "a"), mode="try")
+        self._label_run(lc, root, "2026_12_01_110000", os.path.join(out, "b"), rc=1)                    # stopped
+        self._label_run(lc, root, "2026_12_01_120000", os.path.join(out, "c"), check="basic_counts")
+        self._label_run(lc, root, "2026_12_01_130000", os.path.join(out, "d"), labels="manual")          # a selection: it could only be refused
+        self._label_run(lc, root, "2026_12_01_140000", os.path.join(out, "e"), recordings="1000")
+        self.assertEqual(field()["choices"], [""])
+        old = self._label_run(lc, root, "2026_12_02_100000", os.path.join(out, "old"))
+        new = self._label_run(lc, root, "2026_12_03_100000", os.path.join(out, "new"))
+        self._label_run(lc, root, "2026_12_04_100000", os.path.join(out, "new"))                        # the same folder, continued: one entry
+        val = self._label_run(lc, root, "2026_12_05_100000", os.path.join(out, "val"), split="VAL")
+        gone = self._label_run(lc, root, "2026_12_06_100000", os.path.join(out, "gone"))
+        shutil.rmtree(gone)
+        lc.remember("data_quality", {"DQ_RESULTS": old})                                                 # the last Start never hides a newer check
+        got = field()
+        self.assertEqual((got["choices"], got["default"], got["last"]), ([new, old, val], new, None))
+        self.assertIn("2026-12-04 10:00, TRAIN, 1,200 of 1,250 recordings (new)", got["labels"][0])
+        self.assertEqual(lc.build("data_quality", {})[2]["DQ_RESULTS"], new)
+        self.assertEqual(lc.build("data_quality", {"DQ_RESULTS": old, "DQ_POLICY": ""})[2]["DQ_RESULTS"], old)
+        with self.assertRaises(BadRequest):
+            lc.build("data_quality", {"DQ_RESULTS": gone})
+
+    def test_the_form_finds_an_old_label_check_behind_many_others_and_reads_each_run_once(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        for s in ("66_dataset_check.sh", "68_data_quality.sh"):
+            shutil.copy(os.path.join(WS, "commands", s), os.path.join(root, "commands"))
+        out = tmpdir()
+        want = self._label_run(lc, root, "2026_12_01_100000", os.path.join(out, "old"))
+        for i in range(60):
+            self._label_run(lc, root, f"2026_12_02_10{i:02}00", os.path.join(out, "tries"), mode="try")
+        live = self._label_run(lc, root, "2026_12_03_100000", os.path.join(out, "live"))
+        code = os.path.join(lc.runs_root(), "2026_12_03_100000_66_dataset_check", "exit_code")
+        os.remove(code)
+
+        def offered():
+            return next(p["choices"] for c in lc.catalog()["commands"] if c["id"] == "data_quality" for p in c["params"] if p["name"] == "DQ_RESULTS")
+        self.assertEqual(offered(), [want])
+        read = []
+        real = L._read_head
+        with mock.patch.object(L, "_read_head", lambda p, n=8192: (read.append(p), real(p, n))[1]), mock.patch.object(lc, "_run_row", side_effect=AssertionError("the full row is not needed")):
+            self.assertEqual(offered(), [want])
+            self.assertEqual([p for p in read if "66_dataset_check" in p], [])                            # a finished run is read once
+            with open(code, "w", encoding="utf-8") as f:
+                f.write("0\n")
+            self.assertEqual(offered(), [live, want])                                                     # one that was running is looked at again
+            self.assertEqual({os.path.basename(os.path.dirname(p)) for p in read if "66_dataset_check" in p}, {"2026_12_03_100000_66_dataset_check"})
+        shutil.rmtree(os.path.dirname(code))
+        self.assertEqual(offered(), [want])                                                               # deleted: not remembered
+        with mock.patch.object(L, "DONE_ROWS_MAX", 5):
+            lc._done_rows.clear()
+            self.assertEqual(offered(), [want])
+            self.assertLessEqual(len(lc._done_rows), 5)
+
+    def test_a_row_says_when_the_run_ended(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        d = self._finished_run(lc, root, "2026_12_07_100000_66_dataset_check")
+        os.utime(os.path.join(d, "exit_code"), (2e9, 2e9))
+        self.assertEqual(lc.runs()["runs"][0]["ended"], 2e9)
+        os.remove(os.path.join(d, "exit_code"))
+        self.assertIsNone(lc.runs()["runs"][0]["ended"])
+
+    def test_a_data_quality_run_says_its_first_line_and_its_policy(self):
+        root = fake_workspace()
+        lc = L.Launcher(root, own_pgid=-1)
+        d = self._finished_run(lc, root, "2026_12_07_100000_68_data_quality", rc=3)
+        for name, text in (("outcome.json", json.dumps({"kind": "warning", "headline": "NO LIST WRITTEN: why."})), ("report/data_quality.json", "{}"),
+                           ("command.txt", "python -I -B /ws/tools/dataset_checks/_data_quality.py --results /r/my checks/label_quality --policy /p/my policy.toml --data  --dataset-name\n")):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        s = Server(root)
+        s.app.ext_state["launcher"]["launcher"] = lc
+        try:
+            row = s.req("GET", "/api/x/launcher/runs")[1]["runs"][0]
+            self.assertEqual((row["command"], row["status"], row["outcome"]["headline"]), ("data_quality", "failed", "NO LIST WRITTEN: why."))
+            self.assertEqual(row["facts"], {"results": "/r/my checks/label_quality", "policy": "/p/my policy.toml"})
+            self.assertEqual(row["report_files"], ["report/data_quality.json"])
+            self.assertEqual(s.req("GET", f"/api/x/launcher/file?run={row['name']}&path=report/data_quality.json")[0], 200)
+        finally:
+            s.close()
+
     def test_the_options_of_a_run_are_behind_the_gate_of_the_setups(self):
         root = fake_workspace()
         lc = L.Launcher(root, own_pgid=-1)

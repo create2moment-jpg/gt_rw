@@ -37,6 +37,58 @@ Checks over the original files. *Try* and *Run* open the form in Run Control wit
 | [Lidar point time of moving objects](../docs/dataset_checks/DC-1_lidar_point_time.md) | do points and labels of moving objects belong to one moment |
 | [Counts](../docs/dataset_checks/DC-5_basic_counts.md) | what the training loses |
 
+## What would we lose?
+The block **Data quality: what would we lose?** answers: do the faults of *Labels that contradict themselves* pile up in a few splits (a split is one piece of a drive), and what would a limit leave out at night, in rain, by road type? It needs a finished **Run** of that check over both kinds of labels and all recordings; a Try or a selection is not offered. Then Run Control > *Data quality: what would we lose?*: CPU only, a few minutes, nothing is measured again.
+
+| You see | It means |
+|---|---|
+| piles up | the worst splits hold clearly more faults than by chance. Leaving out splits can help, but look at 30 cases first: one bad track can fire many times |
+| spread evenly | no clear difference: leaving out splits is the wrong tool |
+| too few to tell | measure more |
+| a click on a fault | what each limit would leave out, by group. *Unknown* is a group too |
+| Partial | some splits are missing or could not be read. Start the label check again with the same result folder, it continues |
+| No list written | the policy asked for a list and a reason speaks against it; the page names it |
+
+Validation is only reported and test is never read. The list and everything with split ids stay in the folder of the run (`decision/`, `records/`); the page and the log have none. How to use a list: [USE_IN_XFLOW.md](../modules/split_quality/docs/USE_IN_XFLOW.md).
+
+## Write a policy
+Without a policy nothing is left out. To get a list, save this as `my_policy.toml` on the machine of the workbench, change the numbers, and choose the file in the form. The numbers only show the form; no limit has been agreed.
+
+```toml
+schema = "split_quality.policy/1"
+name = "my_policy"
+mode = "select"            # "report" = only show what would happen
+cannot_judge = "keep"      # splits without a clear result stay
+min_measured = 0.98        # no list when fewer train splits were measured
+
+[[rule]]
+check = "label_quality"
+count = "jump"             # the names are in the table below
+max_share = 0.05           # leave out above this share of faults
+min_checked = 200          # with fewer cases the rule says nothing
+action = "leave_out"
+
+[[protect]]                # no list when more than 10 % of the night splits would go
+group = "time_of_day"      # or precipitation, road_type, label_kind
+value = "night"
+max_left_out = 0.10
+min_known = 0.80           # the time of day must be known for this share
+```
+
+| `count` | Rule |
+|---|---|
+| `jump` | Jumps beside its path |
+| `turn_around` | Turns around |
+| `class_change` | Class changes |
+| `size_change` | Length changes |
+| `hole` | Track has a hole |
+| `broken` | Track ends, a new one goes on |
+| `double` | Two boxes on one place |
+| `frame_fault` | All tracks jump in one frame |
+| `frame_gap` | Frames are missing in between |
+
+All settings: [README of the library](../modules/split_quality/README.md#policy).
+
 ## Who is late in a turn?
 | Points against labels | Labels against our position | So it is |
 |---|---|---|
@@ -48,4 +100,4 @@ Checks over the original files. *Try* and *Run* open the form in Run Control wit
 ## Cannot be seen here
 Objects nobody labelled, boxes wrong in the same way in all frames, labels calculated between two hand-made ones, and the doubts at the end of the page.
 
-Code: `frontend/js/tabs/ext/gt_quality.js`, `backend/gtdebug_backend/sensor_state_view/metrics_gt_quality.py`, `modules/sensor_state/src/sensor_state/metrics/` (`label_rules.py`, `label_time.py`, `gt_quality.py`), `tools/dataset_checks/`. In a terminal: `python -m sensor_state gt-quality --store <folder>`.
+Code: `frontend/js/tabs/ext/gt_quality.js`, `data_quality_block.js`, `backend/gtdebug_backend/sensor_state_view/metrics_gt_quality.py`, `modules/sensor_state/src/sensor_state/metrics/` (`label_rules.py`, `label_time.py`, `gt_quality.py`), `tools/dataset_checks/`. In a terminal: `python -m sensor_state gt-quality --store <folder>`.
