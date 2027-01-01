@@ -8,6 +8,12 @@
                 when the cases are not here any more, then ask for the queue again
   POST summary  {source, client} -> the summary of every rule and kind of label
   GET  export   usage=test | train [client] -> CSV of the labels judged wrong; may calculate
+
+The source ``missing_labels`` takes minutes and is calculated on request only:
+  POST start    {source, client} -> its state: needs_two_models | calculating | ready | failed; returns at once, ask ``summary`` for the progress
+  POST cancel   {source, client} -> its state
+  summary       also ``state``, ``models``, ``match_again`` and, when ready, ``about``; ``rules`` is empty until then. queue: 409 ``not_calculated`` until then.
+                export: what is not calculated is "not checked now"
 """
 from __future__ import annotations
 
@@ -19,7 +25,7 @@ from typing import Any
 from ..api.errors import BadRequest, NotFound
 from ..label_review import core
 from ..label_review.export import label_errors_csv
-from ..label_review.sources import SOURCES, CaseLists, ListChanged, Loaded
+from ..label_review.sources import SOURCES, CaseLists, ListChanged, Loaded, NotCalculated
 from ..label_review.store import Content, Judgements, path_beside
 from ..sensor_state_view import service as SV
 from ..sensor_state_view.metrics import client_of
@@ -59,6 +65,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return judge(app, _doc(body, LIST_FIELDS | {"case_id", "verdict", "note"}))
     if route == ("POST", "summary"):
         return summary(app, _doc(body, {"source", "client"}))
+    if route in (("POST", "start"), ("POST", "cancel")):
+        return on_request(app, parts[0], _doc(body, {"source", "client"}))
     if route == ("GET", "export"):
         return export(app, {"usage": query.get("usage") or "test", "client": query.get("client") or "export"})
     raise NotFound(f"no label_review route {method} /{'/'.join(parts)[:80]}")
@@ -66,13 +74,14 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
 
 def queue(app, doc: dict[str, Any]) -> dict[str, Any]:
     source, order = _source(doc), _one_of(doc, "order", core.ORDERS)
-    found = _list(_lists(app).load(source, SENSOR_STATE.metrics_of(app), client_of(doc)), source, doc)
     kept = _judgements()
-    content = kept.read()
+    loaded = _lists(app).load(source, SENSOR_STATE.metrics_of(app), client_of(doc), kept.read().answers)
+    content = kept.read()          # again: loading may take minutes, and somebody may have judged meanwhile
+    found = _list(loaded, source, doc)
     cases = found.cases(order)
     return {"source": source, **_about(found), "what": SOURCES[source].rules[found.rule], "order": order, "cases": [_case(n, c) for n, c in enumerate(cases, 1)],
             "answers": {c.case_id: a for c in cases if (a := _answer(c, content.answers.get(c.case_id))) is not None},
-            "summary": core.summarise(found, content.answers, order), **_file(kept, content)}
+            "summary": core.summarise(found, content.answers, order), **_file(kept, content), **({"about": loaded.about} if loaded.about else {})}
 
 
 def judge(app, doc: dict[str, Any]) -> dict[str, Any]:
@@ -92,18 +101,41 @@ def judge(app, doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def summary(app, doc: dict[str, Any]) -> dict[str, Any]:
-    source = _source(doc)
-    loaded = _lists(app).load(source, SENSOR_STATE.metrics_of(app), client_of(doc))
+    source, client, metrics = _source(doc), client_of(doc), SENSOR_STATE.metrics_of(app)
     kept = _judgements()
+    search, more = SOURCES[source].on_request, {}
+    try:
+        loaded = _lists(app).load(source, metrics, client, kept.read().answers)
+    except NotCalculated as e:
+        loaded, more = Loaded({}, {}), dict(e.details or {})
+    else:
+        if search is not None:
+            more = {**search.state(metrics), "state": "ready", "about": loaded.about}          # the cases are here, also when a newer search is running
     content = kept.read()
-    return {"source": source, "rules": [{**_about(found), "summary": core.summarise(found, content.answers)} for found in loaded.lists.values()], **_file(kept, content)}
+    return {"source": source, "rules": [{**_about(found), "summary": core.summarise(found, content.answers)} for found in loaded.lists.values()], **_file(kept, content), **more}
+
+
+def on_request(app, what: str, doc: dict[str, Any]) -> dict[str, Any]:
+    source, metrics = _source(doc), SENSOR_STATE.metrics_of(app)
+    client_of(doc)
+    search = SOURCES[source].on_request
+    if search is None:
+        raise BadRequest(f"source: {source} is calculated when its cases are opened; there is nothing to start")
+    return {"source": source, **(search.start if what == "start" else search.cancel)(metrics)}
 
 
 def export(app, doc: dict[str, Any]) -> ExtResponse:
     usage, client, metrics = _one_of(doc, "usage", ("test", "train")), client_of(doc), SENSOR_STATE.metrics_of(app)
-    now = [c for name in SOURCES for found in _lists(app).load(name, metrics, client).lists.values() for c in (*found.draw, *found.largest)]
+    answers = _judgements().read().answers
+    now: list[core.Case] = []
+    unchecked: set[str] = set()
+    for name in {str(a.record.get("source")) for a in answers.values() if a.verdict == "label_wrong"} & SOURCES.keys():          # the others have no line in the table
+        try:
+            now += [c for found in _lists(app).load(name, metrics, client, answers).lists.values() for c in (*found.draw, *found.largest)]
+        except NotCalculated:
+            unchecked.add(name)
     words = {(name, rule): text for name, source in SOURCES.items() for rule, text in source.rules.items()}
-    return ExtResponse(200, label_errors_csv(_judgements().read().answers, usage, now, words), "text/csv; charset=utf-8")
+    return ExtResponse(200, label_errors_csv(answers, usage, now, words, frozenset(unchecked)), "text/csv; charset=utf-8")
 
 
 # ------------------------------------------------------------------------------------------------ parts
@@ -134,13 +166,14 @@ def _about(found: core.CaseList) -> dict[str, Any]:
 
 
 def _case(position: int, c: core.Case) -> dict[str, Any]:
-    """No frame time: a browser cannot hold such a large number exactly. ``frame_index`` and ``object_key`` open the case."""
+    """No frame times (also not in ``points``): a browser cannot hold such a large number exactly. ``frame_index`` and ``object_key`` open the case; a case without a label
+    has no ``object_key`` but ``boxes``, one list per box as ``about.box_columns`` says."""
     return {"position": position, "case_id": c.case_id, "recording_key": c.recording_key, "frame_index": c.frame_index, "object_key": c.object_key, "track_id": c.track_id,
-            "distance_m": c.distance_m, **{k: v for k, v in c.seen.items() if k != "unit"}, "rule_note": c.note}
+            "distance_m": c.distance_m, **{k: v for k, v in c.seen.items() if k not in ("unit", "points")}, "rule_note": c.note, **({"boxes": c.boxes} if c.boxes else {})}
 
 
 def _answer(case: core.Case, a: core.Answer | None) -> dict[str, Any] | None:
-    """``state``: counts | changed (the label is another one since; judge again) | skipped."""
+    """``state``: counts | changed (the label is another one since; judge again) | other_models (judged when other models were asked; judge again) | skipped."""
     state = core.state_of(case, a)
     return None if a is None or state == "open" else {"verdict": a.verdict, "note": a.note, "at": a.at, "state": state}
 

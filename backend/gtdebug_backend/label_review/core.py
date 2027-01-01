@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 SCHEMA = "label_judgement"
@@ -22,7 +22,9 @@ Z95 = 1.959963984540054
 TOLERANCE = {"m": 0.05, "deg": 1.0, "frames": 0.0}          # a label that moved by more is another label: judge it again
 _UNITS = {"x_m": "m", "y_m": "m", "length_m": "m", "yaw_deg": "deg"}
 
-State = Literal["open", "skipped", "changed", "counts"]
+SAME_PLACE_M = 2.0          # the match distance: closer, in the same frames, is the same object
+
+State = Literal["open", "skipped", "changed", "other_models", "counts"]
 
 
 @dataclass(frozen=True)
@@ -42,10 +44,16 @@ class Case:
     seen: Mapping[str, Any]
     distance_m: float | None = None
     note: str = ""          # what the rule says about it
+    known_as: str | None = None          # the id, for a case that is no label and so has no track number (see ``recognise``)
+    compare: bool = True          # False: the boxes of a model move with every run, which makes no new case
+    models: str = ""          # digest of the models that raised it; an answer about the cases of other models does not count here
+    boxes: tuple[Sequence[Any], ...] = ()          # what to draw when there is no label
 
     @property
     def case_id(self) -> str:
         """The same label in a new dataset version has the same id: no key with a version in it, no place in a list."""
+        if self.known_as is not None:
+            return self.known_as
         parts = ("case/1", self.source, self.rule, self.label_stream, self.recording_key, self.track_id, self.frame_time_ns)
         return hashlib.sha256("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:32]
 
@@ -102,7 +110,7 @@ def _number_or_none(v: object) -> bool:
 
 
 def make_record(case: Case, verdict: str, note: str, order: str, *, id: str, at: str, facts: Mapping[str, str], reviewer: str = "A") -> dict[str, Any]:
-    """The line that is stored. ``facts``: dataset_version and rules_sha256, for information."""
+    """The line that is stored. ``facts``: dataset_version and rules_sha256, for information; of a case of several models also models and models_sha256."""
     return {"schema": f"{SCHEMA}/{VERSION}", "id": id, "at": at, "reviewer": reviewer, "case_id": case.case_id, "source": case.source, "rule": case.rule, "label_kind": case.label_kind,
             "usage": case.usage, "verdict": verdict, "note": note, "recording_key": case.recording_key, "label_stream": case.label_stream, "track_id": case.track_id,
             "frame_time_ns": case.frame_time_ns, "frame_index": case.frame_index, "seen": dict(case.seen), "order": order, **facts}
@@ -126,9 +134,76 @@ def _apart(a: float | None, b: float | None, unit: str) -> bool:
 def state_of(case: Case, answer: Answer | None) -> State:
     if answer is None or answer.verdict == "withdrawn":
         return "open"
+    if case.models and answer.record.get("models_sha256") != case.models:
+        return "other_models"
     if answer.verdict == "skipped":
         return "skipped"
-    return "changed" if label_changed(case.seen, answer.seen) else "counts"
+    return "changed" if case.compare and label_changed(case.seen, answer.seen) else "counts"
+
+
+# ------------------------------------------------------------------------------------------------ cases without a track number
+
+
+@dataclass(frozen=True)
+class Recognised:
+    """``cases`` in the order given, with the id of the answer each was recognised by. ``unclear``: ids of cases that could be meant by two answers, or share one.
+    ``drawn``: ids that were judged in the random order before."""
+
+    cases: tuple[Case, ...]
+    unclear: frozenset[str]
+    drawn: frozenset[str]
+
+
+def _apart_m(a: Sequence[Sequence[float]], b: Mapping[int, tuple[float, float]]) -> float:
+    """Mean distance over the frames both have; infinite without one."""
+    d = [math.hypot(x - b[t][0], y - b[t][1]) for t, x, y in a if t in b]
+    return sum(d) / len(d) if d else math.inf
+
+
+def recognise(cases: Sequence[Case], answers: Mapping[str, Answer]) -> Recognised:
+    """Find the earlier answers about the same objects by their place over time (``seen["points"]``: [frame time, x, y] in the axes of our car). The class and the rule do not
+    matter, because the question was about the object. An answer with exactly these points is about this case; else the two must be the only ones for each other."""
+    about: dict[tuple[str, str, str], list[tuple[str, Sequence[Any], dict[int, tuple[float, float]]]]] = {}
+    for case_id, a in answers.items():
+        if points := _points(a.seen.get("points")):
+            r = a.record
+            about.setdefault((str(r.get("source")), str(r.get("label_stream")), str(r.get("recording_key"))), []).append((case_id, points, {t: (x, y) for t, x, y in points}))
+    near: list[list[str]] = []
+    exact: dict[int, str] = {}
+    for i, c in enumerate(cases):
+        mine = _points(c.seen.get("points"))
+        here = about.get((c.source, c.label_stream, c.recording_key), [])
+        near.append([case_id for case_id, _, at in here if _apart_m(mine, at) < SAME_PLACE_M])
+        same = next((case_id for case_id, points, _ in here if points == mine and case_id not in exact.values()), None)
+        if same is not None:
+            exact[i] = same
+    shared = [case_id for ids in near for case_id in ids]
+    out, unclear = [], set()
+    for i, c in enumerate(cases):
+        alone = len(near[i]) == 1 and shared.count(near[i][0]) == 1
+        known = exact.get(i) or (near[i][0] if alone else None)
+        out.append(c if known is None else replace(c, known_as=known))
+        if near[i] and known is None:
+            unclear.add(c.case_id)
+    drawn = {c.case_id for c in out if c.case_id in answers and answers[c.case_id].record.get("order") == "random"}
+    return Recognised(tuple(out), frozenset(unclear), frozenset(drawn))
+
+
+def _points(v: object) -> list[tuple[int, float, float]]:
+    """Points of a case or a stored line; what does not look like points recognises nothing."""
+    if not isinstance(v, Sequence) or isinstance(v, str):
+        return []
+    rows = [p for p in v if isinstance(p, Sequence) and not isinstance(p, str) and len(p) == 3 and all(isinstance(n, int | float) and not isinstance(n, bool) and math.isfinite(n) for n in p)]
+    return [(int(t), float(x), float(y)) for t, x, y in rows] if len(rows) == len(v) else []
+
+
+def draw_one_each(found: Recognised) -> tuple[Case, ...]:
+    """One case per sequence, the sequences in the order the cases come in: the one that was drawn and judged before, else the one with the smallest id (a hash)."""
+    of: dict[str, list[Case]] = {}
+    for c in found.cases:
+        if c.case_id not in found.unclear:
+            of.setdefault(c.recording_key, []).append(c)
+    return tuple(min(some, key=lambda c: (c.case_id not in found.drawn, c.case_id)) for some in of.values())
 
 
 def wilson(k: int, n: int) -> tuple[float, float]:
@@ -147,7 +222,7 @@ def _range(verdicts: Sequence[str]) -> dict[str, int]:
 
 def _next(cases: Sequence[Case], states: Sequence[State]) -> str | None:
     """The first case without an answer that counts; the skipped ones come last."""
-    for wanted in (("open", "changed"), ("skipped",)):
+    for wanted in (("open", "changed", "other_models"), ("skipped",)):
         for case, state in zip(cases, states, strict=True):
             if state in wanted:
                 return case.case_id
@@ -159,7 +234,7 @@ def summarise(found: CaseList, answers: Mapping[str, Answer], order: str = "rand
 
     ``of`` cases in the list, ``judged`` of them with an answer that counts; ``goal`` the end of the block in progress and ``in_block`` the judged cases up to there;
     ``block_end`` the block is complete. ``new_before``, ``changed_before``, ``skipped_before``: cases before the last judged one that still need an answer.
-    ``range`` or ``no_range``: block_open | too_few | no_cases | largest_first."""
+    ``range`` or ``no_range``: block_open | too_few | no_cases | largest_first. For cases of several models also ``other_models``: judged about other models, open here."""
     cases = found.cases(order)
     states = [state_of(c, answers.get(c.case_id)) for c in cases]
     of, judged = len(cases), states.count("counts")
@@ -167,6 +242,8 @@ def summarise(found: CaseList, answers: Mapping[str, Answer], order: str = "rand
     wrong = {c.case_id for c in (*found.draw, *found.largest) if (a := answers.get(c.case_id)) is not None and a.verdict == "label_wrong" and state_of(c, a) == "counts"}
     out: dict[str, Any] = {"order": order, "of": of, "judged": judged, **{f"{name}_before": states[:last].count(s) for name, s in (("new", "open"), ("changed", "changed"), ("skipped", "skipped"))},
                            "found_wrong": len(wrong), "range": None}
+    if any(c.models for c in cases):
+        out["other_models"] = states.count("other_models")          # judged when other models were asked: the rate belongs to one set of models
     if order != "random":
         return {**out, "goal": of, "in_block": judged, "block_end": 0 < of == judged, "next_case_id": _next(cases, states), "no_range": "largest_first"}
     whole = next((i for i, s in enumerate(states) if s != "counts"), of)          # the first cases without a gap

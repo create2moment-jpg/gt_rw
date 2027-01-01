@@ -19,6 +19,7 @@ from . import query_files as FILES
 from . import results as R
 from . import sets as SETS
 from .catalog import default_version, set_stamp
+from .metrics_missing import MissingLabels
 from .metrics_run import AnswerCache, Busy, Cancelled, Runner, parse_match
 from .metrics_text import MAX_TEXT, condition_parts, is_select
 from .settings import value
@@ -163,6 +164,7 @@ class Metrics:
         self._runner = Runner()
         self._cache = AnswerCache()
         self.match = MatchJob()
+        self.missing_labels = MissingLabels(root, self._runner, self._cache)
 
     # ------------------------------------------------------------------------------------------------ what there is
     def overview(self) -> dict[str, Any]:

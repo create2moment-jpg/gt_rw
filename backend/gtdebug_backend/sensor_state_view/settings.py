@@ -60,6 +60,11 @@ SETTINGS: list[dict] = [
      "label": "Time limit of the metrics",
      "description": "How long one calculation in Query & Cohorts (sensor state) may take before it is stopped.",
      "group": _G, "owner": OWNER, "locked": True, "apply": "live"},
+    {"key": "sensor_state.missing_labels_timeout_s", "type": "int", "default": 900, "min": 30, "max": 7200, "unit": "s",
+     "label": "Time limit of the search for missing labels",
+     "description": "How long the search for objects that several models see and nobody labelled (GT quality) may take before it is stopped. It reads every model "
+                    "result it compares, one after the other.",
+     "group": _G, "owner": OWNER, "locked": True, "apply": "live"},
     {"key": "sensor_state.match_timeout_min", "type": "int", "default": 120, "min": 1, "max": 1440, "unit": "min",
      "label": "Time limit of matching",
      "description": "How long \"match again\" in Query & Cohorts (sensor state) may take before it is stopped.",
