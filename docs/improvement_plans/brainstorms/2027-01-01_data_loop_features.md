@@ -20,7 +20,7 @@
 **Rule for all:** test sequences may be looked at and corrected, but never decide what is trained on, nor a limit.
 
 ## Decided
-Nothing yet. Waiting for the owner.
+2027-01-01, owner: "Please proceed with your most valuable suggestions". Order: **1 review queue** (plan, review of the plan, build; starts after `split_quality` is pushed), then **2 probably missing labels** as its second source, then **3 compare two dataset versions**. Each ends usable before the next begins.
 
 ## Rejected, and why
 7 and 8, see the table.
