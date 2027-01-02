@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "kind", "runs", "label_kind", "label_kinds", "where", "split", "at", "ground", "scenario", "false_boxes", "whole", "bands", "late", "messages", "cases"],
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "range": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "95 %, from drawing recordings; null: too few. Not corrected for the number of models or cells"},
+    "number": {"type": "object", "required": ["value", "n", "interval", "over"], "properties": {
+      "value": {"type": ["number", "null"], "description": "null: nothing to measure, or over"},
+      "n": {"$ref": "#/$defs/count", "description": "what it is a share or a median of: labels, episodes, missed frames or frames"},
+      "interval": {"$ref": "#/$defs/range"}, "diff": {"type": ["number", "null"], "description": "minus the first model; not there for the first model"}, "diff_interval": {"$ref": "#/$defs/range"},
+      "over": {"type": "boolean", "description": "the median lies beyond 4 m, so there is no value; an end of an interval at 4 m means 4 m or more"}}},
+    "part": {"type": "object", "required": ["from", "to", "labels", "recordings", "episodes", "few", "models"], "properties": {
+      "from": {"type": ["number", "null"], "description": "null: open"}, "to": {"type": ["number", "null"], "description": "not included; null: open"},
+      "labels": {"$ref": "#/$defs/count"}, "recordings": {"$ref": "#/$defs/count"}, "episodes": {"$ref": "#/$defs/count", "description": "without the short ones; the band is that of their median value"},
+      "few": {"type": "boolean", "description": "below 20 recordings or 50 labels: values without intervals"},
+      "models": {"type": "array", "items": {"type": "object", "required": ["run", "measures"], "properties": {"run": {"$ref": "#/$defs/count"}, "measures": {"type": "object",
+        "required": ["found", "wrong_class", "not_seen", "every_frame", "with_holes", "never", "long_hole", "misses_after_first", "not_again", "box_below_limit", "delay_s", "position_m", "along_m", "across_m", "spread_m",
+                     "speed_m_s", "speed_bias_m_s", "speed_across_m_s", "heading_deg", "turned_around", "behind_turn_deg"],
+        "properties": {
+          "found": {"$ref": "#/$defs/number", "description": "share of the labels with a box of their class within 2 m"},
+          "wrong_class": {"$ref": "#/$defs/number", "description": "share with a box within 2 m, but only of another class"},
+          "not_seen": {"$ref": "#/$defs/number", "description": "share without a box of their class within 4 m or of any class within 2 m"},
+          "every_frame": {"$ref": "#/$defs/number", "description": "share of the episodes seen in every judged frame"}, "with_holes": {"$ref": "#/$defs/number", "description": "seen, with misses"}, "never": {"$ref": "#/$defs/number"},
+          "long_hole": {"$ref": "#/$defs/number", "description": "share of the episodes with 2 or more misses in a row behind the first find"},
+          "misses_after_first": {"$ref": "#/$defs/number", "description": "per 100 judged frames behind the first find"},
+          "not_again": {"$ref": "#/$defs/number", "description": "share of the episodes that end with 2 or more misses behind a find"},
+          "box_below_limit": {"$ref": "#/$defs/number", "description": "share of the misses behind the first find with a box under the score limit"},
+          "delay_s": {"$ref": "#/$defs/number", "description": "median time to the first find, of the episodes that were found"},
+          "position_m": {"$ref": "#/$defs/number", "description": "median distance over all labels; one that is not seen counts as over 4 m"},
+          "along_m": {"$ref": "#/$defs/number", "description": "signed median along the travel, from 1 m/s; positive: the box is ahead"}, "across_m": {"$ref": "#/$defs/number", "description": "positive: left of the travel"},
+          "spread_m": {"$ref": "#/$defs/number", "description": "median distance from that offset"},
+          "speed_m_s": {"$ref": "#/$defs/number", "description": "median size of the difference of the speed vectors"}, "speed_bias_m_s": {"$ref": "#/$defs/number", "description": "signed median along the travel; positive: too fast"},
+          "speed_across_m_s": {"$ref": "#/$defs/number", "description": "signed median across the travel; positive: to the left"},
+          "heading_deg": {"$ref": "#/$defs/number", "description": "median error modulo half a turn"}, "turned_around": {"$ref": "#/$defs/number", "description": "share of the boxes more than 90 deg off"},
+          "behind_turn_deg": {"$ref": "#/$defs/number", "description": "median error with the side of the turn against our car, from 3 deg/s; negative: behind the turn"}}}}}}}},
+    "slope": {"type": "object", "required": ["ms", "interval", "recordings", "turning_recordings"], "properties": {
+      "ms": {"type": ["number", "null"], "description": "positive: the box is late; null: fewer than 20 recordings that can show it"}, "interval": {"$ref": "#/$defs/range"}, "recordings": {"$ref": "#/$defs/count"},
+      "turning_recordings": {"$ref": "#/$defs/count", "description": "recordings that can show it. turn: with at least 6 deg/s against our car; motion: with an object that moves"}}},
+    "point": {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 4, "maxItems": 4, "description": "s, m, m, deg (counter-clockwise from +x), from the first label of the episode, whose heading is 90 deg; only the heading may be null (not known)"}
+  },
+  "properties": {
+    "schema_version": {"const": "1"}, "kind": {"const": "scenarios"},
+    "runs": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "object", "required": ["index", "run_name", "run_id", "match_set_id", "dataset_version", "score_limit", "link_offset_ms"], "properties": {
+      "index": {"$ref": "#/$defs/count"}, "run_name": {"type": ["string", "null"]}, "run_id": {"type": "string"}, "match_set_id": {"type": "string"}, "dataset_version": {"type": "string"},
+      "score_limit": {"type": "object", "required": ["default", "by_class"], "properties": {"default": {"type": "number"}, "by_class": {"type": "object"}}},
+      "link_offset_ms": {"type": ["number", "null"], "description": "median of frame time minus prediction time; taken off in `late` only"}}}},
+    "label_kind": {"type": ["string", "null"], "description": "null: not known or mixed"}, "label_kinds": {"type": "array", "items": {"type": ["string", "null"]}, "description": "the kinds that could be asked for, most labels first"},
+    "where": {"type": "array", "items": {"type": "string"}},
+    "split": {"type": "object", "required": ["name", "unit", "edges"], "properties": {"name": {"enum": ["none", "distance", "target_speed", "closing_speed", "target_turn", "our_turn", "our_speed"]},
+      "unit": {"type": "string"}, "edges": {"type": "array", "items": {"type": ["number", "null"]}, "description": "null at an end: open"}}},
+    "at": {"enum": ["own", "equal"]},
+    "ground": {"type": "object", "required": ["recordings", "frames", "labels"], "description": "what counts for every model, whatever the condition"},
+    "scenario": {"type": "object", "required": ["recordings", "labels", "tracks", "episodes", "short_episodes", "split_unknown"], "description": "episodes: with the short ones"},
+    "false_boxes": {"type": "array", "items": {"type": "object", "required": ["run", "per_100_frames", "staying_per_100_frames", "staying_length_s", "staying_shared", "scenario_per_100_frames"], "properties": {
+      "run": {"$ref": "#/$defs/count"}, "per_100_frames": {"$ref": "#/$defs/number", "description": "of the whole ground"},
+      "staying_per_100_frames": {"$ref": "#/$defs/number", "description": "chains over at least 3 labelled frames in a row, counted as chains"}, "staying_length_s": {"type": ["number", "null"], "minimum": 0, "description": "median"},
+      "staying_shared": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "share of these chains another chosen model has too: look at the labels there; null: one model, or no chain"},
+      "scenario_per_100_frames": {"type": ["object", "null"], "required": ["value", "n", "interval", "over"], "description": "in the frames of a condition on our car or the scene alone; else null"}}}},
+    "whole": {"$ref": "#/$defs/part"}, "bands": {"type": "array", "items": {"$ref": "#/$defs/part"}},
+    "late": {"type": "array", "items": {"type": "object", "required": ["run", "turn", "motion"], "properties": {"run": {"$ref": "#/$defs/count"}, "turn": {"$ref": "#/$defs/slope"}, "motion": {"$ref": "#/$defs/slope"}}}},
+    "messages": {"type": "array", "items": {"type": "object", "required": ["level", "text"], "properties": {"level": {"enum": ["note", "warning"]}, "text": {"type": "string"}}}},
+    "cases": {"type": ["object", "null"], "required": ["run", "band", "episodes"], "properties": {"run": {"$ref": "#/$defs/count"}, "band": {"type": ["integer", "null"], "minimum": 0},
+      "episodes": {"type": "array", "maxItems": 20, "items": {"type": "object", "required": ["recording_key", "track_key", "object_key", "class", "frame_index", "missed", "judged", "longest_hole", "position_m", "path"], "properties": {
+        "recording_key": {"type": "string"}, "track_key": {"type": "string"}, "object_key": {"type": "string"}, "class": {"type": ["string", "null"]},
+        "frame_index": {"$ref": "#/$defs/count", "description": "where the longest hole starts, else the largest error"}, "missed": {"$ref": "#/$defs/count"}, "judged": {"$ref": "#/$defs/count"},
+        "longest_hole": {"$ref": "#/$defs/count", "description": "also one before the first find"}, "position_m": {"type": ["number", "null"], "description": "median; null: over 4 m"},
+        "path": {"type": "object", "required": ["label", "models"], "description": "empty when the place of our car is not known", "properties": {"label": {"type": "array", "items": {"$ref": "#/$defs/point"}},
+          "models": {"type": "array", "items": {"type": "object", "required": ["run", "points"], "properties": {"run": {"$ref": "#/$defs/count"},
+            "points": {"type": "array", "description": "as many as `label`, the same frames; null: not seen", "items": {"type": ["array", "null"], "items": {"type": ["number", "null"]}, "minItems": 4, "maxItems": 4}}}}}}}}}}}}
+  }
+}

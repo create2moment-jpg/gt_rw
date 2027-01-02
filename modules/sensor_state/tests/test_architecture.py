@@ -113,7 +113,7 @@ def test_tests_import_only_allowed_libraries():
     for path in (ROOT / "tests").glob("*.py"):
         for name, line in _imports(path):
             top = name.split(".")[0]
-            assert top in STDLIB | ALLOWED_THIRD_PARTY | {"sensor_state", "pytest", "helpers", "contract_check", "fact_sources", "matcher_contract", "run_sources", "metrics_fixtures", "pool_targets", "crash_plugin", "question_scenes", "trial_fixtures", "weak_fixtures", "why_fixtures", "sensor_mask", "test_sensor_parts"}, f"{path.name}:{line} {name}"
+            assert top in STDLIB | ALLOWED_THIRD_PARTY | {"sensor_state", "pytest", "helpers", "contract_check", "fact_sources", "matcher_contract", "run_sources", "metrics_fixtures", "pool_targets", "crash_plugin", "question_scenes", "scenario_fixtures", "trial_fixtures", "weak_fixtures", "why_fixtures", "sensor_mask", "test_sensor_parts"}, f"{path.name}:{line} {name}"
 
 
 def test_layers_depend_in_one_direction():

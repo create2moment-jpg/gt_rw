@@ -73,7 +73,7 @@ from sensor_state.store.versions import changes, list_versions, render_versions
 from sensor_state.store.versions import use as use_version
 
 Progress = Callable[[dict[str, Any]], None]
-COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "gt-quality", "label", "link", "list", "match", "metrics", "missing-labels", "report", "schema", "sets", "take-run",
+COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "gt-quality", "label", "link", "list", "match", "metrics", "missing-labels", "report", "scenarios", "schema", "sets", "take-run",
             "trial", "turning", "validate", "versions", "views", "weakspots", "why")
 
 
@@ -1133,6 +1133,18 @@ def turning(*, store: str, run: str | None = None, label_kind: str | None = None
     from sensor_state.metrics import turning as check
 
     return Result("turning", 0, check.compute(_at(store, base), run=run, label_kind=label_kind), [])
+
+
+@_guard("scenarios")
+def scenarios(*, store: str, runs: Sequence[str] = (), where: Sequence[str] = (), split: str = "none", edges: str | None = None, label_kind: str | None = None, at: str = "own",
+              case_run: int | None = None, case_band: int | None = None, base: str | None = None) -> Result:
+    """How well do one to four runs follow the objects of one driving situation: found, without holes, place, motion, heading and the false boxes that stay
+    (:func:`sensor_state.metrics.scenarios.compute`, schema ``scenarios``). ``edges``: ``0,5,10`` in the unit of the split."""
+    from sensor_state.metrics import scenarios as check
+
+    result = check.compute(_at(store, base), runs=runs, where=where, split=split, edges=None if edges is None else check.parse_edges(edges), label_kind=label_kind, at=at,
+                           case_run=case_run, case_band=case_band)
+    return Result("scenarios", 0, result, [])
 
 
 @_guard("budget")

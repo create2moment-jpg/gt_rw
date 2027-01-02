@@ -55,6 +55,7 @@ Arrows mean "knows about". They only point down: the core knows nobody, and plug
 | `store/` | write and read tables safely | know what the columns mean |
 | `sets/` | which sensors count when asking (one place makes the SQL) | change stored facts |
 | `metrics/` | numbers, weak spots and causes of a run | write into the store |
+| `metrics/trajectory.py`, `metrics/scenarios.py` | one object over time: the arithmetic on plain arrays; and what reads the store for it | SQL or the store in the first one |
 | `report/` | one page about a run from those numbers (`collect` the data, `render` the HTML) | calculate a number of its own; be imported by anything but `app.py` |
 | `config/` | load, merge and check settings | contain paths of a machine |
 | `app.py` | the only place that connects everything | contain calculations |

@@ -257,6 +257,19 @@ def parser() -> argparse.ArgumentParser:
     tu.add_argument("--run", metavar="NAME_OR_ID", help="run name, id or start of an id (default: the newest matched run)")
     tu.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
 
+    sc = sub.add_parser("scenarios", help="how well do one to four runs follow the objects of one driving situation: found, holes, place, motion, heading, and false boxes that stay")
+    _common(sc)
+    sc.add_argument("--store", required=True)
+    _base_arg(sc)
+    sc.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id; up to four, each compared with the first (default: the newest matched run)")
+    sc.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition on the labels, as in `metrics`, e.g. \"direction = 'oncoming'\"; repeatable, joined with AND")
+    sc.add_argument("--split", default="none", choices=("none", "distance", "target_speed", "closing_speed", "target_turn", "our_turn", "our_speed"), help="what the bands are made of (default: no bands)")
+    sc.add_argument("--edges", metavar="0,5,10", help="the edges of the bands, in m, m/s or deg/s; inf = open. With a negative first number write --edges=-5,0,5")
+    sc.add_argument("--label-kind", dest="label_kind", help="manual or auto (default: the kind with most labels)")
+    sc.add_argument("--at", default="own", choices=("own", "equal"), help="own: the score limit of each run; equal: the limit at which each run has as many false boxes as the first")
+    sc.add_argument("--case-run", dest="case_run", type=int, metavar="N", help="also list the worst episodes of this run, counted from 0")
+    sc.add_argument("--case-band", dest="case_band", type=int, metavar="N", help="only those of this band, counted from 0")
+
     ac = sub.add_parser("ap-check", help="AP per class and distance as the model's own project counts it and as this tool counts it, to check them against each other")
     _common(ac)
     ac.add_argument("--store", required=True)
@@ -473,6 +486,8 @@ def _dispatch(a: argparse.Namespace) -> Result:
         return app.missing_labels(store=a.store, models=a.models, **base)
     if a.command == "turning":
         return app.turning(store=a.store, run=a.run, label_kind=a.label_kind, **base)
+    if a.command == "scenarios":
+        return app.scenarios(store=a.store, runs=a.runs, where=a.where, split=a.split, edges=a.edges, label_kind=a.label_kind, at=a.at, case_run=a.case_run, case_band=a.case_band, **base)
     if a.command == "ap-check":
         return app.ap_check(store=a.store, run=a.run, areas=a.areas, usual_score=a.usual_score, workers=a.workers, **base)
     if a.command == "budget":
@@ -583,6 +598,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(render(res.result))
     elif res.command == "turning" and res.result.get("kind") == "turning":
         from sensor_state.metrics.turning import render
+
+        print(render(res.result))
+    elif res.command == "scenarios" and res.result.get("kind") == "scenarios":
+        from sensor_state.metrics.scenarios import render
 
         print(render(res.result))
     elif res.command == "budget" and res.result.get("kind") == "budget":

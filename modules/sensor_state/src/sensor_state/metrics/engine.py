@@ -472,6 +472,15 @@ def _run_messages(r: Run, several: bool, messages: list[dict[str, str]]) -> None
         _msg(messages, "note", n_)
 
 
+def same_version(opened: Sequence[Run]) -> None:
+    """Runs matched to different dataset versions are refused: their labels are not the same."""
+    many = len(opened) > 2
+    if len({r.dataset_version for r in opened}) > 1:
+        which = f" ({', '.join(f'{run_letter(i)} {r.dataset_version[:12]}' for i, r in enumerate(opened))})" if many else ""
+        raise UsageError(f"the {'two ' if not many else ''}runs were matched to different dataset versions{which}; only runs of the same dataset version can be compared"
+                         f"; {'those' if many else 'the one'} matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
+
+
 def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequence[str] = (), files: Sequence[str | Path] = (),
             filters_dirs: Sequence[str | Path] = (), runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0,
             any_class: bool = False, by: str | None = None, relax: bool = False, list_kind: str | None = None, list_limit: int = 200,
@@ -514,10 +523,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
     opened = list(opened) if opened is not None else open_runs(store, [resolve_match_set(store, r) for r in runs or [None]], sensor_set)
     if _watch is not None:
         _watch.extend(opened)
-    if len({r.dataset_version for r in opened}) > 1:
-        which = f" ({', '.join(f'{run_letter(i)} {r.dataset_version[:12]}' for i, r in enumerate(opened))})" if many else ""
-        raise UsageError(f"the {'two ' if not many else ''}runs were matched to different dataset versions{which}; only runs of the same dataset version can be compared"
-                         f"; {'those' if many else 'the one'} matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
+    same_version(opened)
     picked = pick_set(opened, sensor_set)
     args: dict[str, Any] = {"score": score, "distance": float(distance), "any_class": any_class, "by": by or "", "bands": tuple(bands),
                             "draws": draws, "seed": seed, "detail": detail, "with_ap": with_ap, "group_intervals": detail if group_intervals is None else group_intervals}
