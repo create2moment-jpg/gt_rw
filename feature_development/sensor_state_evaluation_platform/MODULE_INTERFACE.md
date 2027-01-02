@@ -505,6 +505,7 @@ All commands: `--json` prints exactly one JSON object to standard output; messag
 - `ask --store S --question q1|q2|q3|q7 [--match-set ID [--match-set ID]] [--rule ID] [--operating-point release|equal_false_alarms] [--bands 0,20,40,60,80,inf] [--draws N] [--seed N] [--save]` answers from a match set (two = paired comparison). Contract 1.2.
 
 - Contract 1.10, `budget --store S [--base B] [--run R] [NAME ...] [--where TEXT] [--file F] [--filters DIR] [--distance M] [--score S] [--any-class] [--label-kind K] [--sensor-set X]` (DR-46): what one perfect repair of one run would gain; read only. Result: 9a.7. Exit 2: two runs, a score below the stored ones, no rule with this distance, a selection on facts only labels have. Exit 1 `BUDGET_MISMATCH`: its counts are not those of `metrics`; `result.differs` names the places, there is no table.
+- Contract 1.19, `scenarios --store S [--base B] [--run R]... (up to 4) [--where TEXT]... [--split NAME] [--edges LIST] [--label-kind K] [--at own|equal] [--case-run N [--case-band N]]` (DR-54): how well each run follows the objects of one situation; read only. Result: 9a.8. Exit 2: a run without the rules for 2 m, 4 m and any class (the text has the `match` command), different dataset versions, a condition that is not one.
 - `metrics`, `trial`: see 9a.
 - `--sensor-set NAME|own|as-built` on `metrics`, `ask`, `why`, `budget` (1.10), `weakspots`, `export`, `views` (with `--run`, `--recording`): which cameras, radars and lidar count; every answer has the result field `sensor_set`. Fields, errors and the statements for the facts card: `docs/architecture/SENSOR_SETS.md`, "Contract of the mask" (DR-36). Contract 1.4.
 
@@ -600,6 +601,20 @@ A box without path facts stays in `box_v` with unknown values (it is never dropp
 | `settings`, `selection`, `runs`, `sensor_set`, `messages` | as in `metrics` (`settings` = `operating_point`, `label_kind` and the fixed limits) |
 
 Repairs: `place`, `class` (not with `--any-class`), `score`, `duplicate`, `nothing_near`, `never_found`, `no_support`, `ignore`, `all` (together), `rest`, and `rest` split into `rest_other_class`, `rest_outside`, `rest_beside_found`, `rest_beside_missed`, `rest_no_place` (counts only). `place` needs a match distance below 4 m. Never add gains up.
+
+### 9a.8 Result of `scenarios` (schema `scenarios.schema.json`, `schema_version` "1")
+
+| Key | Content |
+|---|---|
+| `ground`, `scenario` | what counts for every run whatever the condition; what of it fulfils the condition. `episodes` holds the `short_episodes` (fewer than 3 judged frames) too |
+| `false_boxes[]` | per run, per 100 frames of the ground: all, and those that stay (`staying_per_100_frames`, chains over 3 or more labelled frames), their median length, the share another run has too, and all in the frames of a condition on our car or the scene alone |
+| `whole`, `bands[]` | `from`, `to` (null: open), `labels`, `recordings`, `episodes`, `few`, and per run `measures`. Labels go by their own value, episodes by their median value |
+| a measure | `value`, `n` (what it is a share or a median of), `interval` (95 %), `over` (the median is beyond 4 m, `value` is null), and from the second run on `diff` and `diff_interval` against the first |
+| `late[]` | per run `turn` and `motion`: `ms` (positive: late), `interval`, `recordings`, `turning_recordings` (those that can show it; 20 are needed) |
+| `cases` | with `--case-run`: up to 20 episodes, two per recording, worst first. `path`: s, m, m, deg from the first label, whose heading is 90 deg (up); no real place. Point n is the same frame in the label and in every model (frames without our own place are left out of all); null: not seen; the heading alone may be null |
+
+Shares are 0 to 1, `misses_after_first` is per 100 frames. What every measure means stands in the schema. Code: `metrics/trajectory.py` (arithmetic), `metrics/scenarios.py`.
+
 
 ## 10. Hosts
 
