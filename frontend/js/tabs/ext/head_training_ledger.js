@@ -5,6 +5,7 @@ import { card, empty, simpleTable, toast } from '../../components/ui.js';
 import * as L from './head_training_ledger_logic.js';
 
 export const LEDGER_CSS = `
+.ht-start { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--text-dim); } .ht-start > div { display: flex; flex-wrap: wrap; gap: 2px 18px; } .ht-start b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .ht { overflow-y: auto; } .ht > * { flex-shrink: 0; }
 .ht-nav { position: sticky; top: -12px; z-index: 3; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; background: var(--bg); border-bottom: 1px solid var(--border); }
 .ht-sec { display: flex; flex-direction: column; gap: 12px; min-width: 0; scroll-margin-top: 52px; }
@@ -36,6 +37,12 @@ export function startCheck(a) {
   if (!a.ledger) return card('Start check', empty('No ledger for this training', a.why));
   return card('Start check', h('ul', { class: 'ht-checks' }, L.checkRows(a).map((c) => h('li', { class: c.level }, h('b', null, MARK[c.level]),
     h('span', null, c.text, c.level === 'fine' || c.level === 'info' || !c.fix ? null : h('small', null, c.fix))))));
+}
+
+/** The line at the top: how each training was started. @param {Array<[string, L.Answer]>} trainings name and answer */
+export function startLine(trainings) {
+  const lines = trainings.flatMap(([name, a]) => { const f = L.startFacts(a); return f ? [h('div', null, h('b', null, name), ...f.map(([what, value]) => h('span', null, `${what}: `, h('b', null, value))))] : []; });
+  return lines.length ? h('div', { class: 'ht-start', 'aria-label': 'How the training was started' }, lines) : null;
 }
 
 /** "What did it see?": facts, kinds of label and pictures. @param {L.Answer} a @param {(pictures: any[]) => HTMLElement} grid */

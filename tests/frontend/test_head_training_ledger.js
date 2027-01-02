@@ -45,6 +45,18 @@ export async function register(base) {
       expect(L.learnSentence(answer({ learn: { x: [], compare: ['A against B.'], kinds: {} } }))).toBe('A against B.');
       expect(L.learnSentence(answer({ learn: { x: [], compare: [], kinds: { auto: kind() } } }))).toContain('Only automatic labels seen');
     });
+    it('the line at the top has both seeds, and says when one was not recorded', async () => {
+      const facts = (/** @type {any} */ settings) => Object.fromEntries(L.startFacts(answer({}, settings)) || []);
+      expect(facts({ seed: 0, data_seed: 7 }).Seed).toBe('0');
+      expect(facts({ seed: 0, data_seed: 7 })['Seed of the data order']).toBe('7');
+      expect(facts({ seed: 1 })['Seed of the data order']).toBe('not recorded');
+      expect(L.startFacts(none)).toBe(null);
+      const { startLine } = await import(base + 'js/tabs/ext/head_training_ledger.js');
+      const line = startLine([['a', answer({}, { data_seed: 7 })], ['old', none]]);
+      expect(line.textContent).toContain('Seed of the data order: 7');
+      expect(line.children.length).toBe(1);
+      expect(startLine([['old', none]])).toBe(null);
+    });
     it('names what differs between two trainings and that one pair proves nothing', () => {
       const a = answer({}, { seed: 1, frozen: ['b', 'a'] }), b = answer({}, { seed: 2, frozen: ['a', 'b'], validation: true });
       expect(L.differences(a, b)).toEqual([['Seed', '1', '2'], ['Validation', 'not recorded', 'on']]);

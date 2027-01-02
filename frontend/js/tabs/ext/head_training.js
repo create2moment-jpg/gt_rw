@@ -12,7 +12,7 @@ import { openCommand } from './open_command.js';
 import { createStepChart } from './training_chart.js';
 import { colorAt } from './training_logic.js';
 import { pictures, overlay, signs } from './head_training_logic.js';
-import { LEDGER_CSS, startCheck, seenBody, learnBody, differenceBody } from './head_training_ledger.js';
+import { LEDGER_CSS, startLine, startCheck, seenBody, learnBody, differenceBody } from './head_training_ledger.js';
 import { trustSentence, seenSentence, learnSentence, headSentence, differenceSentence } from './head_training_ledger_logic.js';
 import { SLICES_CSS, slicesCard, seenExtras, timeExamples, pairBody } from './head_training_slices.js';
 import { pairSentence } from './head_training_slices_logic.js';
@@ -161,6 +161,7 @@ export function mount(root, ctx) {
             ...(m.groups || []).slice(0, 4).map((/** @type {any} */ g) => `Learning rate now ${Number(g.lr).toExponential(2)}, weight decay ${g.weight_decay}.`),
             ...(t.checkpoints.length ? [`Checkpoints: ${t.checkpoints.join(', ')}.`] : [])].map((s) => h('li', null, s))))));
     return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
+      startLine([[t.id, led], ...(other ? [/** @type {[string, any]} */ ([other.id, led2])] : [])]),
       h('nav', { class: 'ht-nav', 'aria-label': 'Sections of this page' }, SECTIONS.map((name, i) => h('button', { class: 'btn btn-sm', type: 'button', onclick: () => jump(`s${i + 1}`) }, `${i + 1} ${name}`))),
       section(1, trustSentence(found, led, m.looks || 0), [startCheck(led), timeExamples(ledger), signsCard]),
       section(2, { text: seenSentence(led) }, [...seenBody(led, grid), ...(full ? seenExtras(ledger) : [])]),

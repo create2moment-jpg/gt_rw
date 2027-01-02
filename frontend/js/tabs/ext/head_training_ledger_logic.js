@@ -78,7 +78,7 @@ export function headSentence(pictures, looks) {
 }
 
 const SETTINGS = /** @type {Record<string, string>} */ ({
-  seed: 'Seed', lr_now: 'Learning rate at start', lr_peak: 'Planned peak learning rate', warmup_steps: 'Warm-up steps', planned_steps: 'Planned steps',
+  seed: 'Seed', data_seed: 'Seed of the data order', lr_now: 'Learning rate at start', lr_peak: 'Planned peak learning rate', warmup_steps: 'Warm-up steps', planned_steps: 'Planned steps',
   epoch_steps: 'Steps per epoch', epoch_batches: 'Batches per epoch', batch: 'Batch size', workers: 'Data loading workers', precision: 'Precision', clip: 'Gradient clip value',
   nan_limit: 'Broken gradients tolerated per epoch', time_limit: 'Time limit set', weight_decay: 'Weight decay', checkpoint: 'Checkpoint', config: 'Config', validation: 'Validation', frozen: 'Parts not trained',
 });
@@ -90,6 +90,13 @@ function shown(v, key) {
   if (typeof v === 'boolean') return v ? 'on' : 'off';
   if (Array.isArray(v)) return v.length ? [...v].sort().join(', ') : 'none';
   return String(v);
+}
+
+/** What to know first about a training, for the line at the top; null without a ledger. @param {Answer} a @returns {string[][] | null} */
+export function startFacts(a) {
+  if (!a.ledger) return null;
+  const s = a.ledger.start.settings || {};
+  return ['seed', 'data_seed', 'batch', 'lr_peak'].map((k) => [SETTINGS[k], shown(s[k], k)]);
 }
 
 /** Recorded settings that differ between two trainings; null when one of them has no ledger. @param {Answer} a @param {Answer} b */
