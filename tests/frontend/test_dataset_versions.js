@@ -23,6 +23,14 @@ export async function register(base) {
       expect(L.olderText(V, 'o1')).toBe('its scores belong to older data: my_set version 1, built 2026-12-23, 1 sequence');
       expect(L.olderText(V, 'gone')).toBe('');                    // not known: nothing is claimed
     });
+    it('says when the scene facts in use are not the newest version', () => {
+      expect(L.inUseText(V, 'o1')).toBe('In use here: my_set version 1, built 2026-12-23, 1 sequence, not the newest.');
+      expect([L.inUseText(V, 'n1'), L.inUseText(V, 'gone'), L.inUseText(V, null), L.inUseText(null, 'o1')]).toEqual(['', '', '', '']);
+    });
+    it('keeps the order of the module: version 1 built last is still "before"', () => {
+      const late = { ...V[1], created_utc: '2026-12-30T10:00:00+00:00' };
+      expect(L.versionsLine([V[0], late])).toContain('Newest: my_set version 2, built 2026-12-24, 340 sequences. Before: my_set version 1, built 2026-12-30');
+    });
     it('another split or name is no older version; the split is shown when there are several', () => {
       const val = { ...V[0], id: 'x', ids: ['x'], split: 'val' };
       expect(L.versionsLine([val, V[1]])).toBe('');
@@ -37,14 +45,15 @@ export async function register(base) {
       matching_bytes: 0, distances: [], release_limit: null, release_limit_per_class: false, limits: {}, meta: {} };
     const cat = { version: 1, dataset_version: 'n2', words: 'none', recordings: [], models: [model],
       store: { name: 's', path: '/s', rehearsal: false, changed_utc: null, dataset_folder: true, bytes: { boxes: 1, matching: 0 }, facts: { id: 'n2', created_utc: null, dataset_name: 'd', recordings: 1, frames: 1, bytes: 1, complete: true } } };
-    /** @param {any[]} versions @param {(host: HTMLElement, urls: string[]) => Promise<void>} body */
-    async function withCard(versions, body) {
+    const WORDS = ['Sequences: 1 new.', 'Car: 2 moved'];
+    /** @param {any[]} versions @param {(host: HTMLElement, urls: string[]) => Promise<void>} body @param {{words?: string[], used?: string}} [o] */
+    async function withCard(versions, body, { words = WORDS, used = 'n2' } = {}) {
       const host = document.createElement('div');
       document.body.append(host);
       /** @type {string[]} */ const urls = [];
       const fetchImpl = /** @type {any} */ (async (/** @type {string} */ u) => {
         urls.push(u);
-        const doc = u.endsWith('/catalogue') ? cat : u.endsWith('/versions') ? { versions } : u.endsWith('/changes') ? { changes: { words: ['Sequences: 1 new.', 'Car: 2 moved'] } } : { state: 'idle' };
+        const doc = u.endsWith('/catalogue') ? { ...cat, dataset_version: used } : u.endsWith('/versions') ? { versions } : u.endsWith('/changes') ? { changes: { words } } : { state: 'idle' };
         return { ok: true, status: 200, statusText: '', text: async () => JSON.stringify(doc), json: async () => doc };
       });
       const ctx = /** @type {any} */ ({ client: { base: '' }, tabState: () => ({}), bus: { emit() {} }, navigate() {} });
@@ -65,9 +74,19 @@ export async function register(base) {
         expect(host.textContent).toContain('Car: 2 moved');
       });
     });
+    it('what was not compared stands on the page, and which version is in use', async () => {
+      const words = ['Sequences: 0 new, 0 gone, 1 changed, 0 the same, 3 with the same labels (sensor data not compared), 1 not compared.', 'Frames: 12 gone with 30 labels. Their labels are counted only here.',
+        '1 sequence not compared, other frame times: no frame has the same time in both versions.'];
+      await withCard(V, async (host) => {
+        expect(host.textContent).toContain('In use here: my_set version 1');
+        /** @type {HTMLButtonElement} */ ([...host.querySelectorAll('button')].find((b) => b.textContent === 'What changed')).click();
+        await until(() => (host.textContent || '').includes('other frame times'));
+        expect([...host.querySelectorAll('[role=status] > div')].map((d) => d.textContent)).toEqual(words);
+      }, { words, used: 'o1' });
+    });
     it('a store with one version shows nothing of it', async () => {
       await withCard([], async (host) => {
-        expect(/Versions of the data|What changed|older data/.test(host.textContent || '')).toBe(false);
+        expect(/Versions of the data|What changed|older data|In use here/.test(host.textContent || '')).toBe(false);
       });
     });
   });

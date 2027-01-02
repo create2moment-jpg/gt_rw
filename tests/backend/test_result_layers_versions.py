@@ -17,6 +17,7 @@ from gtdebug_backend.api.errors import StoreError
 from gtdebug_backend.ext import result_layers as EXT
 from gtdebug_backend.result_layers import catalogue as CAT
 from gtdebug_backend.result_layers import versions as V
+from gtdebug_backend.sensor_state_view import linked as LK
 
 pytest.importorskip("duckdb")
 pytest.importorskip("pyarrow")
@@ -63,6 +64,33 @@ def test_versions_changes_and_the_version_of_a_result(tmp_path, monkeypatch):
     cli("match", "--store", str(root))
     (model,) = CAT.build(root)[0]["models"]
     assert model["state"] == "ready" and model["matched_version"] == new
+
+
+def test_a_results_folder_shows_the_versions_of_its_base_store(tmp_path, monkeypatch):
+    base, folder = tmp_path / "base", tmp_path / "model"
+    view: Any = SimpleNamespace(store_root=lambda: folder)
+    monkeypatch.setattr(LK, "value", lambda key: str(base) if key == "sensor_state.store_folder" else None)
+    limits: list[float] = []
+    run = V._runner.run
+    monkeypatch.setattr(V, "value", lambda key: {"sensor_state.metrics_timeout_s": 77}[key])
+    monkeypatch.setattr(V._runner, "run", lambda client, argv, timeout: limits.append(timeout) or run(client, argv, 120.0))
+
+    def build(data: str) -> str:
+        ident = cli("build", "--reader", "synthetic", "--out", str(base), "--set", 'build.facts=["object_motion"]', "--data", data)["dataset_version"]
+        p = base / "datasets" / ident / "manifest.json"
+        p.write_text(json.dumps({**json.loads(p.read_text(encoding="utf-8")), "dataset_name": "d"}), encoding="utf-8")
+        return ident
+
+    old = build("scale:2:3:5")
+    cli("link", "--store", str(folder), "--base", str(base))
+    assert V.versions(view) == {"versions": []} and limits == []                        # the base has one: no process
+    new = build("scale:3:3:6")                                                          # only the base changes, not the results folder
+    assert [r["id"] for r in V.versions(view)["versions"]] == [new, old]
+    got = V.changes(view)["changes"]
+    assert (got["old"]["id"], got["new"]["id"]) == (old, new) and limits == [77.0, 77.0]    # the time limit of the settings
+    third = build("scale:4:3:6")
+    rows = V.versions(view)["versions"]                                                 # a kept answer does not outlive a new build in the base
+    assert [r["id"] for r in rows] == [third, old] and set(rows[0]["ids"]) == {third, new}
 
 
 def test_the_routes_are_behind_the_switch_and_read_only(monkeypatch):

@@ -58,7 +58,7 @@ SETTINGS: list[dict] = [
      "group": _G, "owner": OWNER, "locked": True, "apply": "live"},
     {"key": "sensor_state.metrics_timeout_s", "type": "int", "default": 120, "min": 5, "max": 3600, "unit": "s",
      "label": "Time limit of the metrics",
-     "description": "How long one calculation in Query & Cohorts (sensor state) may take before it is stopped.",
+     "description": "How long one calculation in Query & Cohorts (sensor state), or What changed in the Results store, may take before it is stopped.",
      "group": _G, "owner": OWNER, "locked": True, "apply": "live"},
     {"key": "sensor_state.missing_labels_timeout_s", "type": "int", "default": 900, "min": 30, "max": 7200, "unit": "s",
      "label": "Time limit of the search for missing labels",

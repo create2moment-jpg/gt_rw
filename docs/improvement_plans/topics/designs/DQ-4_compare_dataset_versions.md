@@ -1,6 +1,6 @@
 # DQ-4: compare two dataset versions
 
-Status: plan, not reviewed by a second model. **Decision: only step 1 (the four faults) is built now.** Steps 2 to 6 wait until there are judged cases and a corrected dataset version; before that nobody can use them. Review the plan again before step 2.
+Status: **step 1 is built (2027-01-02), not reviewed yet**: F1 to F4 were all real, each has a test that failed before (`modules/sensor_state/tests/test_dataset_versions.py`, `tests/backend/test_result_layers_versions.py`); decision DR-51, contract 1.16. Only synthetic data so far. The rest is a plan, not reviewed by a second model. Steps 2 to 6 wait until there are judged cases and a corrected dataset version; before that nobody can use them. Review the plan again before step 2.
 
 **[R]** = read in code, **[A]** = assumed, **[E]** = estimate. Nothing was run or changed.
 `SS/` = modules/sensor_state/src/sensor_state, `BE/` = backend/gtdebug_backend, `FE/` = frontend/js/tabs/ext, `LO/` = modules/sensor_state_loomy/src/sensor_state_loomy.
@@ -86,7 +86,7 @@ Status: plan, not reviewed by a second model. **Decision: only step 1 (the four 
 
 The wrapper stops after 120 s [R: BE/result_layers/versions.py:23]; use the setting `sensor_state.metrics_timeout_s` instead.
 
-**Interface (additive, contract 1.16; default output unchanged)**
+**Interface (additive, contract 1.17, because step 1 took 1.16 and already gives `changes.frames`; default output unchanged)**
 ```
 python -m sensor_state versions --store S --changes [OLD NEW] --detail [--labels asked.json] --json
 ```

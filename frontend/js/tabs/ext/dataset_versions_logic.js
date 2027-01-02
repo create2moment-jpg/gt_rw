@@ -1,6 +1,7 @@
 // @ts-check
 /** The dataset versions of a results store in words (card "Results store", GET /api/x/result_layers/versions). No page needed
- * (tests/frontend/test_dataset_versions.js). A version here is other DATA: builds with the same data count once. */
+ * (tests/frontend/test_dataset_versions.js). A version here is other DATA: builds with the same data count once. The module decides the order: by the
+ * number of the dataset, by build time where a number is missing. */
 
 /** @typedef {{id: string, ids: string[], dataset: string, number: number | null, split: string | null, created_utc: string | null, sequences: number, labels: number | null}} DataVersion  newest first */
 
@@ -19,6 +20,13 @@ export function versionsLine(list) {
   if (!list || !newest) return '';
   const all = list.filter((v) => related(v, newest));
   return `Versions of the data: ${all.length}. Newest: ${versionText(newest, list)}. Before: ${versionText(all[1], list)}.`;
+}
+
+/** Said when the scene facts in use are not those of the newest version: the last build is used, or the one a results folder belongs to. '' when they
+ * are, or when that is not known. @param {DataVersion[] | null} list @param {string | null | undefined} used */
+export function inUseText(list, used) {
+  const own = used && list ? list.find((v) => v.ids.includes(used)) : null;
+  return !list || !own || list.find((v) => related(v, own)) === own ? '' : `In use here: ${versionText(own, list)}, not the newest.`;
 }
 
 /** What a result says that was matched with other data than the newest of its dataset, else ''. @param {DataVersion[] | null} list @param {string | null | undefined} matched */

@@ -13,6 +13,12 @@ The card **Results store** shows the one folder with the scene facts, the boxes 
 
 **A new version of the dataset:** build the scene facts again with the new version number into the same store; only sequences that changed are computed (keep the old version of the dataset in its folder for that first build). When the store then holds versions with different data, one line says so, **What changed** tells the new, gone and changed sequences and the labels per class, and an import whose scores belong to older data says it. **Prepare** connects its boxes with the new labels; when sensor data changed too, the model has to run again. Two models are compared on one version only.
 
+How **What changed** counts:
+- **Which is older:** the number of the dataset decides; the build time only where a number is missing or the same. Version 13 built after 14 is still "before". The workbench itself keeps using the last complete build; when that is not the newest version, the card says *In use here: ..., not the newest*.
+- **Frames are counted apart:** labels of a frame that only one version has are no "new" or "gone" labels. A sequence whose frame times all differ is *not compared, other frame times*.
+- **Sensor data not compared:** when the labels come from another label processor, or the sensor facts were calculated in another way, a change of radar, camera or lidar data cannot be seen. Sequences with equal labels are then not called "the same".
+- The results folder of one model shows the versions of the store it belongs to. A comparison that takes longer than *Time limit of the metrics* (settings) is stopped and says so.
+
 The numbers come from the descriptions in the store (`GET /api/x/result_layers/catalogue`, one request). Only the size on disk and the line *Also here* (fast copy, export, night work folders beside the store, older versions and unused files) come from the scan, which gives the store a fifth of its time limit; a store inside `artifacts/` is not counted there a second time. Without a store, without scene facts or with the plug-in off, the card says what is missing and opens the place to fix it.
 
 ## What uses space

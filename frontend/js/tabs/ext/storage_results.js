@@ -24,7 +24,7 @@ import { TAKE_COMMAND, takeValues } from './take_run_logic.js';
 import { openCommand } from './open_command.js';
 import { runSet } from './sets_logic.js';
 import { setShown } from './shown_model.js';
-import { olderText, versionsLine } from './dataset_versions_logic.js';
+import { inUseText, olderText, versionsLine } from './dataset_versions_logic.js';
 
 /** @typedef {import('./result_layers_picker.js').Model} Model */
 /** @typedef {{path: string, bytes: number, objects: number, compact: number, export: number, nights: {count: number, bytes: number}, complete: boolean}} StoreScan */
@@ -157,7 +157,8 @@ export function mountResultsStore(host, o) {
 
   function versionsPart() {
     const line = versionsLine(versions);
-    return !line ? null : h('div', { class: 'sr-note' }, h('span', { class: 'sr-dim' }, line, ' '),
+    const used = inUseText(versions, cat && cat.dataset_version);
+    return !line ? null : h('div', { class: 'sr-note' }, h('span', { class: 'sr-dim' }, line, ' '), used ? h('div', null, used) : null,
       changed ? h('div', { role: 'status' }, changed.map((t) => h('div', null, t))) : button('What changed', () => { void showChanges(); }));
   }
 

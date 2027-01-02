@@ -1,7 +1,8 @@
 """The dataset versions of the store that differ in their data, and what changed between the two newest of them, for the card "Results store".
 
 The comparison is the command ``versions`` of the sensor_state module (its own process); here its answer is kept until the catalog folder
-changes. A store with one dataset version starts no process.
+changes. A store with one dataset version starts no process. For the results folder of one model these are the versions of its base store: the
+folder itself works on one of them only.
 
     versions(view) -> {"versions": [{"id", "ids", "dataset", "number", "split", "created_utc", "sequences", "labels"}, ...]}      newest first, [] for one
     changes(view)  -> {"changes": {..., "words": [text, ...]}}
@@ -15,21 +16,22 @@ from typing import Any
 from ..guard.singleflight import SingleFlight
 from ..resources.registry import MappingCache
 from ..sensor_state_view import metrics_cli as CLI
-from ..sensor_state_view.catalog import _stamp, check_layout, list_versions
-from ..sensor_state_view.linked import store_args
-from ..sensor_state_view.metrics_run import Runner
+from ..sensor_state_view.catalog import _stamp, changed_ns, check_layout, list_versions
+from ..sensor_state_view.linked import facts_root, store_args
+from ..sensor_state_view.metrics_run import WAIT_S, Runner
 from ..sensor_state_view.service import View
+from ..sensor_state_view.settings import value
 
-TIMEOUT_S = 120.0
+MAX_LIMIT_S = 3600.0                            # the largest value of the setting sensor_state.metrics_timeout_s
 _lock = threading.RLock()
 _cache: dict[tuple, dict[str, Any]] = {}
 _reg = MappingCache("result_layers.versions", _cache, max_items=4, lock=_lock)
-_flights = SingleFlight(timeout_s=2 * TIMEOUT_S)
+_flights = SingleFlight(timeout_s=MAX_LIMIT_S + WAIT_S)     # who waits for the same answer; the calculation itself ends at the limit of the settings
 _runner = Runner()
 
 
 def _ask(root: Path, *args: str) -> dict[str, Any]:
-    key = (str(root), _stamp(root), args)
+    key = (str(root), _stamp(root), changed_ns(facts_root(root)), args)
     with _lock:
         hit = _cache.get(key)
     _reg.touch(hit is not None)
@@ -37,7 +39,7 @@ def _ask(root: Path, *args: str) -> dict[str, Any]:
         return hit
 
     def make() -> dict[str, Any]:
-        got = _runner.run(" ".join(("versions", str(root), *args)), CLI.command(CLI.VERSIONS, *store_args(root), "--json", *args), TIMEOUT_S)
+        got = _runner.run(" ".join(("versions", str(root), *args)), CLI.command(CLI.VERSIONS, *store_args(root), "--json", *args), float(value("sensor_state.metrics_timeout_s")))
         with _lock:
             _cache[key] = got
         _reg.added(key)
@@ -49,7 +51,8 @@ def _ask(root: Path, *args: str) -> dict[str, Any]:
 def versions(view: View) -> dict[str, Any]:
     root = view.store_root()
     check_layout(root)
-    if len(list_versions(root)) < 2:
+    list_versions(root)                                                 # a results folder whose version is not in the base store is refused here, with the fix
+    if len(list_versions(facts_root(root))) < 2:
         return {"versions": []}
     rows = _ask(root)["versions"]
     return {"versions": rows if len(rows) > 1 else []}
