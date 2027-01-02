@@ -11,7 +11,7 @@ export const EMOJI = {
   // tabs
   scorecard: '🏁', debug_runs: '🐞', gt_quality: '🩺', performance: '⏱️', overview: '🗺️', detections: '📦', investigation: '🔍', queries: '❓', 'learned-vs-tracked': '🧩', microscope: '🔬',
   attention: '👀', featuremaps: '🌡️', tracking: '🛤️', compare: '⚖️', sessions: '💾', docs: '📖', player: '🌫️', cohorts: '🧮', scenarios: '🛣️', insights: '💡',
-  training: '📉', explain: '🎯', internals: '🔩', whatif: '🧪', recorder: '📼', trainprobe: '🎓', resources: '🗄️',
+  training: '📉', explain: '🎯', internals: '🔩', whatif: '🧪', recorder: '📼', trainprobe: '🎓', head_training: '🧠', resources: '🗄️',
   settings: '⚙️', solution: '🧰', diagnostics: '🩺', launcher: '🚀', aeb: '🛑', radar_attrs: '🛰️', negative_effects: '🧯', mf_bridge: '🧬', storage: '💽', refpoints: '📍',
   // actions
   inspect: '🔍', 'explain-fp': '🎯', 'what-if': '🧪', 'clear-cache': '🧹', pin: '📌', play: '⏯️', cameras: '📷',

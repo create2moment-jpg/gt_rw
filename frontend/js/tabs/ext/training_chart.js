@@ -199,7 +199,7 @@ export function createStepChart(parent, spec, o = {}) {
       legendEl.appendChild(h('button', {
         class: `legend-item tl-legend-item ${off ? 'off' : ''}`, title: off ? 'show' : 'hide',
         onclick: () => { if (hidden.has(s.name)) hidden.delete(s.name); else hidden.add(s.name); renderLegend(); draw(); },
-      }, h('span', { class: 'legend-swatch', style: `background:${s.color || colorAt(k)}` }), s.name));
+      }, h('span', { class: 'legend-swatch', style: `background:${s.dash ? `repeating-linear-gradient(90deg, ${s.color || colorAt(k)} 0 3px, transparent 3px 5px)` : s.color || colorAt(k)}` }), s.name));
     });
   };
 

@@ -183,7 +183,7 @@ export function rowText(cmd, row, v, warns = {}) {
   else if (row.key === 'run_name') { text = x ? typedName(modeOf(cmd, v), x) : 'Not set'; title = text; }
   else if (row.key === 'checkpoint') {
     const tr = ps.find((p) => p.role === 'training_run'), run = tr ? val(tr) : '';
-    text = run ? trainingText(run, x) : pathTail(x, 2) || 'Default checkpoint';
+    text = run ? trainingText(run, x) : pathTail(x, 2) || (ps[0].labels || [])[0] || 'Default checkpoint';
     title = run ? every() : x || first.help || '';
   }
   else if (row.key === 'data') { text = dataText(ps, val); title = every(); }

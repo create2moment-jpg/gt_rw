@@ -70,7 +70,7 @@ class Param:
     help: str = ""
     choices: tuple[str, ...] = ()
     advanced: bool = False
-    labels: tuple[str, ...] = ()      # readable text per choice (same order); empty = the choice itself
+    labels: tuple[str, ...] = ()      # readable text per choice (same order); empty = the choice itself. A checkpoint field: what empty means
     replaces: tuple[str, ...] = ()    # kind preset: these parameters are set by a chosen preset (either / or)
     role: str = ""                    # what the value is in a Recent setup: config | checkpoint | source | split |
                                       # data_root | split_sha | scene_file (see SETUP_ROLES); empty = not part of a setup.

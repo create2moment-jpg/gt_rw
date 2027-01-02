@@ -1,0 +1,12 @@
+[plugin]
+id = "integ.headstats"
+kind = "integration"
+version = "1.0.0"
+api = ">=1,<2"
+description = "What the detection head did while it was trained"
+
+[provides]
+tabs = [{ id = "head_training" }]
+
+[provides.routes]
+headstats = "gtdebug_backend.ext.headstats"

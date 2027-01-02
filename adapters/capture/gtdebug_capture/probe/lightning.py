@@ -91,10 +91,7 @@ class GtWorkbenchProbe(_pl.Callback):
 
 def register() -> type:
     """Register :class:`GtWorkbenchProbe` with the reference's ``CallbackRegistry`` (idempotent)."""
-    from xtorch.config.registry.callback_registry import CallbackRegistry
+    from ..callback_names import register_short
 
-    try:
-        CallbackRegistry.get("GtWorkbenchProbe")
-    except Exception:
-        CallbackRegistry.register_class(GtWorkbenchProbe)
+    register_short(GtWorkbenchProbe)
     return GtWorkbenchProbe

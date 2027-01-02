@@ -8,7 +8,7 @@
 export const OWN_CAMERA_TABS = ['detections', 'player'];
 /** Tabs that are not about a frame (nothing to look at there). */
 export const NO_FRAME_TABS = ['launcher', 'settings', 'resources', 'storage', 'docs', 'diagnostics',
-  'sessions', 'mf_bridge', 'training', 'trainprobe', 'cohorts', 'insights',   // inputs / editors the dock would cover
+  'sessions', 'mf_bridge', 'training', 'trainprobe', 'head_training', 'cohorts', 'insights',   // inputs / editors the dock would cover
   // refpoints: whole-run plots, the dock would cover the per-sequence overview
   // aeb: review mode (own key bindings, `c` = clear verdict) cannot be told apart from outside; a per-tab flag comes with the Layouts work
   'aeb', 'refpoints'];

@@ -348,6 +348,18 @@ TAKE_FROM=/data/store TAKE_RUN=model_b TAKE_STORE=/data/store_results/model_b TA
 TAKE_MODE=match ... sh commands/65_take_run.sh      # after exit code 1: compare its boxes with these scene facts (CPU)
 ```
 
+## Record a short training (72_record_training.sh)
+
+Trains the model of the project for a short time and records what the detection head does while it learns (Run Control: "Record a short training"; result: tab "Head in training"). GPU. The project is not changed, only the split TRAIN is read, nothing is sent anywhere. What the pictures mean: `features/training_recorder.md`.
+
+```sh
+sh commands/72_record_training.sh                                                      # smoke test: 20 steps, says in sentences what works
+TRAIN_MODE=finetune TRAIN_CHECKPOINT=/models/last.ckpt sh commands/72_record_training.sh
+TRAIN_MODE=night TRAIN_HOURS=8 sh commands/72_record_training.sh
+```
+
+Exit 0 = recorded; 1 = the training failed or something was not recorded (the log says what); 2 = a setting cannot be used.
+
 ## Anywhere, no GPU
 
 These commands help with setup:

@@ -9,5 +9,5 @@ plugins = ["sensor.player", "task.sensor_state", "task.result_layers"]
 [config]
 ui.single_tab = "player"
 plugins.disabled = ["app.aeb", "app.aeb_review", "family.explain", "family.featuremaps", "family.refpoints", "family.sparse_query", "integ.live",
-                    "integ.training", "integ.trainprobe", "kernel.layouts", "kernel.recorder", "kernel.storage", "sensor.radar_attrs", "task.evidence",
+                    "integ.training", "integ.trainprobe", "integ.headstats", "kernel.layouts", "kernel.recorder", "kernel.storage", "sensor.radar_attrs", "task.evidence",
                     "task.insights", "task.negative_effects", "task.run_diff", "integ.mf_bridge"]

@@ -93,7 +93,7 @@ export const NAV_ORDER = [
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
   'player', 'gt_quality', 'radar_attrs',
-  'training', 'trainprobe', 'mf_bridge',
+  'training', 'head_training', 'trainprobe', 'mf_bridge',
   'docs', 'settings', 'solution', 'resources', 'storage', 'diagnostics', 'sessions',
 ];
 
@@ -133,6 +133,7 @@ export const TABS = [
   { id: 'negative_effects', section: 'results', label: 'Regression check', short: 'RG', key: '', title: 'Regression check (negative effects): does variant run B hurt anything baseline run A got right? Recall per class x range x static / moving x sector with intervals, new misses with a control-set rule, first-detection delay, false positives and a pass / fail verdict', load: () => import('./ext/negative_effects.js') },
   { id: 'refpoints', section: 'model', label: 'Ref points', short: 'RP', key: '', title: 'Where the queries sit in the ego frame: distribution of the reference points (q.ref_point) per slot group (all, learned, tracked, radar) for the whole run or one sequence; bird\'s-eye heatmap with the FOV sectors, range / azimuth / z histograms, percentiles, per-sequence overview', load: () => import('./ext/refpoints.js') },
   { id: 'recorder', section: 'results', label: 'Flight Recorder', short: 'FR', key: '', title: 'Flight recorder: trigger events across a long or GT-less run, windows, per-trigger stats; follow a run that is still being written', load: () => import('./ext/recorder.js') },
+  { id: 'head_training', frames: false, section: 'training', label: 'Head in training', short: 'HT', key: '', title: 'What the detection head does while it learns: matching, tracked and learned queries, denoising, sensors, loss weights, start points', load: () => import('./ext/head_training.js') },
   { id: 'trainprobe', section: 'training', label: 'Training timeline', short: 'TT', key: '', title: 'Training probe: probe bundles over training steps with the loss curves, metric-over-steps, per-object evolution, when learned / when an FP appeared, step A vs B trace diff', load: () => import('./ext/trainprobe.js') },
   { id: 'solution', frames: false, section: 'workbench', label: 'Solution', short: 'SO', key: '', title: 'Active solution, plugins on / off, the settings in effect and where each comes from, problems with their fixes', load: () => import('./ext/solution.js') },
   { id: 'resources', frames: false, section: 'workbench', label: 'Resources', short: 'RS', key: '', title: 'Data cache and resource management: disk / RAM / browser usage per layer and run, prefetch, limits, clear with dry run, pins', load: () => import('./ext/resources.js') },

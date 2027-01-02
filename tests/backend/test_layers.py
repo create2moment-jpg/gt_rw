@@ -70,7 +70,7 @@ LAYER: dict[str, str] = {
     "radar_scans": "feature", "radar_attrs": "feature", "featuremaps": "feature", "negative_effects": "feature", "run_diff": "feature",
     "sensor_state_view": "feature", "result_layers": "feature", "label_review": "feature",
     "det3d_common": "feature", "det3d_jobs": "feature", "det3d_track_history": "feature",
-    "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "training_logs": "feature",
+    "aeb": "feature", "refpoints": "feature", "trainprobe": "feature", "headstats": "feature", "training_logs": "feature",
     "live": "feature", "integ_ref": "feature", "launcher": "feature", "launcher_browse": "feature",
     "launcher_memory": "feature", "launcher_stop": "feature", "replay_presets": "feature",
     # bundle namespaces: each belongs to the plugin that owns its fields; loaded by name through the manifests
@@ -85,7 +85,7 @@ GROUP: dict[str, str] = {
     **dict.fromkeys(("fov", "geometry"), "camera"),
     **dict.fromkeys(("sensors", "radar_scans"), "sensors"),
     **dict.fromkeys(("profile", "matching", "hypotheses", "analysis", "summary", "compare", "tracks", "explain",
-                     "evidence", "studies", "trainprobe", "featuremaps", "refpoints", "negative_effects", "run_diff",
+                     "evidence", "studies", "trainprobe", "headstats", "featuremaps", "refpoints", "negative_effects", "run_diff",
                      "radar_attrs", "det3d_common", "det3d_jobs", "det3d_track_history"), "det3d"),
     **dict.fromkeys(("namespaces", "namespaces.det3d", "namespaces.sq"), "det3d"),
     "namespaces.sensors": "sensors",
