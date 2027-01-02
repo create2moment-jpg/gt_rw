@@ -53,7 +53,7 @@ def _common(p: argparse.ArgumentParser) -> None:
                    help="switch on a plug-in (module or entry-point name); repeatable. Nothing else is switched on")
 
 
-def _sensor_set_arg(p: argparse.ArgumentParser, default: str = "own: the run's own set; of two runs the first one's chooses the objects") -> None:
+def _sensor_set_arg(p: argparse.ArgumentParser, default: str = "own: the run's own set; of several runs the first one's chooses the objects") -> None:
     p.add_argument("--sensor-set", dest="sensor_set", metavar="NAME", help="which cameras, radars and lidar count: a set (see `sets list`), own, or "
                    f"as-built (the totals of the build). Default: {default}")
 
@@ -173,7 +173,7 @@ def parser() -> argparse.ArgumentParser:
     _sensor_set_arg(ak)
     ak.add_argument("--save", action="store_true", help="write the answer as a unit of the store")
 
-    me = sub.add_parser("metrics", help="precision, recall, F1, false boxes and AP for a selection of labels and boxes (one run, or two to compare)")
+    me = sub.add_parser("metrics", help="precision, recall, F1, false boxes and AP for a selection of labels and boxes (one run, or two to four to compare)")
     _common(me)
     me.add_argument("--store", required=True)
     _base_arg(me)
@@ -181,13 +181,14 @@ def parser() -> argparse.ArgumentParser:
     me.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition, a yes/no SQL expression on the columns of labels and boxes; repeatable")
     me.add_argument("--file", dest="files", action="append", default=[], metavar="FILE.sql", help="a selection file: a condition, or one complete SELECT; repeatable")
     me.add_argument("--filters", dest="filters_dirs", action="append", default=[], metavar="DIR", help="folder with more named filters and queries (*.sql); repeatable")
-    me.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id; twice = compare (default: the newest match set)")
+    me.add_argument("--run", dest="runs", action="append", default=[], metavar="NAME_OR_ID", help="run name, id or start of an id; twice = compare, up to 4 times = one table, each "
+                    "compared with the first (default: the newest match set)")
     me.add_argument("--score", type=float, help="score limit 0..1 (default: the release rule of the match set)")
     me.add_argument("--distance", type=float, default=2.0, help="match distance in m: 0.5, 1, 2 or 4 (default 2)")
     me.add_argument("--any-class", dest="any_class", action="store_true", help="a box of any class counts as found (rule any_class)")
     me.add_argument("--by", help="split the answer by class, distance, recording or any column")
-    me.add_argument("--relax", action="store_true", help="what changes when the match distance changes (0.5, 1, 2, 4 m)")
-    me.add_argument("--list", dest="list_kind", choices=("misses", "false", "hits", "edge"), help="list the objects or boxes behind a number")
+    me.add_argument("--relax", action="store_true", help="what changes when the match distance changes (0.5, 1, 2, 4 m); one or two runs")
+    me.add_argument("--list", dest="list_kind", choices=("misses", "false", "hits", "edge"), help="list the objects or boxes behind a number; one or two runs")
     _sensor_set_arg(me)
     me.add_argument("--timeout", type=float, default=300.0, metavar="S", help="stop after S seconds (default 300; 0 = no limit)")
     me.add_argument("--filters-list", dest="filters_list", action="store_true", help="list the named filters and the queries of --filters, then stop")

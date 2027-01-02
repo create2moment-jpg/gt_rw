@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--where", action="append", default=[], metavar="TEXT", help="a condition (yes/no SQL expression); repeatable")
     p.add_argument("--file", action="append", default=[], dest="files", metavar="FILE.sql", help="a selection file; repeatable")
     p.add_argument("--filters", action="append", default=[], metavar="DIR", help="folder with more named filters / queries; repeatable")
-    p.add_argument("--run", action="append", default=[], dest="runs", metavar="NAME_OR_ID", help="run name, id or start of an id; twice = compare")
+    p.add_argument("--run", action="append", default=[], dest="runs", metavar="NAME_OR_ID", help="run name, id or start of an id; twice = compare, up to 4 times = one table")
     p.add_argument("--score", type=float)
     p.add_argument("--distance", type=float, default=2.0)
     p.add_argument("--any-class", action="store_true")

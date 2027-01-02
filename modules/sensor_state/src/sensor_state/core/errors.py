@@ -54,7 +54,7 @@ class UsageError(SensorStateError):
 
 
 class RangesDiffer(UsageError):
-    """Two runs were matched within different evaluation ranges, so they cannot be compared yet. ``details``: {``range``, ``range_text``, ``ranges``: the two as they
+    """Runs were matched within different evaluation ranges, so they cannot be compared yet. ``details``: {``range``, ``range_text``, ``ranges``: of each run as they
     are, in words, ``match``: which match sets to make first, each with its ``command``}."""
 
     code = "RANGES_DIFFER"
@@ -65,7 +65,7 @@ class RangesDiffer(UsageError):
 
 
 class AreasDiffer(UsageError):
-    """One of two runs was matched before ignore areas were left out, so they cannot be compared yet. ``details``: ``match``, the match sets to make again."""
+    """One of the runs was matched before ignore areas were left out, so they cannot be compared yet. ``details``: ``match``, the match sets to make again."""
 
     code = "AREAS_DIFFER"
 

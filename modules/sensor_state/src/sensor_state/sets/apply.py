@@ -20,6 +20,7 @@ from typing import Any
 import duckdb
 
 from sensor_state.core.errors import UsageError
+from sensor_state.core.run_names import run_letter
 from sensor_state.sets import mask_sql as ms
 from sensor_state.sets.files import load_set
 from sensor_state.sets.model import ALL, SensorSet, SetError
@@ -282,13 +283,13 @@ def align(facts: Sequence[SensorFacts], asked: str | None) -> Chosen:
 def describe(facts: Sequence[SensorFacts], pick: Chosen, runs: Sequence[RunName] = (), asked: str | None = None) -> dict[str, Any]:
     """The field ``sensor_set`` of an answer (SENSOR_SETS.md, "Contract of the mask")."""
     out: dict[str, Any] = {**pick.values(), "notes": facts[0].notes(pick), "selection": None}
-    if len(runs) != 2 or len(facts) != 2:
+    if len(runs) < 2 or len(facts) != len(runs):
         return out
     own = [f.own for f in facts]
     same = len({pick.key, *(o.key for o in own)}) == 1
-    text = f"the objects of both runs are chosen with set '{pick.name}'"
+    text = f"the objects of {'both' if len(runs) == 2 else f'all {len(runs)}'} runs are chosen with set '{pick.name}'"
     if not same:
-        text += "; " + ", ".join(f"run {'AB'[r.index]} uses set '{o.name}'" for r, o in zip(runs, own, strict=True)) + ": `why` explains each run with its own set"
+        text += "; " + ", ".join(f"run {run_letter(r.index)} uses set '{o.name}'" for r, o in zip(runs, own, strict=True)) + ": `why` explains each run with its own set"
     by = "first_run" if asked is None or asked.strip().lower() == OWN else "asked"
     out["selection"] = {"chosen_by": by, "same": same, "text": text,
                         "runs": [{"index": r.index, "run_id": r.run_id, "run_name": r.run_name, **o.values()} for r, o in zip(runs, own, strict=True)]}

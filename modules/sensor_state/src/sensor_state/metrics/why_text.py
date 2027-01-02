@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from sensor_state.core.run_names import run_letter
 from sensor_state.sets.text import sensor_set_lines
 
 
@@ -43,7 +44,7 @@ def render_why(res: Mapping[str, Any]) -> str:
     out += [f"{m['level']}: {m['text']}" for m in res["messages"]]
     for a in res["answers"]:
         if len(res["answers"]) > 1:
-            out += ["", f"=== run {'AB'[a['run']]}: {a['run_name']}"]
+            out += ["", f"=== run {run_letter(a['run'])}: {a['run_name']}"]
         if a.get("misses"):
             _block("MISSED OBJECTS", a["misses"], res["areas"], out)
         if a.get("false"):

@@ -155,6 +155,12 @@ def count(rows: Rows, limit: np.ndarray | float | None = None, *, box_defined: b
     return Counts(**{k: int(v.sum()) for k, v in m.items()}, box_defined=box_defined)
 
 
+def mean_if_known(v: Sequence[float | None]) -> float | None:
+    """The mean; None when there is nothing or one value is not known."""
+    known = [x for x in v if x is not None]
+    return float(np.mean(known)) if known and len(known) == len(v) else None
+
+
 def _ratio(num: float, den: float) -> float | None:
     return float(num) / float(den) if den > 0 else None
 

@@ -118,6 +118,21 @@ def test_two_runs_have_the_same_objects_and_the_answer_says_which_set_chose_them
     assert ask(made, runs=("B", "B"))["sensor_set"]["selection"]["same"] is True
 
 
+def test_the_order_of_three_runs_changes_no_value_with_equal_limits_and_a_named_set(made):
+    def of(order, **kw):
+        res = app.metrics(store=made["store"], runs=list(order), score=0.3, **kw)
+        assert res.exit_code == 0 and validate_result(cli._envelope(res)) == []
+        return res.result
+    for where in ([], ["camera_visibility = 'outside_view'"]):
+        got = [of(o, where=where, sensor_set="1v5r") for o in ("ABB", "BAB", "BBA")]
+        by_name = [{n: {k: v for k, v in m.items() if k != "run"} for n, m in zip(o, r["many"][0]["models"], strict=True)} for o, r in zip(("ABB", "BAB", "BBA"), got, strict=True)]
+        assert by_name[0] == by_name[1] == by_name[2] and by_name[0]["A"] != by_name[0]["B"] and got[0]["many"][0]["ground"] == got[2]["many"][0]["ground"]
+        assert all(r["first_decides"] == {"run": 0, "sensor_set": None} for r in got)  # the set was asked for
+    own = of("ABB")
+    assert own["first_decides"]["sensor_set"] == "1v5r" and "the objects of all 3 runs are chosen with set '1v5r'" in own["sensor_set"]["selection"]["text"]
+    assert "run C uses set 'all'" in own["sensor_set"]["selection"]["text"]
+
+
 def causes(answer) -> set[str]:
     return {c["id"] for c in answer["misses"]["causes"]}
 

@@ -119,6 +119,18 @@ def test_a_match_set_from_before_says_so_and_is_not_compared_with_a_new_one(stor
     assert both.exit_code == AreasDiffer.exit_code and both.problems[0].code == "AREAS_DIFFER" and [m["index"] for m in both.result["match"]] == [1]
 
 
+def test_of_three_runs_every_one_from_before_is_named(store, tmp_path):
+    ok(app.match(store=store))
+    for name in "BC":
+        ok(app.add_run(store=store, data=str(tmp_path / "pred"), run_name=name, checkpoint_sha256=name.lower() * 64))
+        ok(app.match(store=store, run=name))
+    _as_before(store)
+    for runs, index in (("ABC", [2]), ("CAC", [0, 2])):
+        res = app.metrics(store=store, runs=list(runs))
+        assert res.problems[0].code == "AREAS_DIFFER" and [m["index"] for m in res.result["match"]] == index
+    assert "run A and C were matched before" in res.problems[0].text
+
+
 def test_two_old_match_sets_with_different_ranges_are_matched_again_not_sent_in_a_circle(store, tmp_path):
     ok(app.match(store=store, evaluation_range=["100"]))
     made = [_as_before(store)]

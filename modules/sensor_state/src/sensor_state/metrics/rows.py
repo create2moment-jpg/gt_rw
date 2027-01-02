@@ -6,7 +6,7 @@ of every rule then join them to the ``match`` table (METRICS.md section 8: "matc
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +34,10 @@ STATUS_WORDS = {"no_stream": "frames of recordings without a scene stream", "unr
                 "clock_undecided": "frames whose scene clock could not be fixed", "no_second": "frames with no scene second near them"}
 UNKNOWN_GROUP = "(unknown)"
 NO_BOX_VALUE = "(false boxes: no value)"
+# the rows of the match table that count at all under a rule: those of ``fetch_rows``, and of the counts that must agree with it
+_COUNTED = ("FROM match m LEFT JOIN sel_l l ON l.object_key = m.object_key LEFT JOIN sel_b b ON b.prediction_key = m.prediction_key "
+            "LEFT JOIN recording r ON r.recording_key = m.recording_key "
+            f"WHERE m.rule_id = ? AND m.result NOT IN {NOT_COUNTED} AND (m.object_key IS NULL OR l.object_key IS NOT NULL)")
 _LANE = ("CASE WHEN road_place IS NULL THEN NULL WHEN road_place = 'lane' THEN CASE WHEN lane_rel IS NULL THEN NULL "
          "ELSE 'lane' || CAST(lane_rel AS VARCHAR) END ELSE road_place END")
 
@@ -145,12 +149,15 @@ class Run:
     def recordings(self) -> list[str]:
         return sorted(r[0] for r in self.con.execute("SELECT DISTINCT recording_key FROM run_frame").fetchall())
 
+    def _keep_frames(self, frames: Collection[str]) -> None:
+        self.con.execute("CREATE OR REPLACE TEMP TABLE keep_frames(frame_key VARCHAR)")
+        if frames:
+            self.con.execute("INSERT INTO keep_frames SELECT unnest(?::VARCHAR[])", [sorted(frames)])  # one statement: a row each takes seconds
+
     def count_frames(self, scene: Sequence[sel.Bound], frames: set[str] | None = None) -> dict[str | None, int]:
         """Evaluated frames where every scene part is true, per label kind (None = the kinds of recordings that give none)."""
         cond = sel.combine(scene) if scene else "TRUE"
-        self.con.execute("CREATE OR REPLACE TEMP TABLE keep_frames(frame_key VARCHAR)")
-        if frames is not None:
-            self.con.execute("INSERT INTO keep_frames SELECT unnest(?::VARCHAR[])", [sorted(frames)])  # one statement: a row each takes seconds
+        self._keep_frames(frames or ())
         restrict = "AND f.frame_key IN (SELECT frame_key FROM keep_frames)" if frames is not None else ""
         rows = self.con.execute(f"SELECT f.label_kind, count(*) FROM frame_v f WHERE f.frame_key IN "
                                 f"(SELECT frame_key FROM run_frame WHERE link_status = 'ok') AND ({cond}) IS TRUE {restrict} "
@@ -213,6 +220,25 @@ class Run:
         return {a: (b, c) for a, b, c in r}
 
     # ----------------------------------------------------------------------------------------------------------- rows
+    def label_keys(self, rule_id: str, frames: Collection[str]) -> set[str]:
+        """The labels of these frames the run supports: what :meth:`fetch_rows` has as labels, without reading the rows. After :meth:`prepare`."""
+        self._keep_frames(frames)
+        return {r[0] for r in self.con.execute(f"SELECT m.object_key {_COUNTED} AND m.object_key IS NOT NULL AND m.frame_key IN (SELECT frame_key FROM keep_frames)", [rule_id]).fetchall()}
+
+    def false_outside(self, rule_id: str, frames: Collection[str], outside: str, cut: float) -> int:
+        """How many boxes without a label in these frames meet ``outside`` (:func:`shared_borders`), from the score ``cut`` on."""
+        self._keep_frames(frames)
+        return int(self.con.execute(f"SELECT count(*) {_COUNTED} AND m.object_key IS NULL AND m.score >= ? AND m.frame_key IN (SELECT frame_key FROM keep_frames) "
+                                    f"AND m.prediction_key IN (SELECT prediction_key FROM box_v WHERE {outside})", [rule_id, cut]).fetchall()[0][0])
+
+    def count_rows(self, rule_id: str, cut: float) -> dict[str | None, tuple[int, int]]:
+        """Label kind -> (labels, boxes from the score ``cut`` on) of the run alone, before anything is left out for another run."""
+        return {k: (int(a), int(b)) for k, a, b in self.con.execute(
+            f"SELECT r.label_kind, count(m.object_key), count(m.prediction_key) FILTER (WHERE m.score >= ?) {_COUNTED} GROUP BY r.label_kind", [cut, rule_id]).fetchall()}
+
+    def boxes_where(self, condition: str | None) -> set[str]:
+        return set() if condition is None else {str(k[0]) for k in self.con.execute(f"SELECT prediction_key FROM box_v WHERE {condition}").fetchall()}
+
     def fetch_rows(self, rule_id: str, rec_index: Mapping[str, int], limit: float | None, cut: float,
                    bands: Sequence[float] = ask.DEFAULT_BANDS, spec: tuple[float, Mapping[str, float]] | None = None, *, near: bool = True) -> nb.Rows:
         """The rows of one rule with the selection joined. ``limit``: one score limit for everything, or None for the limit
@@ -223,9 +249,7 @@ class Run:
             "SELECT m.recording_key, m.frame_key, m.object_key, m.prediction_key, m.score, m.x_error_m, m.y_error_m, m.yaw_error_deg, "
             "m.vx_error_m_s, m.vy_error_m_s, l.who AS lwho, l.lane AS llane, b.who AS bwho, b.lane AS blane, r.label_kind, "
             f"{own('class')}, {own('distance_m')}, {own('grp')} "
-            "FROM match m LEFT JOIN sel_l l ON l.object_key = m.object_key LEFT JOIN sel_b b ON b.prediction_key = m.prediction_key "
-            "LEFT JOIN recording r ON r.recording_key = m.recording_key "
-            f"WHERE m.rule_id = ? AND m.result NOT IN {NOT_COUNTED} AND (m.object_key IS NULL OR l.object_key IS NOT NULL) "
+            f"{_COUNTED} "
             "ORDER BY m.recording_key, m.frame_key, m.object_key, m.prediction_key", params=[rule_id]))
         n = t.num_rows
         okey, pkey = _s(t, "object_key"), _s(t, "prediction_key")
@@ -321,11 +345,11 @@ def band_names(distance: np.ndarray, bands: Sequence[float]) -> np.ndarray:
     return np.asarray([label if o else names[i] for o, i in zip(outside.tolist(), idx.tolist(), strict=True)], dtype=object)
 
 
-def outside_shared(runs: Sequence[Run]) -> list[set[str]]:
-    """Two runs are compared on what BOTH models support: the labels (a label outside the range or class list of a model is ``not_supported`` for it) and
-    the boxes. A model with a wider range, or more classes, delivers boxes where the other cannot: without a label there they would count as false boxes
-    for the wider model only. Returns, per run, the keys of the boxes outside the shared range or the shared classes (a limit that one run does not
-    know is taken from the other; neither knows: no limit)."""
+def shared_borders(runs: Sequence[Run]) -> str | None:
+    """Runs are compared on what ALL models support: the labels (a label outside the range or class list of a model is ``not_supported`` for it) and
+    the boxes. A model with a wider range, or more classes, delivers boxes where another cannot: without a label there they would count as false boxes
+    for the wider model only. Returns the condition on ``box_v`` for a box outside the shared range or the shared classes (a limit that one run does not
+    know is taken from the others); None: no run knows a limit."""
     lims = [dict(r.run.get("limits") or {}) for r in runs]
     conds: list[str] = []
     for name, col, op, pick in (("range_x_min_m", "x_m", "<", max), ("range_x_max_m", "x_m", ">", min), ("range_y_min_m", "y_m", "<", max), ("range_y_max_m", "y_m", ">", min)):
@@ -336,10 +360,13 @@ def outside_shared(runs: Sequence[Run]) -> list[set[str]]:
     if lists:
         shared = set.intersection(*lists)
         conds.append("class NOT IN (" + ", ".join("'" + c.replace("'", "''") + "'" for c in sorted(shared)) + ")" if shared else "TRUE")
-    if not conds:
-        return [set() for _ in runs]
-    sql = "SELECT prediction_key FROM box_v WHERE " + " OR ".join(f"({c})" for c in conds)
-    return [{str(k[0]) for k in r.con.execute(sql).fetchall()} for r in runs]
+    return " OR ".join(f"({c})" for c in conds) or None
+
+
+def outside_shared(runs: Sequence[Run]) -> list[set[str]]:
+    """Per run, the keys of the boxes outside what all of them support (:func:`shared_borders`)."""
+    borders = shared_borders(runs)
+    return [r.boxes_where(borders) for r in runs]
 
 
 def make_run(con: duckdb.DuckDBPyConnection, *, index: int, store: str | Location, match_set_id: str, run_id: str, run_name: str, dataset_version: str,
@@ -371,8 +398,8 @@ def open_run(store: str | Location, match_set_id: str | None, index: int = 0, se
 
 
 def open_runs(store: str | Location, match_sets: Sequence[str | None], sensor_set: str | None = None) -> list[Run]:
-    """One match set, or two to compare: then both were made within the same evaluation range, or :class:`RangesDiffer` says what to match first (DR-45)."""
-    if len(match_sets) != 2:
+    """One match set, or several to compare: then all were made within the same evaluation range, or :class:`RangesDiffer` says what to match first (DR-45)."""
+    if len(match_sets) < 2:
         return [open_run(store, m, k, sensor_set) for k, m in enumerate(match_sets)]
     named = [str(m) for m in match_sets]
     out = [open_run(store, m, k, sensor_set) for k, m in enumerate(comparable(open_existing(store), named))]
@@ -397,10 +424,10 @@ class Picked:
         return describe(facts, self.pick, [RunName(r.index, r.run_id, r.run_name) for r in self.runs], self.asked)
 
     def show_own(self) -> None:
-        """Two runs, after the objects are chosen: every run shows its own set, for the causes of ``why``."""
+        """Several runs, after the objects are chosen: every run shows its own set, for the causes of ``why``."""
         for r in self.runs:
             if r.sensor is not None:
-                if len(self.runs) == 2:
+                if len(self.runs) > 1:
                     r.sensor.select(r.sensor.own)
                 r.sensor.ensure()
 

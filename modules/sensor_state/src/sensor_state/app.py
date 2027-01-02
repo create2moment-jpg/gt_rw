@@ -1026,7 +1026,7 @@ def metrics(*, store: str, names: Sequence[str] = (), where: Sequence[str] = (),
             runs: Sequence[str] = (), score: float | None = None, distance: float = 2.0, any_class: bool = False, by: str | None = None,
             relax: bool = False, list_kind: str | None = None, list_limit: int = 200, timeout_s: float | None = 300.0,
             sensor_set: str | None = None, base: str | None = None) -> Result:
-    """Precision, recall, F1, false boxes and AP of a selection of labels and boxes, for one run or two (METRICS.md).
+    """Precision, recall, F1, false boxes and AP of a selection of labels and boxes, for one run or two to four (METRICS.md).
     The result is the answer of :func:`sensor_state.metrics.engine.compute` (schema ``metrics``)."""
     from sensor_state.metrics import engine
 

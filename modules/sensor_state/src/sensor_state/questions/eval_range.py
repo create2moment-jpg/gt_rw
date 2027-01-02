@@ -1,7 +1,7 @@
 """The evaluation range when a match set is read (DR-45): what it was matched with and what that means for the reader.
 
-The numbers follow the range the match set was MADE with. Nothing is filtered here, because a label or box outside must be gone before the matching; two
-runs with different ranges are therefore compared with match sets made within the same range (``store.eval_range.comparable``).
+The numbers follow the range the match set was MADE with. Nothing is filtered here, because a label or box outside must be gone before the matching; runs
+with different ranges are therefore compared with match sets made within the same range (``store.eval_range.comparable``).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import duckdb
 from sensor_state.core.eval_range import COUNTED_NOWHERE, GRID_UNKNOWN, EvalRange
 from sensor_state.core.ignore_areas import FIELD as AREAS_FIELD
 from sensor_state.core.ignore_areas import OUT
+from sensor_state.core.run_names import run_letter
 from sensor_state.store.eval_range import Noted
 
 NOT_COUNTED = "(" + ", ".join(f"'{r}'" for r in COUNTED_NOWHERE) + ")"  # for `result NOT IN ...`
@@ -29,7 +30,7 @@ def boxes_outside(rule: str) -> str:
 @dataclass
 class RangeUse:
     """The range of one opened match set. ``made``: the match set was made with it, and the numbers follow it; ``noted``: what holds for the run now;
-    ``to_compare``: the match set stands in for the run's own one, because the other run of the comparison has a smaller range."""
+    ``to_compare``: the match set stands in for the run's own one, because another run of the comparison has a smaller range."""
 
     con: duckdb.DuckDBPyConnection
     made: EvalRange | None
@@ -78,7 +79,7 @@ def said(uses: Sequence[RangeUse], rules: Sequence[str]) -> list[tuple[str, str]
     """(level, text) for the reader: unknown, to be matched again, or which range applies and what lies outside."""
     out: list[tuple[str, str]] = []
     for i, (u, rule) in enumerate(zip(uses, rules, strict=True)):
-        who = f"run {'AB'[i]}: " if len(uses) == 2 else ""
+        who = f"run {run_letter(i)}: " if len(uses) > 1 else ""
         if u.areas is None:
             out.append(("warning", f"{who}these boxes were matched before ignore areas were left out, so a box in such an area still counts as false. Press \"Match again\" beside the "
                                    "result, or use `match --run RUN` (no GPU needed)"))

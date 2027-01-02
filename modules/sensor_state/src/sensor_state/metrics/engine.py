@@ -3,8 +3,8 @@
 ``compute`` is the JSON of the command; :func:`sensor_state.metrics.render.render_text` writes the same answer for people.
 Match first, select afterwards: the pairs of the match set are used as they are; the selection only decides what is counted.
 The label decides for TP and FN, the box decides for FP, pairs across the edge of the selection are shown beside the result,
-and everything unknown is in a range "if unknown counted". Two runs are compared on the frames both evaluated, the labels both
-support, cut at the higher of their two lowest stored scores, at the same score limit and at equal false boxes.
+and everything unknown is in a range "if unknown counted". Two to four runs are compared on the frames all evaluated, the labels all
+support, cut at the highest of their lowest stored scores, at the same score limit and at equal false boxes, each with the first one.
 """
 
 from __future__ import annotations
@@ -18,9 +18,11 @@ from typing import Any
 import numpy as np
 
 from sensor_state.core.errors import UsageError
+from sensor_state.core.run_names import MAX_RUNS, listed, run_letter
 from sensor_state.metrics import numbers as nb
 from sensor_state.metrics import selection as sel
-from sensor_state.metrics.rows import Run, band_names, has_match_set, open_facts, open_runs, outside_shared, pick_set
+from sensor_state.metrics.rows import Run, band_names, has_match_set, open_facts, open_runs, pick_set
+from sensor_state.metrics.shared import Many, find_ground, pair_of_many
 from sensor_state.questions import ask, stats
 from sensor_state.questions.eval_range import NOT_COUNTED, said
 from sensor_state.sets import describe
@@ -88,12 +90,9 @@ def _msg(messages: list[dict[str, str]], level: str, text: str) -> None:
         messages.append({"level": level, "text": text})
 
 
-def _drop_outside(rows: nb.Rows, keys: set[str]) -> tuple[nb.Rows, int]:
-    """Without the boxes that have no label and lie outside what both runs support (``rows.outside_shared``), and how many were left out."""
-    if not keys:
-        return rows, 0
-    gone = rows.is_box & ~rows.is_label & _among(rows.prediction_key, keys)
-    return rows.take(~gone), int(gone.sum())
+def _drop_outside(rows: nb.Rows, keys: set[str]) -> nb.Rows:
+    """Without the boxes that have no label and lie outside what every run supports (``rows.shared_borders``)."""
+    return rows.take(~(rows.is_box & ~rows.is_label & _among(rows.prediction_key, keys))) if keys else rows
 
 
 def _among(keys: np.ndarray, wanted: set[str]) -> np.ndarray:
@@ -275,10 +274,6 @@ def _row_metrics(rows: nb.Rows, limit: Any, box_defined: bool, frames: int | Non
             "fp": fb["value"], "fp_per_100_frames": fb["per_100_frames"]}
 
 
-def _mean(v: Sequence[float | None]) -> float | None:
-    return float(np.mean(v)) if v and all(x is not None for x in v) else None  # type: ignore[arg-type]
-
-
 def _errors_of(rows: nb.Rows, keys: set[str], limit: Any) -> dict[str, float | None]:
     m = nb.hits(rows, limit) & (rows.label_in == nb.IN) & np.isin(rows.object_key.astype(str), np.array(sorted(keys), dtype=str))
     return {"position_error_m": nb.quantiles(rows.pos_err[m])["median"], "heading_error_deg": nb.quantiles(rows.yaw_err[m])["median"],
@@ -290,26 +285,26 @@ def _of_kind(rows: nb.Rows, kind: str | None) -> nb.Rows:
 
 
 def _compare(runs: Sequence[Run], mains: Sequence[nb.Rows], aps: Sequence[ApOf | None], n_rec: int, *, args: Mapping[str, Any],
-             cut: float, scene: Sequence[sel.Bound], common: Mapping[str, Any], answers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """One comparison per label kind (manual and automatic labels are never mixed in one number), like ``relax``."""
+             cut: float, scene: Sequence[sel.Bound], common: Mapping[str, Any], answers: Sequence[Mapping[str, Any]], letter: str, box_defined: bool) -> list[dict[str, Any]]:
+    """One comparison per label kind (manual and automatic labels are never mixed in one number), like ``relax``. ``letter``: what texts call the second
+    run of the pair. ``box_defined``: boxes can be judged in EVERY run of the answer, so the first run has the same values in each of its comparisons."""
     kinds = _kinds(mains[0])
     return [_compare_kind(runs, [_of_kind(m, k) for m in mains], [None if a is None else a[k] for a in aps], n_rec, args=args,
-                          cut=cut, scene=scene, common=common, answers=answers, kind=k) for k in kinds]
+                          cut=cut, scene=scene, common=common, answers=answers, letter=letter, box_defined=box_defined, kind=k) for k in kinds]
 
 
 def _compare_kind(runs: Sequence[Run], mains: Sequence[nb.Rows], aps: Sequence[Mapping[float, Mapping[str, Mapping[str, Any]]] | None], n_rec: int, *, args: Mapping[str, Any],
                   cut: float, scene: Sequence[sel.Bound], common: Mapping[str, Any], answers: Sequence[Mapping[str, Any]],
-                  kind: str | None) -> dict[str, Any]:
+                  letter: str, box_defined: bool, kind: str | None) -> dict[str, Any]:
     ra, rb = mains
-    box_defined = runs[0].box_defined and runs[1].box_defined
     by_a, by_b = (r.count_frames(scene, common["frames_set"]) for r in runs)
     frames_a = (sum(by_a.values()) if kind is None else by_a.get(kind, 0)) or None
     frames_b = (sum(by_b.values()) if kind is None else by_b.get(kind, 0)) or None
     # the limit where B has no more false boxes than A on all common frames, without selection
     fp_a = int((~ra.is_label & ra.is_box & (ra.score >= ra.limit)).sum())
     t, reached = nb.equal_false_boxes_limit(nb.false_box_scores(rb), fp_a, cut)
-    equal_note = "" if reached else (f"B has no more false boxes than A at its lowest stored score ({cut:g}); the limit needed lies below "
-                                     "what B stored, so this row uses the lowest one")
+    equal_note = "" if reached else (f"{letter} has no more false boxes than A at its lowest stored score ({cut:g}); the limit needed lies below "
+                                     f"what {letter} stored, so this row uses the lowest one")
     defs = (("same_limit", "same score limit", ra.limit, rb.limit, ""), ("equal_false_boxes", "equal false boxes", ra.limit, t, equal_note))
 
     def row(name: str, title: str, ra: nb.Rows, rb: nb.Rows, la: Any, lb: Any, note: str) -> dict[str, Any]:
@@ -339,14 +334,14 @@ def _compare_kind(runs: Sequence[Run], mains: Sequence[nb.Rows], aps: Sequence[M
         ds = [d for d in sa["distances"] if d in sb["distances"]]
         ap = {"available": True, "distances": ds, "scores_from": cut,
               "map_by_distance": {d: _diff(sa["map_by_distance"][d], sb["map_by_distance"][d], "ap") for d in ds},
-              "map": _diff(_mean([sa["map_by_distance"][d] for d in ds]), _mean([sb["map_by_distance"][d] for d in ds]), "ap") if ds else None}
+              "map": _diff(nb.mean_if_known([sa["map_by_distance"][d] for d in ds]), nb.mean_if_known([sb["map_by_distance"][d] for d in ds]), "ap") if ds else None}
     else:
         bad = [(r.index, b) for r, b in zip(runs, blocks, strict=True) if not b.get("available")]
-        ap = {"available": False, "reason": "; ".join(f"run {'AB'[i] if i < 2 else i}: {b.get('reason') or 'AP not available'}" for i, b in bad),
+        ap = {"available": False, "reason": "; ".join(f"run {run_letter(i)}: {b.get('reason') or 'AP not available'}" for i, b in bad),
               "hint": next((b["hint"] for _, b in bad if b.get("hint")), "")}
     return {"a": runs[0].index, "b": runs[1].index, "common": {**{k: v for k, v in common.items() if k != "frames_set"}, "labels": int(ra.is_label.sum()),
                                   **({} if kind is None else {"frames": len({str(f) for f in ra.frame_key.tolist()} | {str(f) for f in rb.frame_key.tolist()})})}, "cut_score": cut,
-            "label_kind": kind, "difference_is": "B minus A", "rows": rows_out, **({"by": by} if args["detail"] else {}), "ap": ap,
+            "label_kind": kind, "difference_is": f"{letter} minus A", "rows": rows_out, **({"by": by} if args["detail"] else {}), "ap": ap,
             "errors_on_common_hits": {"labels_hit_by_both": len(both), **{k: _diff(ea[k], eb[k], k) for k in ea}}}
 
 
@@ -449,8 +444,20 @@ def range_messages(opened: Sequence[Run]) -> list[dict[str, str]]:
     return [{"level": level, "text": text} for level, text in said([r.ranges for r in opened], [r.main_rule() for r in opened])]
 
 
-def _run_messages(r: Run, two: bool, messages: list[dict[str, str]]) -> None:
-    who = f"run {'AB'[r.index]}: " if two else ""
+def _who(r: Run, several: bool) -> str:
+    return f"run {run_letter(r.index)}: " if several else ""
+
+
+def _map_note(runs: Sequence[Run], no_ap: Sequence[Mapping[str, Any] | None], shared: Sequence[float]) -> str:
+    """Why the mAP of the table is missing, or not over all four distances."""
+    if any(no_ap):
+        return "no mAP in the table: " + "; ".join(f"{_who(r, True)}{b['reason']}" for r, b in zip(runs, no_ap, strict=True) if b is not None)
+    return (f"the mAP of the table is over {listed([f'{d:g}' for d in shared])} m only, the match distances every run has" if shared
+            else "no mAP in the table: there is no match distance that every run has")
+
+
+def _run_messages(r: Run, several: bool, messages: list[dict[str, str]]) -> None:
+    who = _who(r, several)
     problems = [*r.run.get("problems", []), *r.match.get("problems", [])]
     failed = [p for p in problems if p.get("code") == "RECORDING_FAILED"]
     if failed:
@@ -473,51 +480,57 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
     """The metrics of a selection, as a plain dictionary (the JSON of the command).
 
     ``names``: named filters; ``where``: condition texts; ``files``: selection files (conditions, or one complete SELECT); all
-    parts are joined with AND. ``runs``: one or two run names or ids (two: compared, the difference is B minus A; default: the
-    newest match set). ``score``: one score limit for P, R, F1 and FP (default: the release rule). ``distance``: the match distance
+    parts are joined with AND. ``runs``: one to four run names or ids (several: each compared with the first, the difference is B minus A; default: the
+    newest match set). Three or four also give the table ``many``; they have no ``relax``, no list and no SELECT. ``score``: one score limit for P, R, F1 and FP (default: the release rule). ``distance``: the match distance
     in m (the match set must have the rule: 0.5, 1, 2 or 4). ``by``: ``class``, ``distance``, ``recording`` or any column.
     ``list_kind``: misses, false, hits or edge. ``opened``: runs already opened (tests, or a host that keeps connections) instead of
-    opening ``runs`` from the store. ``sensor_set``: which sensor set the facts follow (a name, ``own``, ``as-built``; two runs: one set
-    chooses the objects of both, by default the first run's). ``detail`` (for the report; not in the command): the rows are read once and also give the
+    opening ``runs`` from the store. ``sensor_set``: which sensor set the facts follow (a name, ``own``, ``as-built``; several runs: one set
+    chooses the objects of all, by default the first run's). ``detail`` (for the report; not in the command): the rows are read once and also give the
     interval of every group, the distance bands (``by_distance``), every group of a comparison (``by``) and how many counted labels are of which kind
     (``label_kinds``). ``group_intervals=False``: ``detail`` without the interval of every group. ``with_ap=False``: no AP, so only one match distance is read (with ``relax`` all of them). Usage errors raise :class:`UsageError` with a message for people."""
     if score is not None and not 0.0 <= float(score) <= 1.0:
         raise UsageError("--score is a number from 0 to 1")
     if list_kind is not None and list_kind not in LIST_KINDS:
         raise UsageError(f"--list: choose one of {', '.join(LIST_KINDS)}")
-    if len(runs) > 2:
-        raise UsageError("--run: give one run, or two to compare")
+    n_runs = len(runs) if opened is None else len(opened)
+    many = n_runs > 2
+    if n_runs > MAX_RUNS:
+        raise UsageError(f"--run: give one run, or two to {MAX_RUNS} to compare")
     if draws < 100:
         raise UsageError("draws: at least 100")
     if any_class and relax:
         raise UsageError("--relax needs matches that use the class; it cannot be combined with --any-class")
+    for option, given, instead in (("--relax", relax, ""), ("--list", list_kind is not None, ": the first run and the one in question")):
+        if given and many:
+            raise UsageError(f"{option} works with one or two runs; give two of the {n_runs}{instead}")
     parts = _parts(names, where, files, filters_dirs)
     complete = [p for p in parts if p.kind == sel.SELECT]
     if complete and len(parts) > 1:
         raise UsageError("a complete SELECT stands alone: it cannot be combined with other parts")
-    if complete and (len(runs) > 1 or (opened is not None and len(opened) > 1)):
+    if complete and n_runs > 1:
         raise UsageError("a complete SELECT runs on one run")
     if complete and opened is None and not runs and not has_match_set(store):
         return _facts_select(store, parts, select_limit, sensor_set)
     opened = list(opened) if opened is not None else open_runs(store, [resolve_match_set(store, r) for r in runs or [None]], sensor_set)
     if _watch is not None:
         _watch.extend(opened)
-    if len(opened) == 2 and opened[0].dataset_version != opened[1].dataset_version:
-        raise UsageError("the two runs were matched to different dataset versions; only runs of the same dataset version can be compared"
-                         "; the one matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
+    if len({r.dataset_version for r in opened}) > 1:
+        which = f" ({', '.join(f'{run_letter(i)} {r.dataset_version[:12]}' for i, r in enumerate(opened))})" if many else ""
+        raise UsageError(f"the {'two ' if not many else ''}runs were matched to different dataset versions{which}; only runs of the same dataset version can be compared"
+                         f"; {'those' if many else 'the one'} matched to older scene facts must be matched again (no GPU: `match --run RUN`)")
     picked = pick_set(opened, sensor_set)
     args: dict[str, Any] = {"score": score, "distance": float(distance), "any_class": any_class, "by": by or "", "bands": tuple(bands),
                             "draws": draws, "seed": seed, "detail": detail, "with_ap": with_ap, "group_intervals": detail if group_intervals is None else group_intervals}
     messages: list[dict[str, str]] = range_messages(opened)
     first = opened[0]
     for r in opened:
-        _run_messages(r, len(opened) == 2, messages)
+        _run_messages(r, len(opened) > 1, messages)
     result: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "kind": "table" if complete else "metrics", "store": str(store),
                               "runs": [_run_info(r) for r in opened],
                               "selection": {"kind": sel.SELECT if complete else sel.CONDITION, "parts": [p.describe() for p in parts]}}
     for r in opened:
         if score is not None and score < r.lowest_stored - 1e-12:
-            raise UsageError(f"--score {score:g} is below the lowest score the run stored ({r.lowest_stored:g}): boxes under it were never saved")
+            raise UsageError(f"{_who(r, many)}--score {score:g} is below the lowest score the run stored ({r.lowest_stored:g}): boxes under it were never saved")
     cut = max(r.lowest_stored for r in opened)
     if complete:
         rule = first.rule_for(args["distance"], any_class)
@@ -549,68 +562,59 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
                                    "give scene conditions as their own part")
     if not first.box_defined:
         _msg(messages, "note", sel.explain_label_only(bound))
-    if len(opened) == 2 and opened[0].box_defined != opened[1].box_defined:
-        _msg(messages, "note", "a fact of the selection exists for boxes in one run and not in the other: precision is not compared")
+    if len({r.box_defined for r in opened}) > 1:
+        _msg(messages, "note", f"a fact of the selection exists for boxes in {'some' if many else 'one'} run{'s' if many else ''} and not in the other{'s' if many else ''}: precision is not compared")
     recs = sorted({k for r in opened for k in r.recordings()})
     rec_index = {k: i for i, k in enumerate(recs)}
     lows = [r.lowest_stored for r in opened]
-    if len(opened) == 2 and abs(lows[0] - lows[1]) > 1e-12:
-        _msg(messages, "note", f"the runs stored scores from {lows[0]:g} and {lows[1]:g}: both are cut at {cut:g} (the higher one)")
-    frames_keep: set[str] | None = None
-    if len(opened) == 2:
-        fa, fb = opened[0].evaluated_frames(), opened[1].evaluated_frames()
-        frames_keep = fa & fb
-        only_a, only_b = set(opened[0].recordings()) - set(opened[1].recordings()), set(opened[1].recordings()) - set(opened[0].recordings())
-        if fa != fb:
-            _msg(messages, "warning", f"the runs did not evaluate the same frames (A {len(fa)}, B {len(fb)}, both {len(frames_keep)}); only the common "
-                                      f"frames count. Recordings only in A: {len(only_a)}, only in B: {len(only_b)}")
+    if max(lows) - min(lows) > 1e-12:
+        _msg(messages, "note", f"the runs stored scores from {listed([f'{x:g}' for x in lows])}: {'all' if many else 'both'} are cut at {cut:g} (the {'highest' if many else 'higher'} one)")
     spec = first.limit_spec()
-    # boxes outside what both models support are no false boxes of the wider one (the labels there are not supported by the narrower one)
-    outside = outside_shared(opened) if len(opened) == 2 else [set(), set()]
-    left_out = [0, 0]
-    both: set[str] | None = None  # two runs: the labels both support
-
-    def read(ri: int, d: float) -> nb.Rows:
-        """The rows of one run at one distance: what both runs evaluated and support."""
-        rule = opened[ri].rule_for(d, any_class)
-        assert rule is not None
-        rows, gone = _drop_outside(_keep(opened[ri].fetch_rows(rule, rec_index, score, cut, args["bands"], spec, near=d == main), frames_keep), outside[ri])
-        if d == main:
-            left_out[ri] = gone
-        return rows if both is None else rows.take(~rows.is_label | _among(rows.object_key, both))
-
     main = args["distance"]
+    main_rules: list[str] = []
     for r in opened:
-        if r.rule_for(main, any_class) is None:
+        rule = r.rule_for(main, any_class)
+        if rule is None:
             have = ", ".join(f"{x:g}" for x in r.distances())
-            raise UsageError(f"this match set has no rule with {main:g} m" + (" and any class" if any_class else "")
+            raise UsageError(f"{_who(r, many)}this match set has no rule with {main:g} m" + (" and any class" if any_class else "")
                              + f" (distances it has: {have}); to get it: {match_command(store, r)}")
-    # The rows of one distance are large, so only those of the main distance are kept; of the others only what AP and --relax need. One run: the main
-    # distance is read last, when the others are gone. Two runs: first, because its labels say which count. --relax: in order, each line needs the one before.
-    mains: list[nb.Rows] = [read(ri, main) for ri in range(2)] if len(opened) == 2 else []
-    if any(left_out):
-        _msg(messages, "note", f"boxes outside the range or the classes both models support are no false boxes: {left_out[0]} of A and {left_out[1]} of B "
-                               "were left out (the other model could not have found anything there)")
-    common: dict[str, Any] = {}
-    if len(opened) == 2:  # only labels both runs support
-        sets = [set(m.object_key[m.is_label].tolist()) for m in mains]
-        both = sets[0] & sets[1]
-        if sets[0] != sets[1]:
-            _msg(messages, "warning", f"{len(sets[0] ^ sets[1])} labels are supported by only one of the runs; they are left out")
-        mains = [m.take(~m.is_label | _among(m.object_key, both)) for m in mains]
-        common = {"frames": len(frames_keep or ()), "labels": len(both), "frames_set": frames_keep,
-                  "recordings": len(set(opened[0].recordings()) & set(opened[1].recordings()))}
-    aps: list[ApOf | None] = []
+        main_rules.append(rule)
+    # boxes outside what every model supports are no false boxes of the wider one (the labels there are not supported by the narrower one)
+    ground = find_ground(opened, main_rules, cut, lambda level, text: _msg(messages, level, text)) if len(opened) > 1 else None
+    frames_keep = None if ground is None else ground.frames
+    no_ap = [_no_ap(store, r, any_class=any_class, with_ap=with_ap) for r in opened]
+    table: Many | None = None
+    if many and ground is not None:
+        shared = [d for d in nb.AP_DISTANCES if not any(no_ap) and all(r.rule_for(d, any_class) is not None for r in opened)]
+        table = Many(ground, first, shared)
+        if with_ap and len(shared) < len(nb.AP_DISTANCES):
+            _msg(messages, "note", _map_note(opened, no_ap, shared))
+
+    def read(r: Run, d: float, outside: set[str]) -> nb.Rows:
+        """The rows of one run at one distance: what every run evaluated and supports."""
+        rule = r.rule_for(d, any_class)
+        assert rule is not None
+        rows = _drop_outside(_keep(r.fetch_rows(rule, rec_index, score, cut, args["bands"], spec, near=d == main), frames_keep), outside)
+        return rows if ground is None else rows.take(~rows.is_label | _among(rows.object_key, ground.labels))
+
+    # The rows of one distance are large, so only those of the main distance are kept, and only of the first run and the one it is compared with now; of the
+    # others only what AP, --relax and the table need. The main distance is read last, when the others are gone. --relax: in order, each line needs the one before.
     relaxed: dict[Any, dict[float, dict[str, Any]]] = {}
+    answers: list[dict[str, Any]] = []
+    comparisons: list[dict[str, Any]] = []
+    first_rows: nb.Rows | None = None
+    first_ap: ApOf | None = None
     for ri, r in enumerate(opened):
-        ap: dict[Any, dict[float, dict[str, dict[str, Any]]]] | None = {} if _no_ap(store, r, any_class=any_class, with_ap=with_ap) is None else None
+        outside = r.boxes_where(ground.outside) if ground is not None else set()
+        ap: dict[Any, dict[float, dict[str, dict[str, Any]]]] | None = {} if no_ap[ri] is None else None
         lines = relax and ri == 0
         distances = [d for d in sorted({*nb.AP_DISTANCES, main}) if d == main or ((ap is not None or lines) and r.rule_for(d, any_class) is not None)]
         if not lines:
             distances.sort(key=lambda d: d == main)
         previous: nb.Rows | None = None
+        mine: nb.Rows | None = None
         for d in distances:
-            rows = mains[ri] if d == main and len(mains) > ri else read(ri, d)
+            rows = read(r, d, outside)
             for kind in _kinds(rows) if ap is not None or lines else ():
                 part = _of_kind(rows, kind)
                 if ap is not None:
@@ -620,16 +624,23 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
                 if lines and d in nb.AP_DISTANCES:
                     relaxed[kind][d] = nb.relax_row(part, None if previous is None else _of_kind(previous, kind), None, box_defined=r.box_defined)
                 del part
-            if d == main and len(mains) <= ri:
-                mains.append(rows)
+            if d == main:
+                mine = rows
             previous = rows if lines and d in nb.AP_DISTANCES else previous
             del rows  # before the next distance is read
-        del previous
-        aps.append(ap)
-    answers: list[dict[str, Any]] = []
-    for r, m, ap_of in zip(opened, mains, aps, strict=True):
-        answers += _answers(store, r, m, ap_of, recs, args=args, frames_by_kind=r.count_frames(scene, frames_keep),
+        del previous, outside
+        assert mine is not None
+        answers += _answers(store, r, mine, ap, recs, args=args, frames_by_kind=r.count_frames(scene, frames_keep),
                             scene_status=r.scene_status(scene) if scene else [], messages=messages)
+        if first_rows is None:
+            first_rows, first_ap = mine, ap
+        elif ground is not None:
+            comparisons += _compare((first, r), (first_rows, mine), (first_ap, ap), len(recs), args=args, cut=cut, scene=scene, common={**ground.counts(), "frames_set": frames_keep},
+                                    answers=answers, letter=run_letter(ri), box_defined=all(x.box_defined for x in opened))
+        if table is not None:
+            table.add(r, main_rules[ri], mine, ap, cut)
+        del mine  # before the next run is read
+    assert first_rows is not None
     for a in answers:
         if a.get("empty_reason"):
             _msg(messages, "note", a["empty_reason"])
@@ -638,11 +649,17 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
     result["operating_point"] = operating_point(first, args["distance"], cut, score=score, any_class=any_class)
     result["answers"] = answers
     if detail:
-        m0 = mains[0]
-        kinds = m0.label_kind[m0.is_label & (m0.label_in == nb.IN)].tolist()
+        kinds = first_rows.label_kind[first_rows.is_label & (first_rows.label_in == nb.IN)].tolist()
         result["label_kinds"] = [{"kind": k, "labels": n} for k, n in sorted(Counter(kinds).items(), key=lambda x: (-x[1], x[0] is None, str(x[0])))]
-    if len(opened) == 2:
-        comparisons = _compare(opened, mains, aps, len(recs), args=args, cut=cut, scene=scene, common=common, answers=answers)
+    if table is not None:
+        tables = table.tables(_kinds(first_rows), comparisons)
+        result["many"] = tables
+        # the score limits are always those of the first run; its sensor set chooses the objects unless one was asked for
+        chosen = picked.describe()
+        decides = chosen is not None and chosen["selection"]["chosen_by"] == "first_run"
+        result["first_decides"] = {"run": first.index, "sensor_set": chosen["name"] if chosen is not None and decides else None}
+        result["comparisons"] = [pair_of_many(c, tables) for c in comparisons]  # one per further run and label kind
+    elif comparisons:
         result["comparisons"] = comparisons  # one per label kind
         if len(comparisons) == 1:
             result["comparison"] = comparisons[0]  # the same object, for readers that know only `comparison`
@@ -652,7 +669,7 @@ def _compute(store: str | Location, *, names: Sequence[str] = (), where: Sequenc
     if relax:
         result["relax"] = _relax(store, first, relaxed)
     if list_kind:
-        result["list"] = _list(first, mains[0], list_kind, recs, list_limit)
+        result["list"] = _list(first, first_rows, list_kind, recs, list_limit)
     result["scene"] = first.scene_status(scene) if scene else []
     result["sensor_set"] = picked.describe()
     result["messages"] = messages

@@ -51,7 +51,7 @@ def store(tmp_path: Path) -> str:
 
 
 def add(store: str, name: str = "A", **kw: Any) -> dict[str, Any]:
-    return ok(app.add_run(store=store, data=str(Path(store).parent / "pred"), run_name=name, checkpoint_sha256=("a" if name == "A" else "b") * 64, **kw))
+    return ok(app.add_run(store=store, data=str(Path(store).parent / "pred"), run_name=name, checkpoint_sha256=name.lower() * 64, **kw))
 
 
 def counts(store: str, runs: tuple[str, ...] = ("A",), i: int = 0) -> tuple[int, int, int]:
@@ -267,6 +267,25 @@ def test_different_ranges_give_no_comparison_until_both_are_matched_within_the_s
     told = ok(app.list_contents(store=store))["contents"]
     assert sorted(m["to_compare"] for m in told["matching"]) == [False, False, True]
     assert {i["evaluation_range"] for m in told["models"] for i in m["imports"]} == {"40 m", "100 m" if wide else None}
+
+
+def test_three_different_ranges_give_one_refusal_that_lists_every_run_and_then_one_table(store):
+    for name, judged in (("A", ["100"]), ("B", ["40"]), ("C", ["60"]), ("D", ["40"])):
+        add(store, name, evaluation_range=judged)
+        ok(app.match(store=store, run=name))
+    res = app.metrics(store=store, runs=["A", "B", "C"])
+    assert (res.exit_code, res.problems[0].code) == (2, "RANGES_DIFFER") and res.result["ranges"] == ["100 m", "40 m", "60 m"]
+    text = res.problems[0].text
+    assert "(A 100 m, B 40 m, C 60 m)" in text and "all must be matched within 40 m" in text and "Match run A and run C within that" in text
+    assert [m["index"] for m in res.result["match"]] == [0, 2]
+    # two that agree in front do not hide the third one
+    assert [m["index"] for m in app.metrics(store=store, runs=["B", "D", "A"]).result["match"]] == [2]
+    match_as_told(store, res)
+    three = ok(app.metrics(store=store, runs=["A", "B", "C"]))
+    assert [[m[k] for k in ("recall", "fp")] for m in three["many"][0]["models"]] == [[4 / 6, 0]] * 3 and three["many"][0]["ground"]["labels"] == 6
+    assert [r["evaluation_range"]["to_compare"] for r in three["runs"]] == [True, False, True] and "run C: judged within 40 m" in texts(three, "note")
+    for two_only in (app.why, app.weakspots):
+        assert two_only(store=store, runs=["A", "B", "C"]).exit_code == 2
 
 
 def test_with_ranges_per_class_both_runs_can_need_a_match_set(store):

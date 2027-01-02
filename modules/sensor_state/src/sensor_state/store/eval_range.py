@@ -1,4 +1,4 @@
-"""Where the evaluation range of a run is kept (DR-45), and which match sets two runs are compared with.
+"""Where the evaluation range of a run is kept (DR-45), and which match sets two or more runs are compared with.
 
 A new run has the range in its manifest (``evaluation_range``, beside the limits and outside of the run id: it says how a model is judged, not what it
 delivered). ``match --evaluation-range`` writes one append-only catalog entry of kind ``evalrange``; a manifest is never changed. A run and the runs it
@@ -12,11 +12,13 @@ from __future__ import annotations
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import combinations
 from typing import Any, Literal
 
 from sensor_state.core.errors import AreasDiffer, RangesDiffer, UsageError
 from sensor_state.core.eval_range import FIX, GRID_OPTION, OPTION, UNKNOWN, EvalRange, Grid, common
 from sensor_state.core.ignore_areas import OUT
+from sensor_state.core.run_names import listed, run_letter
 from sensor_state.store.location import Location
 from sensor_state.store.manifest import (
     TO_COMPARE,
@@ -103,7 +105,7 @@ def take_range(src: Location, dst: Location, run_id: str) -> bool:
     return note_range(dst, run_id, wanted)
 
 
-# ------------------------------------------------------------------------------------------------------------------ two runs
+# -------------------------------------------------------------------------------------------------------------- several runs
 def _made(match: Mapping[str, Any]) -> EvalRange | None:
     return EvalRange.from_doc(match.get(FIELD))
 
@@ -121,21 +123,21 @@ def _same_but_range(like: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
 
 
 def comparable(loc: Location, ids: Sequence[str]) -> list[str]:
-    """The match sets to compare two runs with. Made within the same range: ``ids`` as they are. Else both have to be matched within the smaller range of
+    """The match sets to compare two or more runs with (one: as it is). Made within the same range: ``ids`` as they are. Else all have to be matched within the smaller range of
     every class (a range that is not known narrows nothing): a match set of that kind takes the place of the one named. One is missing:
-    :class:`RangesDiffer`, because finished pairs cannot be cut to a smaller range (a box outside may have taken the label of a box inside)."""
+    :class:`RangesDiffer` with every run to match, because finished pairs cannot be cut to a smaller range (a box outside may have taken the label of a box inside)."""
     sets = [read_unit(loc, "match", i)[1] for i in ids]  # type: ignore[index]
     areas = [m.get("ignore_areas") for m in sets]
     old = [i for i, a in enumerate(areas) if a != OUT]
 
     def refuse_old() -> None:
-        raise AreasDiffer(f"run {' and '.join('AB'[i] for i in old)} {'were' if len(old) > 1 else 'was'} matched before ignore areas were left out, so there is no fair comparison yet: match it again (no GPU: `match --run RUN`)",
+        raise AreasDiffer(f"run {listed([run_letter(i) for i in old])} {'were' if len(old) > 1 else 'was'} matched before ignore areas were left out, so there is no fair comparison yet: match it again (no GPU: `match --run RUN`)",
                           {"match": [{"index": i, "match_set_id": ids[i]} for i in old]})
 
-    if len(ids) == 2 and areas[0] != areas[1]:
+    if any(a != areas[0] for a in areas):
         refuse_old()
     ranges = [_made(m) for m in sets]
-    if len(ids) != 2 or _same(ranges[0], ranges[1]) or sets[0].get("dataset_version") != sets[1].get("dataset_version"):
+    if all(_same(a, b) for a, b in combinations(ranges, 2)) or len({m.get("dataset_version") for m in sets}) > 1:
         return list(ids)
     if old:  # a match within another range is made with today's rule, so it could never stand in for one of these
         refuse_old()
@@ -152,10 +154,10 @@ def comparable(loc: Location, ids: Sequence[str]) -> list[str]:
         else:
             out.append(found)
     if todo:
-        a, b = ["not known" if r is None else r.words() for r in ranges]
-        who = " and ".join(f"run {'AB'[t['index']]}" for t in todo)
-        raise RangesDiffer(f"different evaluation ranges (A {a}, B {b}), so there is no comparison yet: both must be matched within {wanted.words()}. Match {who} within that, "
-                           f"only for comparisons (no GPU; its own numbers stay): {'; '.join('`' + t['command'] + '`' for t in todo)}", {"range": wanted.doc(), "range_text": wanted.words(), "ranges": [a, b], "match": todo})
+        words = ["not known" if r is None else r.words() for r in ranges]
+        who = listed([f"run {run_letter(t['index'])}" for t in todo])
+        raise RangesDiffer(f"different evaluation ranges ({', '.join(f'{run_letter(i)} {w}' for i, w in enumerate(words))}), so there is no comparison yet: {'both' if len(ids) == 2 else 'all'} must be matched within {wanted.words()}. Match {who} within that, "
+                           f"only for comparisons (no GPU; its own numbers stay): {'; '.join('`' + t['command'] + '`' for t in todo)}", {"range": wanted.doc(), "range_text": wanted.words(), "ranges": words, "match": todo})
     return out
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from sensor_state.core.run_names import run_letter
 from sensor_state.sets.text import sensor_set_lines
 
 
@@ -122,6 +123,50 @@ def _compare_lines(c: Mapping[str, Any]) -> list[str]:
     return out
 
 
+_MANY = (("recall", "found", 3), ("precision", "correct", 3), ("f1", "F1", 3), ("fp", "false boxes", 0), ("fp_per_100_frames", "per 100 frames", 2), ("map", "mAP", 3),
+         ("position_error_m", "position error m", 2))
+
+
+def _many_lines(result: Mapping[str, Any], names: Sequence[str]) -> list[str]:
+    """Three or four runs: one table per label kind with one row per run, then what each differs from A with its interval."""
+    chosen = result["first_decides"]["sensor_set"]
+    decides = [*([] if result["operating_point"]["score_given"] else ["score limits"]), *([f"sensor set '{chosen}'"] if chosen else [])]
+    out = [f"the {' and the '.join(decides)} of A hold for all"] if decides else []
+    for t in result["many"]:
+        g = t["ground"]
+        out.append(f"{len(names)} models{f' [{t['label_kind']} labels]' if t['label_kind'] else ''}, counted on what all of them cover: {g['frames']} frames, {g['labels']} labels, "
+                   f"{g['recordings']} recordings; {g['hit_by_all']} selected labels found by all (the position error is on these)")
+        pairs = {c["b"]: {r["name"]: r for r in c["rows"]} for c in result["comparisons"] if c["label_kind"] == t["label_kind"]}
+        rows = [["", *(title for _, title, _ in _MANY), "found at A's number of false boxes", "left out: frames / labels / boxes"]]
+        for m in t["models"]:
+            equal = pairs[m["run"]]["equal_false_boxes"] if m["run"] in pairs else None
+            lost = m["left_out"]
+            rows.append([f"{run_letter(m['run'])} {names[m['run']]}", *(_n(m[k], digits) for k, _, digits in _MANY),
+                         _n(m["recall"] if equal is None else equal["b"]["recall"]) + (" (limit not reached)" if equal is not None and equal["note"] else ""),
+                         f"{lost['frames']} / {lost['labels']} / {lost['boxes']}"])
+        out += [f"  {line}" for line in _columns(rows)]
+        for b, by_name in pairs.items():
+            same, equal = by_name["same_limit"], by_name["equal_false_boxes"]
+            parts = [_difference(same, k, title) for k, title in (("recall", "found"), ("precision", "correct"), ("f1", "F1"), ("fp", "false boxes"))]
+            out.append(f"  {run_letter(b)} minus A: " + "; ".join([*parts, _difference(equal, "recall", "found at A's number of false boxes")]))
+            if same["interval"]["interval"] is None:
+                out.append(f"    no 95 % interval: {same['interval']['recordings']} recordings, {same['interval']['needed']} needed")
+        out.append("  mAP over " + (", ".join(f"{d:g}" for d in t["map_distances"]) + " m" if t["map_distances"] else "no distance: not given"))
+    return [*out, "Each interval is 95 %, not corrected for the number of models or queries."]
+
+
+def _difference(row: Mapping[str, Any], key: str, title: str) -> str:
+    iv = (row["interval"]["interval"] or {}).get(key)
+    d = row["difference"][key]["difference"]
+    digits = 1 if key == "fp" else 3  # false boxes are a count
+    return f"{title} {'n/a' if d is None else f'{d:+.3f}' if isinstance(d, float) else f'{d:+d}'}" + (f" ({_n(iv[0], digits)} to {_n(iv[1], digits)})" if iv is not None else "")
+
+
+def _columns(rows: Sequence[Sequence[str]]) -> list[str]:
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    return ["  ".join(v.ljust(w) if i == 0 else v.rjust(w) for i, (v, w) in enumerate(zip(r, widths, strict=True))).rstrip() for r in rows]
+
+
 def _relax_lines(rx: Mapping[str, Any]) -> list[str]:
     out = []
     for t in rx["tables"]:
@@ -183,11 +228,13 @@ def render_text(result: Mapping[str, Any]) -> str:
         t = result["table"]
         lines += [t["title"] or "query", *(["  " + t["purpose"]] if t["purpose"] else []), *_table_lines(t)]
     else:
-        if len(names) == 2:
-            lines.append(f"A = {names[0]}, B = {names[1]}")
+        if len(names) > 1:
+            lines.append(", ".join(f"{run_letter(i)} = {name}" for i, name in enumerate(names)))
+        if "many" in result:
+            lines += _many_lines(result, names)
         for a in result["answers"]:
             lines += _answer_lines(a, result["operating_point"], names)
-        for comp in result.get("comparisons") or ([result["comparison"]] if "comparison" in result else []):
+        for comp in () if "many" in result else result.get("comparisons") or ([result["comparison"]] if "comparison" in result else []):
             lines += _compare_lines(comp)
         if "relax" in result:
             lines += _relax_lines(result["relax"])

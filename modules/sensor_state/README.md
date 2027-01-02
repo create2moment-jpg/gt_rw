@@ -34,6 +34,7 @@ python -m sensor_state views    --store <store> --dialect duckdb|spark [--per-re
 python -m sensor_state gc       --store <store> [--dry-run] [--drop-compact]
 python -m sensor_state config   --profile 1v5r --json
 python -m sensor_state metrics  --store <store> [NAME ...] [--where TEXT] [--run NAME] [--distance 0.5|1|2|4] [--relax] [--by FACT]
+python -m sensor_state metrics  --store <store> --run A --run B --run C [--run D] [NAME ...] [--where TEXT] [--json]   # one table, one row per model, all on what every one of them covers; differences to the first
 python -m sensor_state export   --store <store> [--out DIR] [--run NAME] [--distance 2] [--any-class] [--filters DIR ...] [--version ID] --json
 python -m sensor_state weakspots --store <store> [--run A [--run B]] [--kind misses|false|both] [--top 10] [--min-labels 30] [--min-recordings 10] [--bands FILE.toml]
 python -m sensor_state why     --store <store> [NAME ...] [--where TEXT] [--run A [--run B]] [--kind misses|false|both] [--list CAUSE] [--limits FILE.toml] [--json]

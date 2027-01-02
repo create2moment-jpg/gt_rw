@@ -44,7 +44,7 @@ def _short(value: float) -> str:
 @dataclass(frozen=True)
 class Grid:
     """The rectangle labels are loaded from, m, x forward and y left. A centre counts when ``min <= value < max`` (the cell rule of a grid). ``boxes``: it cuts
-    boxes as well; only for a comparison of two runs with different grids, see :func:`common`."""
+    boxes as well; only for a comparison of runs with different grids, see :func:`common`."""
 
     x_min: float
     x_max: float
@@ -201,5 +201,5 @@ def common(ranges: Sequence[EvalRange | None]) -> EvalRange | None:
     if (x_min, x_max, y_min, y_max) == _within(None, far):
         return both
     if x_min >= x_max or y_min >= y_max:
-        raise UsageError("the grids of the two runs have no common part, so there is nothing to compare")
+        raise UsageError(f"the grids of the {'two' if len(ranges) == 2 else len(ranges)} runs have no common part, so there is nothing to compare")
     return replace(both, grid=Grid(x_min, x_max, y_min, y_max, boxes=any(s != sides[0] for s in sides)))
