@@ -224,6 +224,7 @@ export function injectDocsStyles() {
 .docs-start [data-tone="1"] { --tone: var(--green); }
 .docs-start [data-tone="2"] { --tone: var(--violet); }
 .docs-start [data-tone="3"] { --tone: var(--orange); }
+.docs-start [data-tone="4"] { --tone: var(--text-dim); }
 .docs-page .docs-start h2 { margin: 0 12px 10px; color: var(--tone); }
 .docs-start .docs-item { padding: 10px 12px; border-radius: 10px; }
 .docs-home b { display: block; margin-bottom: 2px; font-size: 15px; font-weight: 600; }

@@ -6,6 +6,9 @@
 
 /** The start page: the questions people come with. A page that is not in this workspace is left out. */
 export const START = [
+  { question: 'What is happening?', pages: [
+    { path: 'docs/OVERVIEW.md', title: 'Overview', text: 'What is being built, what waits for you, what comes next' },
+  ] },
   { question: 'What do I check next?', pages: [
     { path: 'docs/improvement_plans/CONCERNS.md', title: 'Concerns, one by one', text: 'Every doubt about data, model and evaluation: how to check it, what then' },
     { path: 'docs/dataset_checks/README.md', title: 'Dataset checks', text: 'Checks to run over the full dataset' },

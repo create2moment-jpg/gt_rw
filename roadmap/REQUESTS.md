@@ -1,5 +1,7 @@
 # Owner requests: tracker
 
+> Kept until 2026-12-29. **The current state is in [docs/OVERVIEW.md](../docs/OVERVIEW.md).**
+
 One line per owner request, newest last, with where it stands. Detail lives in BACKLOG.md and the linked docs;
 this list only makes sure nothing asked for gets lost. Status: ✅ on main · 🔍 in review · 🔨 being built ·
 📐 planned · ⏳ waiting for · 🎯 needs a check on the target (A6000).

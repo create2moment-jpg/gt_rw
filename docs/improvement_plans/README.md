@@ -19,7 +19,7 @@ improvement_plans/
 
 **Improving the GT model? Start with [GT_ROUTE.md](GT_ROUTE.md):** checks, prompts, training rules on one page.
 
-**Now:** first one table of errors from the 340 TEST sequences, then at most two levers. Nothing here has been measured on a real model yet.
+**What is being done now and next: [Overview](../OVERVIEW.md).**
 
 ## Pages
 | Page | Content |

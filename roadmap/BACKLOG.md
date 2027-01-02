@@ -1,5 +1,7 @@
 # Backlog: what is still to be implemented
 
+> **What is happening now and next: [docs/OVERVIEW.md](../docs/OVERVIEW.md).** This page is the archive of work items with their acceptance criteria. New topics get a line in the overview and a plan page.
+
 Ordered by priority. Each item has acceptance criteria so "done" is unambiguous. Status marks match [README.md](README.md).
 
 ## Guiding philosophy: build it like an independent vendor, integrate it as a patch

@@ -1,6 +1,8 @@
 # Project roadmap: GT Research Workspace
 
-What is implemented, what is in progress and what is still to do. This is the single status page for the project; update it whenever a commit changes the status of an item.
+> **The current state is in [docs/OVERVIEW.md](../docs/OVERVIEW.md).** This page shows the milestones until 2026-12-06.
+
+What is implemented, what is in progress and what is still to do. It was the status page until 2026-12-06.
 
 - **Guiding philosophy:** the workbench is built like an independent vendor's product and delivered to the GT project as reviewable patches. See [BACKLOG.md](BACKLOG.md#guiding-philosophy-build-it-like-an-independent-vendor-integrate-it-as-a-patch) and [../integration_package/README.md](../integration_package/README.md).
 - **Detailed backlog** with acceptance criteria: [BACKLOG.md](BACKLOG.md)
