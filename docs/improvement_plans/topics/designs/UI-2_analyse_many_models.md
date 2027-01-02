@@ -68,3 +68,19 @@ Running every pair on its own (three grounds, not comparable); a chart per metri
 
 **Steps:** (1) ranges and names for N, (2) common ground, (3) loop over pairs, common hits, shared distances, (4) command, schema, text, (5) measure at 3 and 4 models on
 1M labels, (6) workbench request, (7) page.
+
+## The answer for three or more runs (fixed between module and page)
+As for two runs, without `comparison`, plus `comparisons` (one per run i > 0 and label kind: `a` 0, `b` i, `label_kind`, `rows` with `same_limit` and `equal_false_boxes`) and:
+
+```
+"many": [                                  # one per label kind, like `comparisons`
+  {"label_kind": null | text,
+   "ground": {"recordings": n, "frames": n, "labels": n, "hit_by_all": n},
+   "map_distances": [0.5, 1, 2, 4],        # the distances all runs have; [] = no mAP
+   "models": [{"run": i, "recall": x|null, "precision": x|null, "f1": x|null, "fp": n|null, "fp_per_100_frames": x|null,
+               "map": x|null, "position_error_m": x|null,      # position error: on the labels hit by all
+               "left_out": {"frames": n, "labels": n, "boxes": n}}]}],   # what this run has alone or not for all: of ITS rows, how many do not count here
+"first_decides": {"run": 0, "sensor_set": text | null}
+```
+Ratios are 0 to 1. Run i is called A, B, C, D in texts. The differences and intervals of the columns come from `comparisons` of the same `b` and `label_kind`.
+Refusals keep their codes; `ranges_differ` lists every run to match in `match` with its `index`.
