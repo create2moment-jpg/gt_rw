@@ -8,6 +8,7 @@ import { h, clear, isAbortError } from '../../core/util.js';
 import { segmented } from '../../components/ui.js';
 import { PALETTE, UNKNOWN_COLOR } from './sensor_state_model.js';
 import { refusal, count, runLabel } from './metrics_logic.js';
+import { chooseRun } from './metrics_many_logic.js';
 import { theme } from './metrics_charts.js';
 import { causeLine } from './metrics_why_logic.js';
 import { chip, selectionLine } from './sets_ui.js';
@@ -88,7 +89,7 @@ export function createWeakPanel(o) {
 
   function picker(/** @type {'a' | 'b'} */ k, /** @type {string} */ label) {
     const sets = o.sets();
-    const s = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': label, onchange: () => { st[k] = s.value; if (st.a === st.b) st.b = ''; load(true); } },
+    const s = /** @type {HTMLSelectElement} */ (h('select', { class: 'select', 'aria-label': label, onchange: () => { chooseRun(st, k, s.value); load(true); } },
       k === 'b' ? h('option', { value: '' }, 'no comparison') : null, sets.filter((m) => k === 'a' || m.match_set_id !== st.a).map((m) => h('option', { value: m.match_set_id }, runLabel(m, sets)))));
     s.value = st[k];
     return h('label', { class: 'mx-field' }, label, s);

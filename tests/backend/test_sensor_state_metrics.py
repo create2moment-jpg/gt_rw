@@ -47,11 +47,16 @@ print(json.dumps({"kind": "metrics", "args": a, "sql": sql, "table": {"rows": [[
 def make_results(root: Path) -> None:
     """Two synthetic runs with a match set each; m1 has the distances 2 and 4 m, m2 all four."""
     (root / "catalog").mkdir(parents=True)
-    dist = {"m1": (2.0, 4.0), "m2": (0.5, 1.0, 2.0, 4.0)}
-    for i, (run, ms) in enumerate((("r1", "m1"), ("r2", "m2"))):
+    add_results(root, {"m1": (2.0, 4.0), "m2": (0.5, 1.0, 2.0, 4.0)})
+
+
+def add_results(root: Path, dist: dict[str, tuple[float, ...]]) -> None:
+    """A run with a match set per entry: ``m1`` belongs to ``r1``, with these distances."""
+    for ms in dist:
+        i, run = int(ms[1:]) - 1, f"r{ms[1:]}"
         (root / "runs" / run).mkdir(parents=True)
         (root / "matches" / ms).mkdir(parents=True)
-        (root / "runs" / run / "manifest.json").write_text(json.dumps({"limits": {"score_min": 0.05}, "files": {}}))
+        (root / "runs" / run / "manifest.json").write_text(json.dumps({"limits": {"score_min": 0.1 if run == "r3" else 0.05}, "files": {}}))
         rules = {("strict" if d == 2.0 else f"d{int(d * 10)}"): {**RULE, "distance_m": d} for d in dist[ms]}
         (root / "matches" / ms / "manifest.json").write_text(json.dumps({"run_id": run, "dataset_version": "v1", "rules": rules}))
         (root / "catalog" / f"{i}1.json").write_text(json.dumps({"kind": "run", "id": run, "run_name": f"model_{run}", "source_kind": "synthetic", "manifest": f"runs/{run}/manifest.json"}))
@@ -219,6 +224,33 @@ def test_a_limit_the_data_cannot_answer_is_refused_with_what_is_possible(env):
     with pytest.raises(M.DistanceMissing) as e:
         env.post("run", text="", runs=["m1"], distance=0.5)
     assert e.value.details == {"match_set_id": "m1", "distances": [2.0, 4.0]} and env.starts() == 0
+
+
+def test_three_and_four_runs_ask_for_one_table_without_a_list_or_other_distances(env):
+    add_results(env.store, {"m3": (2.0, 4.0), "m4": (2.0, 4.0), "m5": (2.0, 4.0)})
+    for runs in (["m1", "m2", "m3"], ["m4", "m3", "m2", "m1"]):
+        a = env.post("run", text="x_m > 1", runs=runs, label_kind="auto")["answer"]["args"]
+        assert a[1:] == [*(f"--run={r}" for r in runs), "--distance=2.0", "--json", "--where=x_m > 1", "--where=label_kind = 'auto'"]
+    started = env.starts()
+    for doc in ({"runs": ["m1", "m2", "m3", "m4", "m5"]}, {"runs": ["m1", "m2", "m1"]}, {"runs": ["m1", "m2", "m3"], "list": "misses"}):
+        with pytest.raises(BadRequest):
+            env.post("run", text="", **doc)
+    with pytest.raises(BadRequest):                                            # the causes compare two at most
+        env.post("why", text="", runs=["m1", "m2", "m3"])
+    assert env.starts() == started
+    got = env.post("run", text="SELECT 1", runs=["m2", "m1", "m3"])["answer"]["args"]
+    assert [x for x in got if x.startswith("--run=")] == ["--run=m2"]
+
+
+def test_a_refusal_for_three_runs_names_every_run_that_must_be_matched(env):
+    add_results(env.store, {"m3": (2.0, 4.0), "m4": (2.0, 4.0)})
+    with pytest.raises(M.DistanceMissing) as e:
+        env.post("run", text="", runs=["m1", "m2", "m4"], distance=0.5)
+    assert e.value.details == {"match": [{"index": 0, "match_set_id": "m1"}, {"index": 2, "match_set_id": "m4"}], "distances": [2.0, 4.0]}
+    assert "model_r1 and model_r4 were not matched with 0.5 m" in e.value.message
+    with pytest.raises(BadRequest) as low:                                     # the limit that all can answer, not the one of the first that refuses
+        env.post("run", text="", runs=["m1", "m2", "m3"], score=0.01)
+    assert low.value.details == {"lowest_score": 0.1} and env.starts() == 0
 
 
 def test_a_store_without_match_sets_says_so(env):

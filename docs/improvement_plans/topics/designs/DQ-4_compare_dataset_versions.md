@@ -86,7 +86,7 @@ Status: **step 1 is built (2027-01-02), not reviewed yet**: F1 to F4 were all re
 
 The wrapper stops after 120 s [R: BE/result_layers/versions.py:23]; use the setting `sensor_state.metrics_timeout_s` instead.
 
-**Interface (additive, contract 1.18, because step 1 took 1.16, `versions --use` took 1.17 and already gives `changes.frames`; default output unchanged)**
+**Interface (additive, contract 1.19, because step 1 took 1.16, `versions --use` took 1.17, three or four runs (UI-2) took 1.18 and already gives `changes.frames`; default output unchanged)**
 ```
 python -m sensor_state versions --store S --changes [OLD NEW] --detail [--labels asked.json] --json
 ```

@@ -89,6 +89,13 @@ const CSS = `
 .mx-setfield .select { max-width: 150px; } .st-sethelp { flex-basis: 100%; max-width: 90ch; margin: 0; } .st-sethelp[hidden] { display: none; }
 .st-chip { cursor: help; } .st-setnote { font-size: var(--fs-xs); } .mx-selset small { color: var(--text-dim); } .st-oldstore { max-width: 90ch; line-height: 1.4; flex-wrap: wrap; }
 .st-border { max-width: 90ch; }
+.mx-field .mx-add { width: 108px; color: var(--accent); } .mx-field .btn-icon { margin-left: -2px; }
+.mx-many-say { margin: 0 0 4px; font-size: var(--fs-sm); } .mx-many { max-height: none; margin-top: 8px; } .mx-many:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.mx-many .mx-tbl th, .mx-many .mx-tbl td { vertical-align: top; padding: 7px 8px; } .mx-many .mx-tbl thead th { white-space: normal; vertical-align: bottom; } .mx-many .mx-tbl thead td { border-bottom: 0.5px solid var(--border-strong); }
+.mx-many .mx-tbl th:first-child { left: 0; z-index: 1; } .mx-many .mx-tbl tbody th { top: auto; font-size: var(--fs-sm); font-weight: 400; color: var(--text); border-bottom: 0.5px solid var(--border); }
+.mx-many-name { display: block; min-width: 92px; max-width: 150px; white-space: normal; overflow-wrap: anywhere; } .mx-many-v { font-size: var(--fs-md); font-weight: 600; } .mx-many-v.none { color: var(--text-faint); font-weight: 400; }
+.mx-many small { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--text-dim); line-height: 1.4; } .mx-many .mx-many-note { white-space: normal; max-width: 120px; margin-left: auto; }
+.mx-many-do .mx-link { display: block; margin-left: auto; line-height: 1.6; } .mx-many-do .mx-link:disabled { color: var(--text-faint); cursor: default; text-decoration: none; }
 .mx-better { font-weight: 650; } .mx-foot { color: var(--text-dim); font-size: var(--fs-xs); margin: 8px 0 0; line-height: 1.5; }
 .mx-note { padding: 18px 20px; } .mx-note h3 { margin: 0 0 6px; font-size: var(--fs-lg); font-weight: 650; }
 .mx-note p { margin: 0 0 10px; color: var(--text-dim); max-width: 74ch; line-height: 1.5; }

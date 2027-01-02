@@ -62,6 +62,7 @@ SUITES.push('./test_sensor_state.js');
 SUITES.push('./test_sensor_state_races.js');
 SUITES.push('./test_metrics.js');
 SUITES.push('./test_metrics_range.js');
+SUITES.push('./test_metrics_many.js');
 SUITES.push('./test_metrics_weak.js');
 SUITES.push('./test_metrics_report.js');
 SUITES.push('./test_sets.js');

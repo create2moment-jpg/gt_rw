@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * The answer of a selection as cards: one line that says what was counted, the main numbers, why objects are missed, what a looser match changes,
- * the groups; or two runs side by side; or the table of a SELECT. Draws only; what a click does is the view's (`Actions`).
+ * the groups; or two runs side by side; or one table of three or four (metrics_many.js); or the table of a SELECT. Draws only; what a click does is the view's (`Actions`).
  */
 import { h } from '../../core/util.js';
 import { segmented } from '../../components/ui.js';
@@ -10,6 +10,7 @@ import { pairBar, rangeBar, relaxCharts, theme } from './metrics_charts.js';
 import { fineCard, changeCard } from './metrics_why.js';
 import { changeRows, fineOf } from './metrics_why_logic.js';
 import { rangeLine } from './metrics_range.js';
+import { manyTable } from './metrics_many.js';
 import { chip, noDot, selectionLine } from './sets_ui.js';
 import { compareLines, count, detectionLines, detectionOf, emptyReason, isEmpty, labelOnlyFact, notes, num, rangeText, relaxRows, signed, unknownShare, whyParts } from './metrics_logic.js';
 
@@ -24,8 +25,10 @@ import { compareLines, count, detectionLines, detectionOf, emptyReason, isEmpty,
  * @property {(metres: number | null, run: number) => void} [range] match run 0 or 1 again with an evaluation range (null: the one that is set)
  * @property {(run: number) => void} [again] match run 0 or 1 again as it is, on a page without the form for a range
  * @property {(row: any) => void} open open a recording in the player
+ * @property {(run: number) => void} [pair] three or more runs: open one against the first
+ * @property {(run: number) => void} [first] three or more runs: make one the first
  */
-/** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions, fine?: any, fineNote?: string, who?: string[], names?: string[], roles?: string[]}} View doc: the module's answer; fine: the answer of `why` for the same selection, when it is there; who / names: identity line and name of run A and B (identity.js); roles: what A and B are ("reference", "selected") */
+/** @typedef {{doc: any, synthetic: string[], kind: string, by: string, list: string, why: string, run: string, act: Actions, fine?: any, fineNote?: string, setChosen?: boolean, who?: string[], names?: string[], roles?: string[]}} View doc: the module's answer; fine: the answer of `why` for the same selection, when it is there; who / names: identity line and name of the runs (identity.js); setChosen: the sensor set was chosen on the page; roles: what A and B are ("reference", "selected") */
 
 /** @param {string} text @param {() => void} fn */
 const link = (text, fn) => h('button', { class: 'mx-link', type: 'button', onclick: fn }, text);
@@ -39,6 +42,7 @@ const card = (title, sub, ...kids) => h('section', { class: 'mx-card' }, title ?
 /** @param {View} v @returns {HTMLElement[]} */
 export function resultCards(v) {
   const { doc } = v, a = doc.answers[0], boxes = a.counts.fp !== null;
+  if (doc.many) return [card('', null, truth(v), doc.answers.every(isEmpty) ? emptyNote(v) : manyTable(doc, v.names || [], v.act, v.setChosen), noteLines(doc))];
   if (isEmpty(a)) return [card('', null, who(v), truth(v), emptyNote(v))];
   if (doc.comparison) return /** @type {HTMLElement[]} */ ([card('', null, who(v), truth(v), compareTable(v)),
     h('div', { class: 'mx-two mx-even' }, whyCard(a, v, 'a'), whyCard(doc.answers[1] || a, v, 'b')), whyFalse(a, v, 'a'), whyFalse(doc.answers[1] || a, v, 'b'), changes(v), relaxCard(v, boxes), groupsCard(a, v, boxes)].filter(Boolean));
@@ -69,12 +73,13 @@ function truth(v, rule = true) {
   return h('div', { class: 'mx-truth' },
     rule ? h('span', null, op.any_class ? 'any class' : 'same class', ' within ', h('b', null, `${op.distance_m} m`)) : null,
     rule ? h('span', { title: classes.map(([k, x]) => `${k}: ${x}`).join('\n') || null }, 'score ', h('b', null, `≥ ${num(op.score_limit)}`), op.score_given ? '' : classes.length ? ' (own limits per class)' : ' (release limit)') : null,
-    h('span', null, h('b', null, count(a.counts.labels, 'object')), ` in ${count(a.counts.recordings, 'recording')}`),
+    doc.many ? h('span', { title: 'Only frames, objects and boxes that every model covers are in the numbers.' }, h('b', null, count(doc.many.ground.labels, 'object')), ` in ${count(doc.many.ground.frames, 'frame')} of ${count(doc.many.ground.recordings, 'recording')}, covered by all ${doc.runs.length} models`)
+      : h('span', null, h('b', null, count(a.counts.labels, 'object')), ` in ${count(a.counts.recordings, 'recording')}`),
     h('span', { title: 'Objects for which the store cannot say whether they belong to the selection. They are in no number, only in the ranges.' },
       share > 0 ? [h('b', null, `${Math.round(100 * share) || '< 1'} %`), ` unknown (${a.unknown.labels} more)`] : 'nothing unknown'),
     rule && v.kind ? h('span', null, `${v.kind === 'auto' ? 'automatic' : v.kind} labels`) : null,
     ...rangeLine(doc, v.act),
-    chip(doc.sensor_set), selectionLine(doc.sensor_set),
+    chip(doc.sensor_set), doc.many ? null : selectionLine(doc.sensor_set),
     ...(((doc.sensor_set && doc.sensor_set.notes) || []).map((/** @type {string} */ n) => h('span', { class: 'dim st-setnote' }, noDot(n)))),
     v.synthetic.length ? h('span', null, h('span', { class: 'badge badge-warn', title: `${v.synthetic.join(' and ')}: made from the labels plus noise, not by a model. The numbers show how this page behaves, not how good a model is.` }, 'synthetic boxes')) : null);
 }
@@ -214,7 +219,6 @@ function groupsCard(a, v, boxes) {
   const all = (a.by || []).filter((/** @type {any} */ r) => r.labels || r.fp), ap = v.by === 'class' && a.ap && a.ap.available ? a.ap.classes : null, recs = v.by === 'recording_key';
   const rows = v.by === 'distance' ? all.sort((/** @type {any} */ x, /** @type {any} */ y) => (parseFloat(x.group) || 0) - (parseFloat(y.group) || 0)) : all;
   const bar = (/** @type {number | null} */ x) => cell(x === null ? '–' : [h('span', { class: 'mx-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * x}%` })), num(x)]);
-  const n = notes(v.doc);
   return h('section', { class: 'mx-card' },
     h('h3', null, 'By', segmented([{ value: 'class', label: 'Class' }, { value: 'distance', label: 'Distance' }, { value: 'recording_key', label: 'Recording' }], v.by, v.act.by, 'Group by'), v.doc.comparison ? h('small', null, 'run A') : null),
     h('div', { class: 'mx-scroll' }, h('table', { class: 'mx-tbl' },
@@ -225,7 +229,13 @@ function groupsCard(a, v, boxes) {
           cell(groupName(v.by, r.group), ''), cell(r.labels), cell(r.tp), cell(r.fn), boxes ? cell(r.fp) : null, bar(r.recall), boxes ? [bar(r.precision), cell(num(r.f1))] : null,
           ap ? h('td', { class: 'r', title: ap[r.group] && ap[r.group].mean === null ? `Shown from ${a.ap.min_labels} objects.` : null }, num(ap[r.group] && ap[r.group].mean)) : null);
       })))),
-    n.length ? h('details', null, h('summary', null, count(n.length, 'note')), n.map((t) => h('p', { class: 'mx-foot' }, t))) : null);
+    noteLines(v.doc));
+}
+
+/** What the module adds to the numbers, folded. @param {any} doc */
+function noteLines(doc) {
+  const n = notes(doc);
+  return n.length ? h('details', null, h('summary', null, count(n.length, 'note')), n.map((t) => h('p', { class: 'mx-foot' }, t))) : null;
 }
 
 /** @param {View} v */

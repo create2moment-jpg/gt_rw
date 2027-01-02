@@ -38,8 +38,9 @@ export async function register(base) {
       expect(C.groupCounts(all)).toEqual({ all: 1, some: 1, none: 2 });
       expect([n(undefined, undefined, undefined, 'all'), n(undefined, undefined, undefined, 'some'), n(undefined, undefined, undefined, 'none')]).toEqual([1, 1, 2]);
     });
-    it('the two models for the analysis: who has it against who has not, else the first two', () => {
-      expect([C.pairOf(1, []), C.pairOf(2, []), C.pairOf(3, ['not', undefined, 'has']), C.pairOf(4, [undefined, undefined, 'not', undefined])]).toEqual([[0], [0, 1], [2, 0], [2, 0]]);
+    it('the models for the analysis: all shown ones up to four, who has it first, then who has not', () => {
+      expect([C.analysedOf(1, []), C.analysedOf(2, []), C.analysedOf(3, ['not', undefined, 'has']), C.analysedOf(6, [undefined, undefined, 'not'])]).toEqual([[0], [0, 1], [2, 0, 1], [2, 0, 1, 3]]);
+      expect([C.analyseWords([2], 1), C.analyseWords([2, 1], 2), C.analyseWords([1, 2, 3], 3), C.analyseWords([1, 2, 4, 5], 6)]).toEqual(['Weak spots in all sequences', 'Analyse 2 and 1 in all sequences', 'Analyse these 3 in all sequences', 'Analyse 1, 2, 4 and 5 in all sequences']);
     });
     it('the total it chooses from: labelled objects, false boxes or both, each object once', () => {
       const t = (/** @type {any} */ gt, group = '') => C.totalOf(all, { gt, layers: ['has', undefined] }, group);
@@ -85,7 +86,7 @@ export async function register(base) {
       const infos = [...INFOS.map((i, k) => ({ ...i, slot: k, line: 'solid', score_floor: 0.1, limits: {} })), { id: 'C', name: 'C', family: 'fc', slot: 2, line: 'solid', score_floor: 0.1, limits: {}, release_score: 0.5 }];
       const st = { on: false, shown: { fa: true, fb: true, fc: true }, limits: /** @type {Record<string, number>} */ ({}), solo: '', distance: 2, scope: 'own' };
       let now = ev, asked = 0;
-      const p = new P.LayersPanel(/** @type {any} */ ({ st, color: () => '#f00', line: () => 'solid', base: '', gtShown: () => true, recording: () => 'r', pair: () => [0, 1], analyse: () => { asked++; }, together: () => [],
+      const p = new P.LayersPanel(/** @type {any} */ ({ st, color: () => '#f00', line: () => 'solid', base: '', gtShown: () => true, recording: () => 'r', analysed: () => [0, 1], analyse: () => { asked++; }, together: () => [],
         env: () => ({ infos, all: infos, absent: 0, set, ev: now, mask: 3, frame: 0, solo: -1, state: 'ready', message: '', sel: null, rec: null, labelBox: () => null }),
         limit: (/** @type {string} */ k, /** @type {number} */ v) => { st.limits[k] = v; now = L.evaluate(set, [v, 0.5]); p.renderTable(); } }));
       try {

@@ -25,6 +25,7 @@ from .metrics_text import MAX_TEXT, condition_parts, is_select
 from .settings import value
 
 LISTS = ("misses", "false", "hits", "edge")
+MAX_RUNS = 4          # as the module: one table with a row per model; lists and causes stay with one or two
 FIELDS = {"text", "runs", "score", "distance", "any_class", "by", "list", "label_kind", "sensor_set", "client"}
 _COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _CLIENT = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -80,9 +81,10 @@ def _grid_args(grid: Any) -> list[str]:
 
 
 class Request:
-    """A checked request. ``args`` are its command line arguments (without the text of a complete SELECT, which goes into a file)."""
+    """A checked request. ``args`` are its command line arguments (without the text of a complete SELECT, which goes into a file). ``most``: how many
+    runs may be given; what compares two (``why``) keeps two."""
 
-    def __init__(self, doc: dict[str, Any], root: Path) -> None:
+    def __init__(self, doc: dict[str, Any], root: Path, most: int = 2) -> None:
         extra = set(doc) - FIELDS
         if extra:
             raise BadRequest(f"unknown field {sorted(extra)[0]!r}")
@@ -98,8 +100,8 @@ class Request:
         if self.select and not sets and (runs is None or runs == []):
             self.runs = []                       # a complete SELECT on facts needs no run: the module runs it on the facts alone
         else:
-            if not isinstance(runs, list) or not 1 <= len(runs) <= 2 or not all(isinstance(r, str) for r in runs) or len(set(runs)) != len(runs):
-                raise BadRequest("runs: one match set, or two different ones to compare")
+            if not isinstance(runs, list) or not 1 <= len(runs) <= most or not all(isinstance(r, str) for r in runs) or len(set(runs)) != len(runs):
+                raise BadRequest("runs: one match set, or two different ones to compare" if most == 2 else f"runs: 1 to {most} different match sets")
             if not sets:
                 raise NoResults("This store has no matched run yet, so there is nothing to score. A complete SELECT on facts "
                                 "(for example the stats_ queries) runs without one.")
@@ -119,20 +121,32 @@ class Request:
             raise BadRequest("by: the name of one fact")
         if self.list and self.list not in LISTS:
             raise BadRequest(f"list: one of {', '.join(LISTS)}")
+        if self.list and len(self.runs) > 2:
+            raise BadRequest("A list shows one model, or two that are compared. Open one of the models against the first one to see its list.")
         if not isinstance(self.kind, str) or not re.fullmatch(r"[A-Za-z0-9_ -]{0,40}", self.kind):
             raise BadRequest("label_kind: not a kind of label")
         self._check_match()
 
     def _check_match(self) -> None:
-        for r in self.rows:
-            low = r.get("lowest_score")
-            if self.score is not None and low is not None and self.score < low - 1e-12:
-                raise BadRequest(f"{r['run_name']} stored no boxes with a score under {low:g}, so a lower limit would show nothing new. The lowest "
+        """A limit or a distance the stored matches cannot answer. Three or more runs: the refusal names all of them, so that one repair is enough."""
+        if self.score is not None:
+            high = [(r["lowest_score"], r["run_name"]) for r in self.rows if r.get("lowest_score") is not None and self.score < r["lowest_score"] - 1e-12]
+            if high:
+                low, name = max(high) if len(self.rows) > 2 else high[0]
+                raise BadRequest(f"{name} stored no boxes with a score under {low:g}, so a lower limit would show nothing new. The lowest "
                                  f"useful limit is {low:g}.", {"lowest_score": low})
-            have = r.get("distances") or []
-            if not self.any_class and have and not any(abs(self.distance - d) < 1e-9 for d in have):
-                raise DistanceMissing(f"{r['run_name']} was not matched with {self.distance:g} m (it has {', '.join(f'{d:g}' for d in have)} m). Match it "
-                                      "again with this distance; the match set you have stays.", {"match_set_id": r["match_set_id"], "distances": have})
+        have = [r.get("distances") or [] for r in self.rows]
+        lacking = [] if self.any_class else [i for i, ds in enumerate(have) if ds and not any(abs(self.distance - d) < 1e-9 for d in ds)]
+        if not lacking:
+            return
+        if len(self.rows) > 2:
+            shared = [d for d in have[lacking[0]] if all(not ds or d in ds for ds in have)]
+            raise DistanceMissing(f"{' and '.join(self.rows[i]['run_name'] for i in lacking)} {'was' if len(lacking) == 1 else 'were'} not matched with {self.distance:g} m. "
+                                  "Match again with this distance; the match sets you have stay.",
+                                  {"match": [{"index": i, "match_set_id": self.rows[i]["match_set_id"]} for i in lacking], "distances": shared})
+        r, ds = self.rows[lacking[0]], have[lacking[0]]
+        raise DistanceMissing(f"{r['run_name']} was not matched with {self.distance:g} m (it has {', '.join(f'{d:g}' for d in ds)} m). Match it "
+                              "again with this distance; the match set you have stays.", {"match_set_id": r["match_set_id"], "distances": ds})
 
     def key(self, root: Path) -> tuple:
         return (str(root), set_stamp(root), tuple(self.runs), self.text, self.score, self.distance, self.any_class, self.by, self.list, self.kind, self.sensor_set)
@@ -155,7 +169,7 @@ class Request:
             return [*a, f"--list={self.list}"]
         if self.by:
             a.append(f"--by={self.by}")
-        return a if self.any_class else [*a, "--relax"]
+        return a if self.any_class or len(self.runs) > 2 else [*a, "--relax"]
 
 
 class Metrics:
@@ -189,7 +203,7 @@ class Metrics:
     # ------------------------------------------------------------------------------------------------ calculate
     def run(self, doc: dict[str, Any]) -> dict[str, Any]:
         root = self._root()
-        q = Request(doc, root)
+        q = Request(doc, root, MAX_RUNS)
         key = q.key(root)
         hit = self._cache.get(key)
         if hit is not None:

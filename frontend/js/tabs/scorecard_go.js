@@ -11,13 +11,13 @@ import { isAbortError } from '../core/util.js';
 
 /**
  * The weak spots or the query view of a model in "Weak spots & queries".
- * @param {AppContext} ctx @param {{a: string, b?: string | null, mode: 'weak' | 'query', kind?: string, text?: string, list?: string, why?: string,
- *   run?: 'a' | 'b', weakTab?: string, distance?: number}} o why: one reason of the misses; run: whose list, of two
+ * @param {AppContext} ctx @param {{a: string, b?: string | null, more?: string[], mode: 'weak' | 'query', kind?: string, text?: string, list?: string, why?: string,
+ *   run?: 'a' | 'b', weakTab?: string, distance?: number}} o more: a third and fourth model (query view); why: one reason of the misses; run: whose list, of two
  */
-export function openCohorts(ctx, { a, b = null, mode, kind = '', text = '', list = '', why = '', run = 'a', weakTab = '', distance = 2 }) {
+export function openCohorts(ctx, { a, b = null, more = [], mode, kind = '', text = '', list = '', why = '', run = 'a', weakTab = '', distance = 2 }) {
   const tab = ctx.tabState('cohorts');
   tab.source = 'sensor_state';
-  tab.metrics = { ...(tab.metrics || {}), a, b: b || '', mode, weakTab, text, name: '', list, why, run: b ? run : 'a', page: 0, score: null, distance, any: false, kind, set: '' };
+  tab.metrics = { ...(tab.metrics || {}), a, b: b || '', more, back: null, mode, weakTab, text, name: '', list, why, run: b ? run : 'a', page: 0, score: null, distance, any: false, kind, set: '' };
   ctx.navigate('cohorts');
 }
 

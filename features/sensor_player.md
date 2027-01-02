@@ -46,7 +46,8 @@ Hints are **hypotheses** (labelled so everywhere), never classifications.
    - **Labelled objects found** by all / by some / by none of the shown models, counted in every frame; click a number to see only these. The objects are listed
      below it, a click goes there. The views, the step arrows, `n` and the blue row of the strip follow.
    - **Analyse 1 and 2 in all sequences** (below the models): opens Weak spots & queries with these two models and shows what changed between them, over every
-     sequence. It compares two at a time; with more shown, a tick on one and "not" on another choose the two. One model shown: its weak spots.
+     sequence. Three or four shown: **Analyse these 3 in all sequences**, one table with a row per model; the one with a tick comes first and the others are compared
+     with it. More than four shown: the button names the four it takes. One model shown: its weak spots.
    - **Bicycles, motorbikes, trucks and buses of an older import:** they counted as wrong class. The note under the models has the button that corrects it,
      without the GPU (also on the Scorecard); the old result stays in the store.
    - **Filters:** value ranges on any field (`+ filter`, presets such as "moving radar"); they also apply to the statistics.

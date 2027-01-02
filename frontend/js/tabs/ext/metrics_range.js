@@ -5,7 +5,7 @@
  */
 import { h } from '../../core/util.js';
 
-const MAX_M = 1000;
+const MAX_M = 1000, LETTERS = 'ABCD';
 /** The open form: the card is drawn again when a slower answer arrives, and what was typed must stay. @type {{id: string, text: string} | null} */
 let draft = null;
 
@@ -30,7 +30,7 @@ export function rangeItems(runs) {
 /** Ignore areas: left out (how much lies in them), or the run was matched before they were. @param {any[]} runs @returns {ReturnType<typeof rangeItems>} */
 function areaItems(runs) {
   const all = runs.map((r, run) => ({ run, r: r && r.ignore_areas })).filter((x) => x.r);
-  const old = all.filter((x) => !x.r.left_out), who = (/** @type {number} */ run) => (all.length === 2 ? `${'AB'[run]}: ` : '');
+  const old = all.filter((x) => !x.r.left_out), who = (/** @type {number} */ run) => (all.length > 1 ? `${LETTERS[run]}: ` : '');
   if (old.length) return old.map(({ run }) => ({ run, warn: true, ask: 'again', text: `${who(run)}ignore areas still count`, title: 'These boxes were matched before ignore areas were left out: a box in such an area counts as false. Match again; no GPU is needed.' }));
   const n = all.length ? all[0].r : { labels: 0, boxes: 0 };
   return n.labels || n.boxes ? [{ run: 0, warn: false, ask: 'none', text: 'ignore areas left out', title: `${n.labels} objects and ${n.boxes} boxes lie in ignore areas. They count nowhere.` }] : [];
@@ -38,12 +38,12 @@ function areaItems(runs) {
 
 /** @param {any[]} runs @returns {ReturnType<typeof rangeItems>} */
 function rangesOf(runs) {
-  const all = runs.map((r, run) => ({ run, r: r && r.evaluation_range })).filter((x) => x.r), two = all.length === 2, joined = two && all.some((x) => x.r.to_compare);
-  const known = all.filter((x) => x.r.state === 'known'), same = two && known.length === 2 && rangeWords(all[0].r.match_set) === rangeWords(all[1].r.match_set);
+  const all = runs.map((r, run) => ({ run, r: r && r.evaluation_range })).filter((x) => x.r), several = all.length > 1, joined = several && all.some((x) => x.r.to_compare);
+  const known = all.filter((x) => x.r.state === 'known'), same = several && known.length === all.length && new Set(all.map((x) => rangeWords(x.r.match_set))).size === 1;
   return (same ? all.slice(0, 1) : all).map(({ run, r }) => {
-    if (joined && r.state === 'known') return { run, warn: false, ask: 'none', text: `${same ? 'both' : `${'AB'[run]}:`} judged within ${rangeWords(r.match_set)}, to compare them`,
-      title: all.filter((x) => x.r.to_compare).map((x) => `${'AB'[x.run]} alone is judged ${x.r.noted ? `within ${rangeWords(x.r.noted)}` : 'without a range'}.`).join(' ') };
-    const who = two && !same ? `${'AB'[run]}: ` : '';
+    if (joined && r.state === 'known') return { run, warn: false, ask: 'none', text: `${same ? (all.length === 2 ? 'both' : 'all') : `${LETTERS[run]}:`} judged within ${rangeWords(r.match_set)}, to compare them`,
+      title: all.filter((x) => x.r.to_compare).map((x) => `${LETTERS[x.run]} alone is judged ${x.r.noted ? `within ${rangeWords(x.r.noted)}` : 'without a range'}.`).join(' ') };
+    const who = several && !same ? `${LETTERS[run]}: ` : '';
     const outside = `${r.labels_outside} objects and ${r.boxes_outside} boxes lie outside. They count nowhere.${r.match_set && !r.match_set.grid ? ' The grid of the model is not known: objects far to the side can count as missed.' : ''}`;
     if (r.state === 'match_again') return { run, warn: true, ask: 'again', text: `${who}range ${rangeWords(r.noted)} not in the numbers yet`, title: 'It was set after the boxes were matched. Match again to use it; no GPU is needed.' };
     if (r.state === 'unknown') return { run, warn: true, ask: 'set', text: `${who}evaluation range unknown`, title: 'Labels far away count as missed.' };
@@ -53,7 +53,7 @@ function rangesOf(runs) {
 
 /**
  * @param {any} doc the answer
- * @param {{range?: (metres: number | null, run: number) => void, again?: (run: number) => void, match: () => void}} act again: a page without the form matches run 0 or 1 again itself. range: match run 0 or 1 again (null: with the range that is set). Without it the
+ * @param {{range?: (metres: number | null, run: number) => void, again?: (run: number) => void, match: () => void}} act again: a page without the form matches a run again itself. range: match a run again (null: with the range that is set). Without it the
  *   page has no matching of its own, and a click opens the one that has (`match`).
  */
 export function rangeLine(doc, act) {

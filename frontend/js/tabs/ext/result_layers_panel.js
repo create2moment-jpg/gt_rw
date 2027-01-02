@@ -9,7 +9,7 @@ import { segmented } from '../../components/ui.js';
 import { patchRegion } from './sensor_state_patch.js';
 import { BOX, LABEL, bitsOf, clusterFacts, classesOf, labelFreeSummary, limitFor, modelBeside, notJudgedWords, pairFacts, popcount, rangeWords, sequenceCounts } from './result_layers_logic.js';
 import { DASHES, NEUTRAL, SLOT_COLORS, drawCloseup, gtInk } from './result_layers_draw.js';
-import { shortNames } from './result_layers_filter.js';
+import { analyseWords, shortNames } from './result_layers_filter.js';
 import { createOtherRuns } from './other_runs.js';
 import { trackSection } from './result_layers_tracks.js';
 import { MAX_ABOUT, lineSwatch, shortDate } from './result_layers_model.js';
@@ -240,8 +240,8 @@ export class LayersPanel {
 
   renderTable() {
     const { st } = this.o, e = this.o.env(), theme = document.documentElement.dataset.theme;
-    const pair = this.o.pair().map((i) => ({ no: e.infos.findIndex((x) => x.id === e.set.layers[i].id) + 1, name: e.set.layers[i].name }));
-    const now = [e.set, e.ev, e.mask, st.scope, theme, this.why, pair.map((p) => p.no).join(), e.infos.map((i) => [i.title, i.slot, i.draw, i.role]).join()];
+    const picked = this.o.analysed().map((i) => ({ no: e.infos.findIndex((x) => x.id === e.set.layers[i].id) + 1, name: e.set.layers[i].name }));
+    const now = [e.set, e.ev, e.mask, st.scope, theme, this.why, picked.map((p) => p.no).join(), e.infos.map((i) => [i.title, i.slot, i.draw, i.role]).join()];
     if (now.every((v, i) => v === this.tableNow[i])) return;                 // counting goes through every box of the recording
     this.tableNow = now;
     this.scores = new Map();
@@ -275,8 +275,8 @@ export class LayersPanel {
       unlike ? h('p', { class: 'rl-ground' }, unlike) : null,
       lines.length ? h('button', { class: 'rl-link', type: 'button', 'aria-expanded': String(this.why), onclick: () => { this.why = !this.why; this.renderTable(); } }, this.why ? 'Hide what was left out' : 'What was left out?') : null,
       ...(this.why ? lines : []).map((l) => h('p', { class: 'rl-ground' }, l)),
-      pair.length ? h('button', { class: 'btn btn-sm rl-analyse', type: 'button', title: `${pair.map((p) => `${p.no}  ${p.name}`).join('\n')}\nOpens Weak spots & queries over all sequences, with the score limits the models were matched with.${popcount(e.mask) > 2 ? ' It compares two models at a time: tick one and press "not" on the other above the views to choose them.' : ''}`,
-        onclick: () => this.o.analyse() }, pair.length > 1 ? `Analyse ${pair[0].no} and ${pair[1].no} in all sequences` : 'Weak spots in all sequences') : null].filter((x) => !!x), `${several}|${!!unlike}|${this.why}|${lines.length}|${pair.length}`);
+      picked.length ? h('button', { class: 'btn btn-sm rl-analyse', type: 'button', title: `${picked.map((p) => `${p.no}  ${p.name}`).join('\n')}\nOpens Weak spots & queries over all sequences, with the score limits the models were matched with.${picked.length > 2 ? ' One table, a row per model; the first one is what the others are compared with.' : ''}`,
+        onclick: () => this.o.analyse() }, analyseWords(picked.map((p) => p.no), popcount(e.mask))) : null].filter((x) => !!x), `${several}|${!!unlike}|${this.why}|${lines.length}|${picked.length}`);
   }
 
   // ------------------------------------------------------------------ the selected object

@@ -64,7 +64,8 @@ export function ratios(c, boxes) {
 
 /**
  * The answer for one kind of labels: the module gives one per run and kind, never a mix. Without a kind (or when it is not there) the one with
- * the most objects. @param {any} doc @param {string} kind
+ * the most objects. Three or more runs: `many` is the table of that kind and `pairs` its comparisons, each against the first run.
+ * @param {any} doc @param {string} kind
  */
 export function forKind(doc, kind) {
   if (!doc || !doc.answers) return doc;
@@ -74,6 +75,7 @@ export function forKind(doc, kind) {
   const runs = [...new Set(doc.answers.map((/** @type {any} */ a) => a.run))];
   const answers = runs.map((r) => { const of = doc.answers.filter((/** @type {any} */ a) => a.run === r); return of.find((/** @type {any} */ a) => a.label_kind === want) || of[0]; });
   const tables = doc.relax ? doc.relax.tables : [], table = tables.find((/** @type {any} */ t) => t.label_kind === want) || tables[0];
+  if (doc.many) return { ...doc, answers, comparison: undefined, many: doc.many.find((/** @type {any} */ m) => m.label_kind === want) || doc.many[0], pairs: (doc.comparisons || []).filter((/** @type {any} */ c) => c.label_kind === want) };
   const comparison = doc.comparisons ? doc.comparisons.find((/** @type {any} */ c) => c.label_kind === want) || doc.comparisons[0] : doc.comparison;      // one per kind, never a mix
   return { ...doc, answers, comparison, relax: doc.relax ? { ...doc.relax, tables: table ? [table] : [] } : undefined };
 }
@@ -215,23 +217,26 @@ export function plain(text) {
 
 /**
  * What to offer when a calculation was refused. `do` is an action of the view.
- * @param {{message?: string, code?: string | null, details?: any}} err @param {string} text the query @param {string[]} [names] of the two runs
+ * @param {{message?: string, code?: string | null, details?: any}} err @param {string} text the query @param {string[]} [names] of the runs
  * @returns {{message: string, steps: {label: string, do: string, value?: any}[]}}
  */
 export function refusal(err, text, names = ['run A', 'run B']) {
   const message = plain(String(err.message || err)), d = err.details || {};
   /** @type {{label: string, do: string, value?: any}[]} */ const steps = [];
   if (err.code === 'distance_missing') {
-    steps.push({ label: 'Match again with 0.5, 1, 2 and 4 m', do: 'match', value: { match_set_id: d.match_set_id } });
+    if (d.match) for (const m of d.match) steps.push({ label: `Match ${names[m.index]} again with 0.5, 1, 2 and 4 m`, do: 'match', value: { match_set_id: m.match_set_id } });
+    else steps.push({ label: 'Match again with 0.5, 1, 2 and 4 m', do: 'match', value: { match_set_id: d.match_set_id } });
     for (const x of d.distances || []) steps.push({ label: `Use ${x} m`, do: 'distance', value: x });
   } else if (err.code === 'ranges_differ') {
     for (const m of d.match || []) steps.push({ label: `Match ${names[m.index]} within ${d.range_text}`, do: 'match', value: { match_set_id: m.match_set_id, to_compare: true, evaluation_range: d.range } });
-    const [a, b] = d.ranges || [];
+    const [a, b] = d.ranges || [], several = (d.ranges || []).length > 2;
+    if (several) return { message: `These models were judged within different ranges (${d.ranges.map((/** @type {string} */ r, /** @type {number} */ i) => `${names[i]}: ${r}`).join(', ')}), so their numbers cannot be compared yet. All must be matched within ${d.range_text}. `
+      + 'That needs no GPU and is only for comparisons: the numbers of each run alone stay as they are.', steps };
     return { message: `These two were judged within different ranges (${names[0]}: ${a}, ${names[1]}: ${b}), so their numbers cannot be compared yet. Both must be matched within ${d.range_text}. `
       + 'That needs no GPU and is only for comparisons: the numbers of each run alone stay as they are.', steps };
   } else if (err.code === 'areas_differ') {
     for (const m of d.match || []) steps.push({ label: `Match ${names[m.index]} again`, do: 'match', value: { match_set_id: m.match_set_id } });
-    return { message: `${(d.match || []).map((/** @type {any} */ m) => names[m.index]).join(' and ')} ${(d.match || []).length > 1 ? 'were' : 'was'} matched before ignore areas were left out of every number, so the two cannot be compared yet. Matching again needs no GPU.`, steps };
+    return { message: `${(d.match || []).map((/** @type {any} */ m) => names[m.index]).join(' and ')} ${(d.match || []).length > 1 ? 'were' : 'was'} matched before ignore areas were left out of every number, so ${names.length > 2 ? 'these models' : 'the two'} cannot be compared yet. Matching again needs no GPU.`, steps };
   } else if (typeof d.lowest_score === 'number') steps.push({ label: `Use ${d.lowest_score}`, do: 'score', value: d.lowest_score });
   else if (err.code === 'timeout') steps.push({ label: 'Try again', do: 'run' }, { label: 'Open the settings', do: 'settings' });
   else if (/a fact per second/.test(message)) {
@@ -277,7 +282,7 @@ export function isEmpty(a) {
 
 /** Notes worth a line, in words of this page; what the page shows elsewhere is left out. @param {any} doc @returns {string[]} */
 export function notes(doc) {
-  return (doc.messages || []).filter((/** @type {any} */ m) => !/^0 labels:|^precision not defined|^TRY: |mixes scene and object facts|evaluation range unknown|ignore areas (were left out|and count nowhere)|^(run [AB]: )?(judged within|the evaluation range) /.test(m.text))
+  return (doc.messages || []).filter((/** @type {any} */ m) => !/^0 labels:|^precision not defined|^TRY: |mixes scene and object facts|evaluation range unknown|ignore areas (were left out|and count nowhere)|^(run [A-D]: )?(judged within|the evaluation range) /.test(m.text))
     .map((/** @type {any} */ m) => (/pred_heading_to_path_deg/.test(m.text) ? 'The heading of boxes against our path is not stored in this match set, so conditions on it are unknown for boxes. A newer match has it.' : plain(m.text)));
 }
 

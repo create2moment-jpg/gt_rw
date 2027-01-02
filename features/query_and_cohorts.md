@@ -51,6 +51,8 @@ boxes, AP and errors for exactly these; it is SQL, no AI.
 | Why are objects missed | the bar: score too low, wrong class, too far off, nothing near. Each miss counts once, in this order; a click lists them |
 | See one | click a row of the list: the player opens at its frame with the object selected and the predicted box dashed, with its score. **Back to the metrics** returns to the same list |
 | Compare two runs | **compare with**: same frames, same labels, at the same score limit and at equal false boxes. The better value is bold; an interval needs 20 recordings |
+| Put three or four models side by side | **+ Model** beside *compare with*: one table, a row per model, all counted on the frames and objects every one of them covers. In the Sensor Player: **Analyse these 3 in all sequences** |
+| Look into one of them | **Open against A** in its row: the comparison of two with causes and lists, counted on what these two cover. **Back to the table** returns; **Make first** compares the others with this one |
 | Automatic or manual labels | **Labels**, in Weak spots and in Query (only when the store has both) |
 | Keep a query | **Save query**: `commands/queries/<name>.sql`, the folder the command line reads too |
 
@@ -60,6 +62,10 @@ boxes, AP and errors for exactly these; it is SQL, no AI.
 - "At the edge" are pairs with only one side in the selection. The object decides, the box is not counted as false.
 - Nothing selected? The page says which part no recording fits and offers to run without it.
 - A distance the run was not matched with: **Match again** adds a match set with 0.5, 1, 2 and 4 m, with the rules and score limits the run had. The old one stays.
+- Three or four models: under each value is the difference to A with its 95 % interval (from 20 recordings on), not corrected for the number of models or queries. The score
+  limits and the sensor set of A hold for all, so the values can change with another first model or one more model. What a model has alone is left out and said above the table. "Found at A's number of
+  false boxes" moves the score limit of each model until it has no more false boxes than A. mAP has no difference; the position error has no interval. No best value is marked.
+- Runs judged within different ranges, or matched before ignore areas were left out: the page names each one and offers to match it.
 - "Synthetic boxes": the run was made from the labels plus noise. The numbers say nothing about a model.
 
 **How it works:** the backend starts the `sensor_state` module as a separate process (argument list, no shell) and reads its JSON. One calculation at a
@@ -135,7 +141,7 @@ In the result view the card "Why missed" shows the finer split of the module com
 
 ## Related
 - [sensor_state.md](sensor_state.md) (the store and the player), `commands/queries/README.md` (query files), `feature_development/sensor_state_evaluation_platform/design/METRICS.md` (formulas)
-- Code of the sensor state source: `frontend/js/tabs/ext/metrics_{view,result,list,charts,logic,style,weak,weak_logic,why,why_logic,report,report_logic}.js`, `backend/gtdebug_backend/sensor_state_view/{metrics,metrics_run,metrics_cli,metrics_text,metrics_weak,metrics_why,query_files,results}.py`; tests `tests/backend/test_sensor_state_metrics.py`, `tests/frontend/test_metrics.js`, `tests/backend/test_sensor_state_weakspots.py`, `tests/frontend/test_metrics_weak.js`, `tests/backend/test_sensor_state_why.py`, `tests/frontend/test_metrics_why.js`; the first view of the sensor state source is **Weak spots** (`sensor_state weakspots`): the situations that cost the most, confirmed on a second half of the recordings, a click opens the condition in the query view with its list
+- Code of the sensor state source: `frontend/js/tabs/ext/metrics_{view,result,many,many_logic,list,charts,logic,style,weak,weak_logic,why,why_logic,report,report_logic}.js`, `backend/gtdebug_backend/sensor_state_view/{metrics,metrics_run,metrics_cli,metrics_text,metrics_weak,metrics_why,query_files,results}.py`; tests `tests/backend/test_sensor_state_metrics.py`, `tests/frontend/test_metrics.js`, `tests/frontend/test_metrics_many.js`, `tests/backend/test_sensor_state_weakspots.py`, `tests/frontend/test_metrics_weak.js`, `tests/backend/test_sensor_state_why.py`, `tests/frontend/test_metrics_why.js`; the first view of the sensor state source is **Weak spots** (`sensor_state weakspots`): the situations that cost the most, confirmed on a second half of the recordings, a click opens the condition in the query view with its list
 - `schemas/evidence_v1.md` (tables, columns, units, versions), `backend/gtdebug_backend/evidence/` (code), `backend/gtdebug_backend/ext/evidence.py` (routes)
 - `docs/research/briefs/sensor_state_evaluation_platform_prompt.md`, `docs/architecture/EVIDENCE_PLATFORM_DESIGN.md` §3
 - `docs/ground_truth/deep_dives/DD-07_evaluation_pipeline.md` (metric definitions mirrored)

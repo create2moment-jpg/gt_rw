@@ -108,14 +108,20 @@ export function onlyOf(picked, frame) {
 /** The event of an object to go to: the one of this frame, else the next, else its first. @param {Picked} picked @param {Track} o @param {number} frame */
 export const eventOf = (picked, o, frame) => o.events.find((n) => picked.events[n].frame >= frame) ?? o.events[0];
 
+/** So many models fit in the one table of the analysis (metrics_many_logic.js MAX_MODELS; the backend refuses more). */
+export const ANALYSED = 4;
 /**
- * The models for the analysis over all sequences, which compares two at most: with "A has it, B does not" these two, A first; else the first two shown.
- * @param {number} n shown models @param {Wish[]} wishes of them @returns {number[]} one or two places in the order of the shown models
+ * The models for the analysis over all sequences: the shown ones, at most four. With "A has it, B does not" these two come first, so A is the one the others are compared with.
+ * @param {number} n shown models @param {Wish[]} wishes of them @returns {number[]} places in the order of the shown models
  */
-export function pairOf(n, wishes) {
+export function analysedOf(n, wishes) {
   const at = (/** @type {Wish} */ w) => Array.from({ length: n }, (_, i) => i).filter((i) => wishes[i] === w);
-  return [...at('has'), ...at('not'), ...at(undefined)].slice(0, 2);
+  return [...at('has'), ...at('not'), ...at(undefined)].slice(0, ANALYSED);
 }
+
+/** The button that opens the analysis. @param {number[]} nos the numbers of the models it takes @param {number} shown how many are on screen */
+export const analyseWords = (nos, shown) => (nos.length < 2 ? 'Weak spots in all sequences' : nos.length > 2 && nos.length === shown ? `Analyse these ${shown} in all sequences`
+  : `Analyse ${nos.slice(0, -1).join(', ')} and ${nos[nos.length - 1]} in all sequences`);
 
 /** The filter in words. @param {Want} want @param {Group} group @param {string[]} names of the shown models in order @returns {string} '' without a filter */
 export function wantWords(want, group, names) {

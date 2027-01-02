@@ -1,6 +1,6 @@
 # UI-2: analyse three or more models at once
 
-Status: plan reviewed 2027-01-02 (9 findings, all accepted); being built. **Where the last section differs from the text before it, the last section wins.** Belongs to [UI-1](UI-1_compare_many_models.md) (the player); this one is for *Weak spots & queries*.
+Status: **built 2027-01-02** (plan reviewed first: 9 findings, all accepted). Measured at 300k labels: 3 models 30 s and 1.0 GB, 4 models 40 s and 1.1 GB; 1M labels not measured. **Where the last section differs from the text before it, the last section wins.** Belongs to [UI-1](UI-1_compare_many_models.md) (the player); this one is for *Weak spots & queries*.
 
 ## Why
 The owner will have three models on the same sequences (camera, camera + lidar, one with yaw) and asked: "do we get the query study for all models simultaneously?"
