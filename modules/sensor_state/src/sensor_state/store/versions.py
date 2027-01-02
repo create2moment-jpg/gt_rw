@@ -20,7 +20,7 @@ from sensor_state.core.errors import UsageError
 from sensor_state.store.duckdb_compat import connect
 from sensor_state.store.formats import get_format
 from sensor_state.store.location import Location
-from sensor_state.store.manifest import catalog_ids, home, read_unit, safe_rel
+from sensor_state.store.manifest import append_catalog, catalog_entries, catalog_ids, home, read_unit, safe_rel
 
 MAX_VERSIONS = 50  # the newest ones are looked at
 # A label "moved" when it is off by this much. Less changes nothing that is measured: the smallest match distance is 0.5 m, and labels that are
@@ -129,12 +129,15 @@ def _in_order(found: list[list[Unit]]) -> list[list[Unit]]:
 
 def _by_data(loc: Location) -> list[list[Unit]]:
     """The newest builds, those with the same data in one list, the largest first; the lists newest first. A damaged one is left out."""
-    numbers: list[list[Unit]] = []  # builds of one number of the dataset, also of a part of its sequences
+    units: list[Unit] = []
     for ident in reversed(catalog_ids(loc, "dataset")[-MAX_VERSIONS:]):
         try:
-            u: Unit = read_unit(loc, "dataset", ident)  # type: ignore[assignment]
+            units.append(read_unit(loc, "dataset", ident))  # type: ignore[arg-type]
         except UsageError:
             continue
+    units.sort(key=lambda u: str(u[1].get("created_utc") or ""), reverse=True)  # by build: ``use`` enters an old one again without making its data newer
+    numbers: list[list[Unit]] = []  # builds of one number of the dataset, also of a part of its sequences
+    for u in units:
         home = next((g for g in numbers if _dataset(g[0][1]) == _dataset(u[1]) and all(_fits(u[1], m) for _, m in g)), None)
         if home is None:
             numbers.append([u])
@@ -164,6 +167,21 @@ def _find(loc: Location, ident: str) -> Unit:
     if len(hits) != 1:
         raise UsageError(f"{'several dataset versions begin' if hits else 'no dataset version of this store begins'} with '{ident[:40]}'; see `versions --store ...`")
     return read_unit(loc, "dataset", hits[0])  # type: ignore[return-value]
+
+
+def use(loc: Location, ident: str) -> dict[str, Any]:
+    """Make a dataset version the one that is used when none is named, for every command and every host: it gets a new catalog entry, which makes it
+    the newest. Nothing else is written. Match sets stay with the version they were made on, so a run may have to be matched again."""
+    chosen, manifest = _find(loc, ident)
+    groups = _groups(manifest)
+    if not groups or manifest.get("failed_recordings") or manifest.get("skipped_recordings") or any(not e.get("complete", True) or e.get("failed_recordings") for e in groups.values()):
+        raise UsageError(f"dataset version {chosen[:8]} is not complete, so it cannot be the one in use: build it again first (what is there is kept)")
+    entries = catalog_entries(loc, "dataset")
+    before = entries[-1]["id"]
+    if before != chosen:
+        entry = next(e for e in entries if e["id"] == chosen)
+        append_catalog(loc, "dataset", chosen, {k: v for k, v in entry.items() if k not in ("kind", "id", "created_utc")})
+    return {"version": _line((chosen, manifest)), "previous": before, "status": "nothing_to_do" if before == chosen else "in_use"}
 
 
 def _labels(con: duckdb.DuckDBPyConnection, old: pa.Table, new: pa.Table, out: dict[str, Counter[str]]) -> bool:
@@ -322,6 +340,9 @@ def _title(v: Mapping[str, Any]) -> str:
 
 
 def render_versions(result: Mapping[str, Any]) -> str:
+    if "used" in result:
+        u = result["used"]
+        return f"In use {'already' if u['status'] == 'nothing_to_do' else 'now'}: {_title(u['version'])} ({u['version']['id'][:8]})"
     if "changes" in result:
         c = result["changes"]
         return "\n".join([f"From {_title(c['old'])} ({c['old']['id'][:8]}) to {_title(c['new'])} ({c['new']['id'][:8]})", *(f"  {w}" for w in c["words"])])

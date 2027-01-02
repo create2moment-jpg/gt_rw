@@ -308,6 +308,7 @@ in its place for the first build with the new number, or build once more on the 
 python -m sensor_state versions --store S                    # the versions that differ in their data
 python -m sensor_state versions --store S --changes          # what changed between the two newest: sequences and labels per class, in words
 python -m sensor_state versions --store S --changes OLD NEW  # between two you name
+python -m sensor_state versions --store S --use VERSION      # this one is used when none is named (default: the last one built)
 ```
 
 A label "moved" from 0.1 m, 0.1 m in size or 2 degrees on. The older one is the one with the lower dataset number (build time where a number is missing or

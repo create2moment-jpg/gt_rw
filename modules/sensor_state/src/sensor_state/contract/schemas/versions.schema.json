@@ -259,6 +259,73 @@
           }
         }
       }
+    },
+    "used": {
+      "type": "object",
+      "required": [
+        "version",
+        "previous",
+        "status"
+      ],
+      "properties": {
+        "version": {
+          "type": "object",
+          "required": [
+            "id",
+            "dataset",
+            "number",
+            "split",
+            "created_utc",
+            "sequences",
+            "labels"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "dataset": {
+              "type": "string"
+            },
+            "number": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "split": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created_utc": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sequences": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "labels": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "previous": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "in_use",
+            "nothing_to_do"
+          ]
+        }
+      }
     }
   }
 }

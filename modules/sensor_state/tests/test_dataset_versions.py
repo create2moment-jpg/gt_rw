@@ -12,6 +12,7 @@ import sensor_state
 from sensor_state import cli, facts
 from sensor_state.contract import check, schema
 from sensor_state.readers.synthetic import SceneFrame, SceneRecording, SyntheticReader, box, ego_at, radar_points
+from sensor_state.store import open_existing, read_unit
 
 GROUPS = ['build.facts=["object_motion", "recording_sensors"]']
 
@@ -268,3 +269,44 @@ def test_many_sequences_that_all_changed_take_seconds(tmp_path):
     c = changes(tmp_path, a, b)
     seconds = time.perf_counter() - t0
     assert c["sequences"]["changed"] == 40 and next(iter(c["labels"].values()))["moved"] == 40 * 2 * 20 and seconds < 20  # 350: 7 s here
+
+
+def test_the_version_in_use_can_be_chosen_and_nothing_else_changes(tmp_path):
+    def used() -> str:
+        return (read_unit(open_existing(str(tmp_path)), "dataset") or ("", {}))[0]  # what every command does
+
+    old = build(tmp_path, scene("1", CAR))
+    time.sleep(1.1)  # build times have whole seconds
+    new = build(tmp_path, scene("1", CAR, FAR))
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    assert used() == new
+    res = sensor_state.versions(store=str(tmp_path), use=old[:10])
+    assert res.exit_code == 0 and check(res.result, schema("versions")) == []
+    assert res.result["used"]["version"]["id"] == old and (res.result["used"]["previous"], res.result["used"]["status"]) == (new, "in_use")
+    assert used() == old
+    assert all(p.read_bytes() == b for p, b in before.items())
+    assert len([p for p in tmp_path.rglob("*") if p.is_file()]) == len(before) + 1  # one catalog entry
+    assert [v["id"] for v in sensor_state.versions(store=str(tmp_path)).result["versions"]] == [new, old]  # the data of the old one is not newer now
+    assert changes(tmp_path)["new"]["id"] == new
+    assert sensor_state.versions(store=str(tmp_path), use=old).result["used"]["status"] == "nothing_to_do"
+    assert sensor_state.versions(store=str(tmp_path), use=new).result["used"]["status"] == "in_use" and used() == new
+
+
+def test_a_version_that_cannot_be_used_is_refused_with_the_reason(tmp_path, capsys):
+    store, folder = tmp_path / "s", tmp_path / "m"
+    a = build(store, scene("1", CAR))
+    b = build(store, scene("1", CAR, FAR))
+    n = len(list((store / "catalog").iterdir()))
+    for use, text in (("nothing", "no dataset version"), ("", "no dataset version")):
+        res = sensor_state.versions(store=str(store), use=use)
+        assert res.exit_code == 2 and text in res.problems[0].text
+    assert sensor_state.versions(store=str(store), use=a, compare=()).exit_code == 2
+    p = store / "datasets" / a / "manifest.json"
+    p.write_text(json.dumps({**json.loads(p.read_text(encoding="utf-8")), "failed_recordings": ["x"]}), encoding="utf-8")
+    res = sensor_state.versions(store=str(store), use=a)
+    assert res.exit_code == 2 and "not complete" in res.problems[0].text
+    assert sensor_state.link(store=str(folder), base=str(store)).exit_code == 0
+    res = sensor_state.versions(store=str(folder), use=b)
+    assert res.exit_code == 2 and "results folder" in res.problems[0].text
+    assert len(list((store / "catalog").iterdir())) == n
+    assert cli.main(["versions", "--store", str(store), "--use", b]) == 0 and "In use already" in capsys.readouterr().out

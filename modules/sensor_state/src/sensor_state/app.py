@@ -70,6 +70,7 @@ from sensor_state.store.compact import copy_note
 from sensor_state.store.link import LinkError, LinkVersionError
 from sensor_state.store.validate import validate_store
 from sensor_state.store.versions import changes, list_versions, render_versions
+from sensor_state.store.versions import use as use_version
 
 Progress = Callable[[dict[str, Any]], None]
 COMMANDS = ("add-run", "ap-check", "ask", "budget", "capabilities", "build", "combine", "compact", "config", "doctor", "export", "gc", "gt-quality", "label", "link", "list", "match", "metrics", "missing-labels", "report", "schema", "sets", "take-run",
@@ -772,10 +773,16 @@ def contents_text(contents: Mapping[str, Any]) -> str:
 
 
 @_guard("versions")
-def versions(*, store: str, compare: Sequence[str] | None = None, base: str | None = None) -> Result:
+def versions(*, store: str, compare: Sequence[str] | None = None, use: str | None = None, base: str | None = None) -> Result:
     """The dataset versions of a store that differ in their data, newest first. ``compare``: what changed
-    between two of them (ids or their first characters, the older one first; empty: the two newest that differ)."""
+    between two of them (ids or their first characters, the older one first; empty: the two newest that differ).
+    ``use``: make this version the one every command works on when none is named; not in a results folder (``link`` moves that)."""
     loc = open_existing(store, base=base)
+    if use is not None:
+        if compare is not None:
+            raise UsageError("--use and --changes do not go together")
+        refuse_link(loc, "versions --use")
+        return Result("versions", 0, {"used": use_version(loc, use)}, [])
     if compare is None:
         return Result("versions", 0, {"versions": list_versions(loc)}, [])
     if len(compare) not in (0, 2):

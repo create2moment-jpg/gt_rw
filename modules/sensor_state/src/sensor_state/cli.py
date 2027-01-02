@@ -376,6 +376,8 @@ def parser() -> argparse.ArgumentParser:
     _base_arg(vs)
     vs.add_argument("--changes", nargs="*", metavar="VERSION", help="what changed between two versions, the older one first (ids or their first characters; "
                     "none named: the two newest that differ)")
+    vs.add_argument("--use", metavar="VERSION", help="make this version the one that is used when none is named (one small file is written; results that were "
+                    "matched on another version have to be matched again, no GPU)")
 
     s = sub.add_parser("schema", help="tables and columns with units and meaning")
     _common(s)
@@ -493,7 +495,7 @@ def _dispatch(a: argparse.Namespace) -> Result:
     if a.command == "list":
         return app.list_contents(store=a.store, version=a.version, item=a.item, readme=a.readme, plugins=a.plugins, **base)
     if a.command == "versions":
-        return app.versions(store=a.store, compare=a.changes, **base)
+        return app.versions(store=a.store, compare=a.changes, use=a.use, **base)
     if a.command == "schema":
         return app.schema(table=a.table, plugins=a.plugins)
     if a.command == "validate":
