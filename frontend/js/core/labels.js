@@ -10,7 +10,7 @@ import { h } from './util.js';
 export const EMOJI = {
   // tabs
   scorecard: '🏁', debug_runs: '🐞', gt_quality: '🩺', performance: '⏱️', overview: '🗺️', detections: '📦', investigation: '🔍', queries: '❓', 'learned-vs-tracked': '🧩', microscope: '🔬',
-  attention: '👀', featuremaps: '🌡️', tracking: '🛤️', compare: '⚖️', sessions: '💾', docs: '📖', player: '🌫️', cohorts: '🧮', insights: '💡',
+  attention: '👀', featuremaps: '🌡️', tracking: '🛤️', compare: '⚖️', sessions: '💾', docs: '📖', player: '🌫️', cohorts: '🧮', scenarios: '🛣️', insights: '💡',
   training: '📉', explain: '🎯', internals: '🔩', whatif: '🧪', recorder: '📼', trainprobe: '🎓', resources: '🗄️',
   settings: '⚙️', solution: '🧰', diagnostics: '🩺', launcher: '🚀', aeb: '🛑', radar_attrs: '🛰️', negative_effects: '🧯', mf_bridge: '🧬', storage: '💽', refpoints: '📍',
   // actions

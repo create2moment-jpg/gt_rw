@@ -14,7 +14,7 @@ const LONG_ENOUGH_M = 2;          // a path shorter than this has no direction o
 const ON_AFTER = 2, ON_WITHIN_M = 2;          // a track goes on in another one: label_rules.BROKEN_FRAMES, BROKEN_M
 const TOLERANCE = /** @type {Record<string, number>} */ ({ turn_around: 1 });          // degrees; metres for the others
 const TOLERANCE_M = 0.05;
-const LEAST_PX_M = 9, MOST_PX_M = 16, EDGE = 8;
+const LEAST_PX_M = 9, MOST_PX_M = 16, NEAR_PX_M = 40, EDGE = 8;
 
 /** @typedef {{x: number, y: number}} Point */
 /** One label in the world; `yaw` and the size are null when they are not stored.
@@ -23,7 +23,8 @@ const LEAST_PX_M = 9, MOST_PX_M = 16, EDGE = 8;
  * @typedef {{kind: 'offset' | 'gap' | 'heading' | 'box', from?: Point, to?: Point, line?: Point[]}} Mark */
 /** `direction`: points to the right in the picture; `second`: the other track of the suspicion; `others`: all other tracks.
  * `models`: a case without a label: the boxes of each model, `slot` its colour; `own` is then one box per frame, only to fit the picture.
- * @typedef {{now: Spot, own: Spot[], second: Spot[], others: Spot[][], models?: {slot: number, boxes: Spot[]}[], mark: Mark | null, text: string, alt: string, direction: number}} Path */
+ * `withLabel`: the models drawn beside the label of `own`, `missed` the labels a model did not see (page Scenarios). `fit`: the whole path, or what is around `now`; missing: as `fitPath` finds readable.
+ * @typedef {{now: Spot, own: Spot[], second: Spot[], others: Spot[][], models?: {slot: number, boxes: Spot[], missed?: Spot[]}[], withLabel?: boolean, fit?: 'whole' | 'near', mark: Mark | null, text: string, alt: string, direction: number}} Path */
 
 const finite = (/** @type {any[]} */ ...v) => v.every((x) => typeof x === 'number' && Number.isFinite(x));
 const apart = (/** @type {Point} */ a, /** @type {Point} */ b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -184,10 +185,18 @@ export function fitPath(p, width, height) {
     const t = points.map(turn), x = t.map((q) => q.x), y = t.map((q) => q.y), x0 = Math.min(...x), x1 = Math.max(...x), y0 = Math.min(...y), y1 = Math.max(...y);
     return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.min((width - 2 * EDGE) / (x1 - x0 || 1), (height - 2 * EDGE) / (y1 - y0 || 1)) };
   };
+  if (p.fit) {
+    const beside = (p.models || []).flatMap((m) => m.boxes).filter((b) => p.fit === 'whole' || Math.abs(b.frame - p.now.frame) <= 1), shown = frame([...(p.fit === 'whole' ? p.own : must), ...beside]);
+    return placed(shown, Math.min(shown.scale, p.fit === 'whole' ? MOST_PX_M : NEAR_PX_M));
+  }
   const all = frame([...must, ...p.own.flatMap((x) => [x, ...cornersOf(x)]), ...p.second]), part = frame(must), whole = all.scale >= LEAST_PX_M;
   const mid = whole ? all : part, scale = whole ? Math.min(all.scale, p.models ? LEAST_PX_M : MOST_PX_M) : Math.min(part.scale, LEAST_PX_M);
-  return { scale, to: (q) => { const t = turn(q); return [width / 2 + (t.x - mid.x) * scale, height / 2 - (t.y - mid.y) * scale]; } };
+  return placed(mid, scale);
+
+  function placed(/** @type {Point} */ middle, /** @type {number} */ px) {
+    return { scale: px, to: (/** @type {Point} */ q) => { const t = turn(q); return /** @type {[number, number]} */ ([width / 2 + (t.x - middle.x) * px, height / 2 - (t.y - middle.y) * px]); } };
+  }
 }
 
-/** The length of the scale bar in metres, at most `most` px long. @param {number} scale px per metre @param {number} most px */
-export const barMetres = (scale, most) => [20, 10, 5, 2, 1].find((m) => m * scale <= most) || 1;
+/** The length of the scale bar in metres, at most `most` px long. @param {number} scale px per metre @param {number} most px @param {boolean} [far] long paths: up to 100 m */
+export const barMetres = (scale, most, far = false) => [...(far ? [100, 50] : []), 20, 10, 5, 2, 1].find((m) => m * scale <= most) || 1;

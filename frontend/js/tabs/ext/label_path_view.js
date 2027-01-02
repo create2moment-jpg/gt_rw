@@ -1,5 +1,5 @@
 // @ts-check
-/** Draws the path of one suspicious label (label_path.js) in the judging bar. SVG, so that colours follow the theme without drawing again; styles: label_review_style.js. */
+/** Draws the path of one suspicious label (label_path.js) in the judging bar, and the boxes of models beside a label on the page Scenarios (`withLabel`). SVG, so that colours follow the theme without drawing again; styles: label_review_style.js. */
 import { SLOT_COLORS } from '../../core/colors.js';
 import { clear, h } from '../../core/util.js';
 import { barMetres, cornersOf, fitPath } from './label_path.js';
@@ -42,10 +42,10 @@ function draw(p, width, height) {
   const i = p.own.indexOf(p.now), m = p.mark, gap = m?.kind === 'gap', here = p.second.find((s) => s.frame === p.now.frame);
   /** @type {Element[]} */ const out = [];
   for (const l of p.others) out.push(...line(l, 'lp-other'), ...l.filter((s) => s.frame === p.now.frame).map((s) => box(s, 'lp-other')));
-  for (const { slot, boxes } of p.models || []) {
+  if (p.withLabel) out.push(...beside(p, at, line));
+  else for (const { slot, boxes } of p.models || []) {
     const g = svg('g', { class: 'lp-model' }, ...boxes.filter((s) => s.frame !== p.now.frame).map((s) => box(s, 'lp-box')), ...line(boxes, 'lp-line'), ...boxes.filter((s) => s.frame === p.now.frame).map((s) => box(s, 'lp-now')));
-    for (const theme of /** @type {const} */ (['light', 'dark'])) g.style.setProperty(`--${theme}`, SLOT_COLORS[theme][slot % SLOT_COLORS[theme].length]);
-    out.push(g);
+    out.push(coloured(g, slot));
   }
   if (!p.models) out.push(...p.own.filter((s) => s !== p.now).map((s) => box(s, 'lp-box')), ...p.second.filter((s) => s !== here).map((s) => box(s, 'lp-box lp-second')));
   if (!p.models) out.push(...(gap ? [...line(p.own.slice(0, i), 'lp-line'), ...line(p.own.slice(i), 'lp-line')] : line(p.own, 'lp-line')), ...line(p.second, 'lp-line lp-second'));
@@ -53,9 +53,33 @@ function draw(p, width, height) {
   if (!p.models) out.push(box(p.now, 'lp-now'), ...(here ? [box(here, 'lp-now lp-second')] : []));
   if (m?.kind === 'heading') out.push(...p.own.filter((s) => s.yaw !== null).map((s) => arrow(s, s === p.now ? 'lp-mark' : 'lp-line')));
   if (m?.kind === 'offset' && m.from && m.to) out.push(...line(m.line || [], 'lp-expected'), ...line([m.from, m.to], 'lp-mark'));
-  const metres = barMetres(fit.scale, width / 5), x1 = width - 10, x0 = x1 - metres * fit.scale;
+  const metres = barMetres(fit.scale, width / 5, !!p.fit), x1 = width - 10, x0 = x1 - metres * fit.scale;
   return svg('svg', { role: 'img', 'aria-label': p.alt, width, height, viewBox: `0 0 ${width} ${height}` },
     svg('svg', { y: TOP, width, height: height - TOP, viewBox: `0 ${TOP} ${width} ${height - TOP}` }, ...out),
     svg('text', { class: 'lp-text', x: 10, y: 18 }, p.text),
     svg('text', { class: 'lp-scale', x: x0 - 8, y: 18, 'text-anchor': 'end' }, `${metres} m`), svg('path', { class: 'lp-scale', d: `M${x0} 8v10M${x0} 13H${x1}M${x1} 8v10` }));
+}
+
+/** The colour of a model in both themes. @param {Element} g @param {number} slot */
+function coloured(g, slot) {
+  for (const theme of /** @type {const} */ (['light', 'dark'])) /** @type {SVGElement} */ (g).style.setProperty(`--${theme}`, SLOT_COLORS[theme][slot % SLOT_COLORS[theme].length]);
+  return g;
+}
+
+/**
+ * The label as a broad quiet line, and each model over it: a dot with its heading per frame, a line that breaks where it saw nothing, and a ring at each label it missed.
+ * @param {import('./label_path.js').Path} p @param {(q: import('./label_path.js').Point) => [number, number]} at @param {(l: import('./label_path.js').Point[], cls: string) => Element[]} line @returns {Element[]}
+ */
+function beside(p, at, line) {
+  const dot = (/** @type {import('./label_path.js').Spot} */ s, /** @type {number} */ r, /** @type {string} */ cls) => {
+    const [x, y] = at(s), a = (s.yaw || 0) - p.direction, far = r + 7;
+    return [...(s.yaw === null ? [] : [svg('path', { class: cls, d: `M${x.toFixed(1)} ${y.toFixed(1)}L${(x + far * Math.cos(a)).toFixed(1)} ${(y - far * Math.sin(a)).toFixed(1)}` })]), svg('circle', { class: cls, cx: x.toFixed(1), cy: y.toFixed(1), r })];
+  };
+  const label = svg('g', { class: 'lp-label' }, ...line(p.own, 'lp-wide'), ...p.own.flatMap((s) => dot(s, 3.5, 'lp-dot')));
+  return [label, ...(p.models || []).map(({ slot, boxes, missed }, n) => {
+    /** @type {import('./label_path.js').Spot[][]} */ const pieces = [];
+    for (const s of boxes) { const last = pieces[pieces.length - 1]; if (last && s.frame - last[last.length - 1].frame === 1) last.push(s); else pieces.push([s]); }
+    return coloured(svg('g', { class: 'lp-model' }, ...pieces.flatMap((l) => line(l, 'lp-line')), ...boxes.flatMap((s) => dot(s, 3, 'lp-dot')),
+      ...(missed || []).map((s) => { const [x, y] = at(s); return svg('circle', { class: 'lp-missed', cx: x.toFixed(1), cy: y.toFixed(1), r: 7 + 3 * n }); })), slot);
+  })];
 }

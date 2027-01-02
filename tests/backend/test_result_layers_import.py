@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,12 @@ from gtdebug_backend.sensor_state_view.metrics_run import Busy
 _spec = importlib.util.spec_from_file_location("run_sources", Path(helpers.WS) / "modules" / "sensor_state" / "tests" / "run_sources.py")
 assert _spec is not None and _spec.loader is not None
 RS = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(RS)
+_theirs = Path(helpers.WS) / "modules" / "sensor_state" / "tests"
+with pytest.MonkeyPatch.context() as _mp:                         # run_sources imports the `helpers` of the module's own tests, not ours
+    _mp.syspath_prepend(str(_theirs.parent / "src"))
+    _mp.syspath_prepend(str(_theirs))
+    _mp.delitem(sys.modules, "helpers")
+    _spec.loader.exec_module(RS)
 
 NS = 1_000_000_000
 STEP = NS // 10

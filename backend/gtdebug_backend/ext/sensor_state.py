@@ -27,6 +27,8 @@ process or writes a file:
   POST metrics/weakspots      {runs: [match set, match set?], kind, top, label_kind, score, distance, client} -> {answer, seconds, cached, synthetic}: the weak spot finder
   POST metrics/why            {text, runs: [match set, match set?], kind, score, distance, label_kind, list, client} -> {answer, seconds, cached, synthetic}: why objects are missed and boxes are false, by cause
   POST metrics/turning        {runs: [match set], label_kind, client} -> {answer, seconds, cached, synthetic}: do the boxes lag while our car turns
+  POST metrics/scenarios      {runs: [1 to 4 match sets], where: [condition], split, edges, label_kind, at: own | equal, case: {run, band} | null, client}
+                              -> {answer, seconds, cached, synthetic}: how well the models follow the objects of one driving situation (split and edges: metrics_scenarios.py)
   POST metrics/gt_quality     {client} -> {answer, seconds, cached}: is the ground truth itself right (labels that contradict themselves, their time); needs no run
   POST metrics/report         {run: match set, baseline: match set | "", sensor_set, client} -> {html, markdown, name, seconds, cached}: one page about a run; nothing is written
   POST metrics/cancel         {client}: stops the calculation of this browser tab
@@ -181,7 +183,7 @@ def _metrics_post(app, parts: list[str], body: bytes | None):
     if not isinstance(doc, dict):
         raise BadRequest("the request must be a JSON object")
     m = metrics_of(app)
-    fn = {"run": m.run, "columns": m.columns, "weakspots": m.weakspots, "why": m.why, "turning": m.turning, "gt_quality": m.gt_quality, "report": m.report, "cancel": m.cancel, "queries": M.save_query, "match": lambda doc: _match_again(app, m, doc),
+    fn = {"run": m.run, "columns": m.columns, "weakspots": m.weakspots, "why": m.why, "turning": m.turning, "scenarios": m.scenarios, "gt_quality": m.gt_quality, "report": m.report, "cancel": m.cancel, "queries": M.save_query, "match": lambda doc: _match_again(app, m, doc),
           "match/cancel": lambda _doc: m.match.cancel(), "sets/assign": lambda doc: _assign(app, m, doc)}.get("/".join(parts))
     if fn is None:
         raise NotFound(f"no sensor_state route POST /metrics/{'/'.join(parts)}")

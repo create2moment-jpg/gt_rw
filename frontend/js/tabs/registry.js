@@ -89,7 +89,7 @@ export const SECTIONS = [
  */
 export const NAV_ORDER = [
   'launcher', 'performance', 'debug_runs',
-  'scorecard', 'cohorts', 'overview', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
+  'scorecard', 'cohorts', 'scenarios', 'overview', 'detections', 'tracking', 'compare', 'negative_effects', 'recorder',
   'investigation', 'explain', 'whatif', 'internals', 'insights', 'aeb',
   'queries', 'learned-vs-tracked', 'refpoints', 'microscope', 'attention', 'featuremaps',
   'player', 'gt_quality', 'radar_attrs',
@@ -123,6 +123,7 @@ export const TABS = [
   { id: 'gt_quality', daily: true, frames: false, section: 'data', label: 'GT quality', short: 'GQ', key: '', title: 'Is the ground truth itself right: labels that jump or change, frames and lidar from another moment, and the checks over the training data', load: () => import('./ext/gt_quality.js') },
   { id: 'radar_attrs', section: 'data', label: 'Radar attributes', short: 'RA', key: '', title: 'Which radar attributes separate water spray and vegetation false positives from real objects: ranking, distributions, scatter, per-track series, hypothesis presets (capture-only debug fields included)', load: () => import('./ext/radar_attrs.js') },
   { id: 'cohorts', daily: true, frames: false, section: 'results', label: 'Weak spots & queries', short: 'QC', key: '', title: 'Where the models are weak, metrics for any selection, SQL and cohorts', load: () => import('./ext/cohorts.js') },
+  { id: 'scenarios', daily: true, frames: false, section: 'results', label: 'Scenarios', short: 'SN', key: '', title: 'How well up to four models follow the objects of one driving situation: oncoming traffic, while we turn, slow targets', load: () => import('./ext/scenarios.js') },
   { id: 'insights', section: 'debug', label: 'Insights & AI', short: 'AI', key: '', title: 'Automated studies with findings and hints; local AI assistant with a prompt library', load: () => import('./ext/insights.js') },
   { id: 'aeb', section: 'debug', label: 'AEB simulator', short: 'AB', key: '', title: 'AEB SURROGATE simulator (not the production AEB): run an AEB on the model predictions without ground truth, report whether it activates and why; screening of many runs with false activations per hour / km and a review queue', load: () => import('./ext/aeb.js') },
   { id: 'training', frames: false, section: 'training', label: 'Training & Loss', short: 'TL', key: '', title: 'Loss balancing study: sub-losses, uncertainty weights, effective weights, schedule', load: () => import('./ext/training.js') },

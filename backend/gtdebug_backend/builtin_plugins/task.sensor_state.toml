@@ -7,6 +7,7 @@ description = "Sensor state: stored object facts for the Sensor Player (box colo
 
 [provides]
 settings = ["gtdebug_backend.sensor_state_view.settings:SETTINGS"]
+tabs = [{ id = "scenarios" }]
 
 [provides.data]
 runs = "gtdebug_backend.sensor_state_view.runs"

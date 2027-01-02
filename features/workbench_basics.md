@@ -32,7 +32,7 @@ How to start the workbench, choose runs, sequences and frames, and move around q
 4. **Left sidebar:** the tabs are grouped by what you do. Each section header collapses its group, and the
    choice is remembered in this browser; the section holding the open tab always stays open.
    - **Run:** Run Control
-   - **Results:** Scorecard, Weak spots & queries, Capture overview, Detections, Compare, Tracking, Flight Recorder
+   - **Results:** Scorecard, Weak spots & queries, Scenarios, Capture overview, Detections, Compare, Tracking, Flight Recorder
    - **Debug & explain:** FP / FN Investigation, FP Backtrace, Sparse Internals, What-if, Insights & AI
    - **Model internals:** Queries, Slot groups, Sampling Microscope, Self-attention, Feature maps
    - **Data:** Sensor Player, Query & Cohorts
