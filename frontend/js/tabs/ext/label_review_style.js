@@ -45,6 +45,12 @@ export function injectLabelReviewStyles() {
 .lr-path .lp-expected { stroke: var(--text-dim); stroke-width: 2.5; stroke-dasharray: 2 6; }
 .lr-path .lp-gap { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 1 10; }
 .lr-path .lp-mark { stroke: var(--accent); stroke-width: 5; }
+/* a case without a label: the boxes of each model in its colour */
+.lr-path .lp-model { --model: var(--dark); }
+[data-theme=light] .lr-path .lp-model { --model: var(--light); }
+.lr-path .lp-model .lp-box { stroke: var(--model); opacity: 0.55; }
+.lr-path .lp-model .lp-line { stroke: var(--model); stroke-width: 2; }
+.lr-path .lp-model .lp-now { stroke: var(--model); fill: color-mix(in srgb, var(--model) 18%, transparent); }
 .lr-path text { font-size: 18px; fill: var(--text); }
 .lr-path .lp-text { font-weight: 600; }
 .lr-path path.lp-scale { stroke: var(--text-dim); stroke-width: 2.5; }

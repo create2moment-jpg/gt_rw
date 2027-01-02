@@ -24,7 +24,7 @@ export const GROUPS = [
 
 /** What is doubted and has no check in this page: never shown as fine. */
 export const OPEN = [
-  ['D2', 'Are test drives also in the training?'], ['D7', 'Real objects nobody labelled: no rule on labels alone can find them'], ['D8', 'Do automatic labels repeat the errors of the model that made them?'],
+  ['D2', 'Are test drives also in the training?'], ['D8', 'Do automatic labels repeat the errors of the model that made them?'],
   ['D10', 'Ghost labels that are cleaned only partly'], ['D14', 'Manual and automatic labels mixed in one recording'],
 ];
 

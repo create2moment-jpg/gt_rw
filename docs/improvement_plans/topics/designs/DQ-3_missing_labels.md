@@ -1,8 +1,17 @@
 # DQ-3: probably missing labels
 
-Status: plan reviewed (build with changes), nothing built. **"Changes after the review" at the end wins over the text before it.** Second source of the review queue ([DQ-2](DQ-2_review_queue.md)).
+Status: plan reviewed (build with changes), **built on made-up data, real data open**. **"Changes after the review" at the end wins over the text before it.** Second source of the review queue ([DQ-2](DQ-2_review_queue.md)).
 
 **[R]** = read in code, **[A]** = assumption. Nothing was run or changed. `SS/` = modules/sensor_state/src/sensor_state, `BE/` = backend/gtdebug_backend, `FE/` = frontend/js/tabs/ext.
+
+## Register
+| Step | Status |
+|---|---|
+| Plan and its review | done |
+| Steps 1 to 3: geometry, command, source of the queue | built, independent review running |
+| Step 4: player, a case without a label | done: boxes of all models in three views, following the arrow keys; path from above |
+| Step 5: group "Missing" on GT quality, words, docs, D7 | done, every state looked at on made-up data |
+| Time and memory with 1000 sequences; share of real missing labels | open, only on the real machine: GT quality > *Find them*, then judge 30 cases |
 
 ## 0. In short
 - New read-only command `sensor_state missing-labels`, built like `gt-quality`. It reuses the causes of `why` and returns suspicions. The existing queue draws, asks and stores.

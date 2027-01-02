@@ -7,8 +7,8 @@
 import { h, clear, copyText, downloadBlob, isAbortError } from '../../core/util.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { LabelReviewApi } from './label_review_api.js';
-import { ANSWERS, answerName, caseNumber, earlierText, endText, goOnText, likelyNext, limitsOf, objectText, reasonText, saidText, usageText } from './label_review_logic.js';
-import { pathOf } from './label_path.js';
+import { answerName, answersOf, caseNumber, earlierText, endText, goOnText, likelyNext, limitsOf, objectText, reasonText, saidText, usageText, wordsOf } from './label_review_logic.js';
+import { pathOf, pathOfBoxes } from './label_path.js';
 import { createPathView } from './label_path_view.js';
 import { injectLabelReviewStyles } from './label_review_style.js';
 
@@ -20,14 +20,15 @@ const NOTE_MAX = 500;
 
 /**
  * @param {{ctx: import('../registry.js').AppContext, ts: any, openCase: (c: any, signal: AbortSignal) => Promise<import('./player_case.js').Opened>, ahead?: (c: any) => Promise<any>, early?: (at: any) => void, stored?: () => {rows: any[], ego: any[]} | null,
- *   showEveryBox: () => void, settings: () => void, api?: LabelReviewApi}} env `ts`: tab state of the player; `ahead`: read the facts of a case before it is asked for and say where its frame is;
+ *   closeCase?: () => void, showEveryBox: () => void, settings: () => void, api?: LabelReviewApi}} env `ts`: tab state of the player; `closeCase`: no case is on screen any more; `ahead`: read the facts of a case before it is asked for and say where its frame is;
  *   `early`: load that frame, never after the player was left; `stored`: the stored labels of the sequence on screen, for the path of the object
  * @returns {{bar: HTMLElement, destroy(): void} | null} null: nothing is judged
  */
-export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: storedLabels, showEveryBox, settings, api = new LabelReviewApi(ctx.client.base || '') }) {
+export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: storedLabels, closeCase, showEveryBox, settings, api = new LabelReviewApi(ctx.client.base || '') }) {
   /** @type {Want | null} */ const want = ts.labelReview || null;
   if (!want) return null;
   injectLabelReviewStyles();
+  const { source } = want;
   const life = new AbortController();
   let opening = new AbortController();
   /** @type {Phase} */ let phase = 'list';
@@ -38,13 +39,14 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
   let drawn = false;                                                        // the path of the case is known, or why there is none
   let turn = 0;                                                             // a late answer of an earlier step is not ours
   let skipped = '', said = '', problem = '', note = '';
+  let searching = false;                                                    // the search for these cases has no answer now: only GT quality starts it
   /** @type {(() => void) | null} */ let again = null;
 
   // ---- the bar: its elements stay, so the focus of the keyboard stays too
   const line = h('p', { class: 'lr-case' }), more = h('p', { class: 'lr-more' }), last = h('p', { class: 'lr-said', role: 'status' }), why = h('p', { class: 'lr-why', role: 'alert' });
   const file = h('code'), stored = h('p', { class: 'lr-file', hidden: true }, 'Your answers are stored in ', file, h('button', { type: 'button', class: 'btn', onclick: () => { void copyPath(); } }, 'Copy path'));
-  const key = (/** @type {string} */ k, /** @type {string} */ name, /** @type {() => void} */ fn, cls = '') => h('button', { type: 'button', class: `btn ${cls}`, 'aria-keyshortcuts': k, onclick: (/** @type {Event} */ e) => { if (/** @type {HTMLElement} */ (e.currentTarget).getAttribute('aria-disabled') !== 'true') fn(); } }, h('kbd', null, k), h('span', null, name));
-  const answers = ANSWERS.map((a) => ({ ...a, el: key(a.key, a.name, () => { void judge(a.verdict); }, 'lr-answer') }));
+  const key = (/** @type {string} */ k, /** @type {string} */ name, /** @type {() => void} */ fn, cls = '', title = '') => h('button', { type: 'button', class: `btn ${cls}`, ...(title ? { title } : {}), 'aria-keyshortcuts': k, onclick: (/** @type {Event} */ e) => { if (/** @type {HTMLElement} */ (e.currentTarget).getAttribute('aria-disabled') !== 'true') fn(); } }, h('kbd', null, k), h('span', null, name));
+  const answers = answersOf(source).map((a) => ({ ...a, el: key(a.key, a.name, () => { void judge(a.verdict); }, 'lr-answer', a.title) }));
   const skip = key('s', 'Skip', () => { void judge('skipped'); }), undo = key('z', 'Undo', () => { void takeBack(); }), noteBtn = key('e', 'Note', () => openNote(true)), leave = key('x', 'Leave', () => close());
   const field = /** @type {HTMLInputElement} */ (h('input', { class: 'input', type: 'text', maxlength: String(NOTE_MAX), placeholder: 'For the label team, saved with your answer', 'aria-label': 'Note' }));
   const noteRow = h('div', { class: 'lr-note', hidden: true }, h('span', null, 'Note'), field, h('button', { type: 'button', class: 'btn', onclick: () => openNote(false) }, h('kbd', null, 'Enter'), 'Keep'));
@@ -65,11 +67,11 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
     /** @type {Node[]} */ let offer = [];
     const button = (/** @type {string} */ text, /** @type {() => void} */ fn, first = false) => h('button', { type: 'button', class: `btn${first ? ' btn-primary' : ''}`, onclick: fn }, text);
     if (phase === 'list') { line.textContent = 'Reading the cases …'; more.textContent = ''; }
-    else if (phase === 'stop') { line.textContent = 'The cases cannot be read'; more.textContent = ''; offer = [button('Try again', () => { void load(); }, true), button('Back to GT quality', close)]; }
+    else if (phase === 'stop') { line.textContent = searching ? 'The cases are not there yet' : 'The cases cannot be read'; more.textContent = ''; offer = searching ? [button('Back to GT quality', close, true)] : [button('Try again', () => { void load(); }, true), button('Back to GT quality', close)]; }
     else if (phase === 'end') {
-      const t = endText(s, skipped), go = goOnText(s);
+      const t = endText(s, skipped, source), go = goOnText(s);
       line.textContent = `${t.title}. ${t.text}`;
-      more.textContent = [s.range ? usageText(list.usage) : '', ...limitsOf(list)].filter(Boolean).join(' ');
+      more.textContent = [s.range ? usageText(list.usage) : '', ...limitsOf(list, source)].filter(Boolean).join(' ');
       if (s.next_case_id) offer.push(button(s.block_end ? go : 'Answer the skipped cases', () => { void show(s.next_case_id); }, true));
       offer.push(button('Back to GT quality', close, !offer.length));
       if (s.found_wrong) offer.push(button('Download for the label team', () => { void download(); }));
@@ -104,7 +106,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
   // ---- steps
   async function load() {
     const my = ++turn;
-    phase = 'list'; problem = ''; again = null; render();
+    phase = 'list'; searching = false; problem = ''; again = null; render();
     try {
       const got = await api.ask('queue', { ...want }, life.signal);
       if (my !== turn) return;
@@ -116,7 +118,8 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
     } catch (err) {
       if (my !== turn || isAbortError(err)) return;
       phase = 'stop';
-      problem = /** @type {any} */ (err).status === 404 && !/** @type {any} */ (err).code ? 'Judging labels is switched off (Settings, Plug-ins).' : message(err);
+      searching = /** @type {any} */ (err).code === 'not_calculated';
+      problem = searching && /** @type {any} */ (err).details?.state === 'calculating' ? 'The search for missing labels is still running. GT quality shows when it is done.' : /** @type {any} */ (err).status === 404 && !/** @type {any} */ (err).code ? 'Judging labels is switched off (Settings, Plug-ins).' : message(err);
       render();
     }
   }
@@ -144,14 +147,14 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
     const labels = opened.at && storedLabels?.();
     drawn = !!labels;
     render();
-    path.show(labels ? pathOf(labels, c, want?.rule || '', list.unit) : null);
+    path.show(!labels ? null : c.boxes ? pathOfBoxes(labels, c) : pathOf(labels, c, want?.rule || '', list.unit));
     const next = ahead && likelyNext(list.cases, list.answers, id);
     if (next) ahead?.(next).then((at) => { if (at && !life.signal.aborted) early?.(at); }).catch(() => {});       // only a head start: the case is asked for again when its turn comes
   }
 
   /** The list on this page is not the one of the backend any more. */
   function readAgain() {
-    said = 'The labels changed, so the cases were read again';
+    said = wordsOf(source).changed;
     done.length = 0;
     return load();
   }
@@ -163,7 +166,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
     openNote(false);
     if (!await save(c, verdict, note, () => { void judge(verdict); })) return;
     done.push({ id: c.case_id, before });
-    said = saidText(c, verdict);
+    said = saidText(c, verdict, source);
     const s = list.summary;
     if (!s.next_case_id || s.block_end || s.next_case_id === c.case_id) finish(s.next_case_id === c.case_id ? c.case_id : ''); else await show(s.next_case_id);
   }
@@ -172,12 +175,12 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
     const step = done[done.length - 1];
     if (!step || phase === 'save' || phase === 'list') return;
     const { id } = step, c = list.cases.find((/** @type {any} */ x) => x.case_id === id);
-    const before = step.before?.state === 'changed' ? null : step.before;          // an answer to the label as it was must not count for the label as it is
+    const before = ['changed', 'other_models'].includes(step.before?.state) ? null : step.before;          // an answer to the label as it was, or about other models, must not count for this case
     opening.abort();
     const text = list.answers[id]?.note || '';
     if (!await save(c, before?.verdict || 'withdrawn', before?.note || '', () => { void takeBack(); })) return;
     done.pop();
-    said = before ? `Case ${c.position}: back to ${answerName(before.verdict)}` : `Case ${c.position}: answer taken back`;
+    said = before ? `Case ${c.position}: back to ${answerName(before.verdict, source)}` : `Case ${c.position}: answer taken back`;
     const shown = show(id);
     note = text;
     render();
@@ -207,7 +210,7 @@ export function createLabelReview({ ctx, ts, openCase, ahead, early, stored: sto
 
   /** @param {string} justSkipped */
   function finish(justSkipped) {
-    phase = 'end'; skipped = justSkipped; now = null; opened = null;
+    phase = 'end'; skipped = justSkipped; now = null; opened = null; closeCase?.();
     render();
     /** @type {HTMLElement | null} */ (other.querySelector('.btn-primary'))?.focus({ preventScroll: true });
   }

@@ -93,6 +93,29 @@ export async function register(base) {
     });
   });
 
+  describe('Label path: a case without a label', () => {
+    const c = { frame_index: 2, seen_by: ['A', 'B'], boxes: [1, 2, 3].flatMap((f) => [['A', f, 10, 2, 0.8, 4, 2, 1.5, 90, 0.8], ['B', f, 10.2, 2, 0.8, 4, 2, 1.5, 90, 0.6]]) };
+    const ego = still.map((e, i) => ({ ...e, ego_x_m: 5 * i }));
+    it('the boxes of each model in the world, and the labels around them', () => {
+      const p = P.pathOfBoxes({ rows: [label('row', 2, 10, 4.5), label('row', 7, 0, 0), label('far', 2, 60, 0)], ego }, c);
+      expect(p.models.map((/** @type {any} */ m) => `${m.slot}: ${m.boxes.map((/** @type {any} */ s) => s.x.toFixed(1)).join(' ')}`).join()).toBe('0: 15.0 20.0 25.0,1: 15.2 20.2 25.2');
+      expect([p.own.length, p.own.includes(p.now), p.now.frame, p.mark, p.others.length].join()).toBe('3,true,2,,2');
+      expect(p.alt).toBe('The place from above: the boxes of 2 models in 3 frames, no label. 1 labelled object within 20 m.');
+    });
+    it('no labels at all is a picture too; without our position it says so', () => {
+      expect(P.pathOfBoxes({ rows: [], ego }, c).alt).toContain('No labelled object within 20 m.');
+      expect(P.pathOfBoxes({ rows: [], ego: [] }, c).why).toContain('our own position is missing');
+    });
+    it('each model has its colour, and nothing is drawn as a label of the case', () => {
+      const host = document.createElement('div'); host.style.cssText = 'width:400px;height:94px;display:grid'; document.body.append(host);
+      const v = V.createPathView(); v.el.hidden = false; v.el.style.height = '94px'; host.append(v.el);
+      v.show(P.pathOfBoxes({ rows: [label('row', 2, 10, 4.5)], ego }, c));
+      expect([...v.el.querySelectorAll('.lp-model')].map((g) => /** @type {SVGElement} */ (g).style.getPropertyValue('--dark')).join()).toBe('#56B4E9,#E69F00');
+      expect([v.el.querySelectorAll('.lp-now').length, v.el.querySelectorAll('.lp-model .lp-now').length].join()).toBe('2,2');
+      v.destroy(); host.remove();
+    });
+  });
+
   describe('Label path: drawing', () => {
     /** @param {any} p */
     const show = (p) => {

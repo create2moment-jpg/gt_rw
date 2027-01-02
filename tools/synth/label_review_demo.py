@@ -5,6 +5,8 @@
 Short drives with cars ahead, one label fault of several kinds in each, as original data (lidar, a camera, labels) and as scene facts. In every
 second drive the points and the picture agree with the suspicious label, so both answers occur. The server has its own settings, answers, runs and
 logs in ``--folder`` (default: the temp folder) and listens on 127.0.0.1 only. ``--read-s`` adds the reading time of a slow disk to every frame.
+Two made-up models see all cars, also the ones without a label (one of them in a row of parked cars), and in some drives a car that is not there.
+``--models 1``: what the page says when the results of a second model are missing.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import argparse
 import hashlib
 import math
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -64,8 +67,8 @@ def time_of(r: int, f: int) -> int:
 
 
 @lru_cache(maxsize=256)
-def scene(r: int, f: int) -> tuple[tuple[Box, ...], tuple[Box, ...]]:
-    """(what stands there, what the labels say) in one frame."""
+def scene(r: int, f: int) -> tuple[tuple[Box, ...], tuple[Box, ...], tuple[Box, ...]]:
+    """(what stands there, what the labels say, what the models see) in one frame."""
     rng = np.random.default_rng(r)
     t = f * STEP_S
     there = []
@@ -106,7 +109,20 @@ def scene(r: int, f: int) -> tuple[tuple[Box, ...], tuple[Box, ...]]:
             there = [b for b in there if b.track != box.track]
         elif not true:
             there = [wrong if b.track == box.track else b for b in there]
-    return tuple(there), tuple(b for b in labels if b.track >= 0)
+    unlabelled, ghosts = without_label(r, t)
+    if r % 4 == 0:  # side by side, 2.5 m from centre to centre; the one in the middle has no label
+        row = [Box(40 + i, 62.0 + 2.5 * i - SPEED * t, -14.5, yaw=math.pi / 2) for i in range(5)]
+        unlabelled += row[2:3]
+        labels += row[:2] + row[3:]
+        there += row[:2] + row[3:]
+    there += unlabelled
+    return tuple(there), tuple(b for b in labels if b.track >= 0), tuple(there + ghosts)
+
+
+def without_label(r: int, t: float) -> tuple[list[Box], list[Box]]:
+    """(a car nobody labelled, a car that only the models see): at most one of them per drive."""
+    one = Box(60, 20.0 + r % 7 + (r % 3 - 1) * t, 6.6)
+    return ([one], []) if r % 3 else ([], [one] if r % 2 else [])
 
 
 def corners(b: Box) -> np.ndarray:
@@ -261,7 +277,8 @@ class MadeUpData:
         return picture(*self._find(recording_key, frame_time_ns))
 
 
-def build_store(store: Path, recordings: int) -> None:
+def build_store(store: Path, recordings: int, seen: bool = False) -> None:
+    """``seen``: with what the models see in place of the labels; the predictions are made from it."""
     from sensor_state import app, readers
     from sensor_state.core.model import CameraCalibration
     from sensor_state.core.spec import ReaderSpec
@@ -277,11 +294,11 @@ def build_store(store: Path, recordings: int) -> None:
                 time_of(r, f),
                 [
                     S.box(b.track, (b.x, b.y, b.height / 2), (b.length, b.width, b.height), b.yaw, cls=CLASSES[b.cls])
-                    for b in scene(r, f)[1]
+                    for b in scene(r, f)[2 if seen else 1]
                 ],
                 S.ego_at(x=SPEED * f * STEP_S, speed=SPEED),
                 None,
-                S.lidar_points(lidar(r, f, 8000)[:, :3].tolist()),
+                None if seen else S.lidar_points(lidar(r, f, 8000)[:, :3].tolist()),
             )
             for f in range(FRAMES)
         ]
@@ -289,17 +306,39 @@ def build_store(store: Path, recordings: int) -> None:
             key=key_of(r), frames=frames, cameras={"fc1": cam}, fields={"time_of_day": ["Day"], "is_tunnel": [False]}
         )
 
+    name = "made_up_models" if seen else "made_up_drives"
     readers.register(
         ReaderSpec(
-            "made_up_drives",
+            name,
             "1",
             "Made-up drives with label faults.",
-            lambda data, params, link: S.SyntheticReader([drive(r) for r in range(recordings)], name="made_up_drives"),
+            lambda data, params, link: S.SyntheticReader([drive(r) for r in range(recordings)], name=name),
         )
     )
-    done = app.build(out=str(store), reader="made_up_drives", data="made_up", overrides=["build.workers=1"])
+    done = app.build(out=str(store), reader=name, data="made_up", overrides=["build.workers=1"])
     if done.exit_code not in (0, 1):
         raise SystemExit(f"The scene facts could not be built: {done.problems}")
+
+
+def add_models(store: Path, seen: Path, models: int) -> None:
+    """Results of ``models`` made-up models, matched to the labels."""
+    from sensor_state import app
+
+    for i in range(models):
+        name = f"made_up_model_{'ABCDE'[i]}"
+        noise = [
+            f"seed={i + 1}",
+            "pos_sigma_m=0.15",
+            "miss_rate=0.02",
+            "false_per_frame=1",
+            f"score_hit={0.8 - 0.1 * i}",
+        ]
+        run = app.add_run(
+            store=str(store), reader="synthetic", data=str(seen), reader_options=noise, run_name=name, config_name=name
+        )
+        done = run.exit_code or app.match(store=str(store), run=run.result["run_id"]).exit_code
+        if done not in (0, 1):
+            raise SystemExit(f"The results of {name} could not be made: {run.problems}")
 
 
 def main() -> int:
@@ -311,14 +350,26 @@ def main() -> int:
         "--points", type=int, default=120_000, help="lidar points per frame (a real frame has about 380000)"
     )
     ap.add_argument("--read-s", type=float, default=0.0, help="seconds added to the first reading of every frame")
+    ap.add_argument(
+        "--models", type=int, default=2, choices=range(6), help="made-up models whose results are in the store"
+    )
     a = ap.parse_args()
     here = a.folder.resolve()
     for name in ("runs", "sessions", "appdata", "localappdata", "command_runs", "data"):
         (here / name).mkdir(parents=True, exist_ok=True)
-    store = here / f"scene_facts_{a.recordings}_{len(FAULTS)}"
-    if not (store / "catalog").is_dir():
-        print(f"Making the scene facts of {a.recordings} drives, about a minute ...", flush=True)
+    store = here / f"scene_facts_2_{a.recordings}_{a.models}"
+    if not (store / "ready").is_file():
+        print(
+            f"Making the scene facts of {a.recordings} drives and {a.models} models, about two minutes ...", flush=True
+        )
+        shutil.rmtree(store, ignore_errors=True)
+        seen = store.with_name(f"{store.name}_seen")
+        shutil.rmtree(seen, ignore_errors=True)
         build_store(store, a.recordings)
+        if a.models:
+            build_store(seen, a.recordings, seen=True)
+            add_models(store, seen, a.models)
+        (store / "ready").touch()
     os.environ.update(
         {
             "GTWB_SETTINGS_FILE": str(here / "settings.toml"),

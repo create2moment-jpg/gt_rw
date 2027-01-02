@@ -1345,10 +1345,10 @@ export function mount(root, ctx) {
   renderToolbar();
   renderSideDefault();
 
-  // Judging labels (label_review.js): one labelled object after the other, started on the page GT quality; else nothing is added
+  // Judging labels (label_review.js): one case after the other, started on the page GT quality; else nothing is added
   const caseView = createCaseOpener({ ctx, ss, rendered: () => (bundle && renderedKey === tab.dataset.renderedKey ? renderedKey : ''),
     views: () => ({ bev, orbit, camera: cams.find((c) => c.native && c.native.id === stage.camId) || null, draw: () => { if (bundle) drawNow(bundle); } }) });
-  const review = createLabelReview({ ctx, ts, openCase: (c, signal) => { ss.open(); return caseView.openCase(c, signal); }, stored: ss.stored,
+  const review = createLabelReview({ ctx, ts, openCase: (c, signal) => { ss.open(); return caseView.openCase(c, signal); }, stored: ss.stored, closeCase: () => caseView.close(),
     ahead: ss.readAhead, early: (at) => { if (bundle) loadEarly(at); }, showEveryBox: ss.showEveryBox, settings: ss.settings });
   if (review) { tab.append(review.bar); tab.classList.add('judging'); }
 

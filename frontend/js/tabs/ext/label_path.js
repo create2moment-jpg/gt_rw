@@ -22,7 +22,8 @@ const LEAST_PX_M = 9, MOST_PX_M = 16, EDGE = 8;
 /** What made the rule fire. `line`: where the label was expected; `from`, `to`: the measured distance, or the two ends of a gap.
  * @typedef {{kind: 'offset' | 'gap' | 'heading' | 'box', from?: Point, to?: Point, line?: Point[]}} Mark */
 /** `direction`: points to the right in the picture; `second`: the other track of the suspicion; `others`: all other tracks.
- * @typedef {{now: Spot, own: Spot[], second: Spot[], others: Spot[][], mark: Mark | null, text: string, alt: string, direction: number}} Path */
+ * `models`: a case without a label: the boxes of each model, `slot` its colour; `own` is then one box per frame, only to fit the picture.
+ * @typedef {{now: Spot, own: Spot[], second: Spot[], others: Spot[][], models?: {slot: number, boxes: Spot[]}[], mark: Mark | null, text: string, alt: string, direction: number}} Path */
 
 const finite = (/** @type {any[]} */ ...v) => v.every((x) => typeof x === 'number' && Number.isFinite(x));
 const apart = (/** @type {Point} */ a, /** @type {Point} */ b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -52,12 +53,7 @@ export function pathOf(stored, c, rule, unit) {
   const track = now.track ? stored.rows.filter((r) => String(r.track_id) === now.track).sort((a, b) => a.frame_index - b.frame_index) : [row];
   const frames = [...new Set(stored.rows.map((r) => r.frame_index))].sort((a, b) => a - b), at = frames.indexOf(now.frame), i = track.indexOf(row);
   const first = Math.min(frames[Math.max(0, at - AROUND)], rule === 'hole' && i > 0 ? track[i - 1].frame_index : Infinity), last = frames[Math.min(frames.length - 1, at + AROUND)];
-  /** @type {Map<string, Spot[]>} */ const tracks = new Map();
-  for (const r of stored.rows) {
-    const s = r.frame_index >= first && r.frame_index <= last ? spotOf(r, ego.get(r.frame_index)) : null;
-    if (s) { const id = s.track || s.key, l = tracks.get(id); if (l) l.push(s); else tracks.set(id, [s]); }
-  }
-  for (const l of tracks.values()) l.sort((a, b) => a.frame - b.frame);
+  const tracks = tracksOf(stored.rows, ego, first, last);
   const own = tracks.get(now.track || now.key) || [now], others = [...tracks.values()].filter((l) => l !== own), me = own.findIndex((s) => s.key === now.key);
   const beside = (/** @type {number} */ d) => (own[me + d]?.key === track[i + d]?.object_key ? own[me + d] : undefined);          // a label without our position is not skipped
   const found = RULES[rule]?.({ now: own[me], before: beside(-1), after: beside(1), track, others, frames, at, value: c.value, note: c.rule_note || '' }) || {};
@@ -69,6 +65,50 @@ export function pathOf(stored, c, rule, unit) {
   const near = others.filter((l) => l !== second && l.some((s) => s.frame === now.frame && apart(s, now) < NEAR_M)).length;
   const alt = `The object from above: ${count(me, 'label')} before and ${own.length - 1 - me} after this frame.${text ? ` Marked: ${text}.` : ''} ${near ? `${count(near, 'other object')} within ${NEAR_M} m.` : `No other object within ${NEAR_M} m.`}`;
   return { now: own[me], own, second, others: others.filter((l) => l !== second), mark, text, alt, direction: directionOf(own, me) };
+}
+
+/** The labels of some frames by track, in the order of time. @param {any[]} rows @param {Map<number, any>} ego @param {number} first @param {number} last @returns {Map<string, Spot[]>} */
+function tracksOf(rows, ego, first, last) {
+  /** @type {Map<string, Spot[]>} */ const tracks = new Map();
+  for (const r of rows) {
+    const s = r.frame_index >= first && r.frame_index <= last ? spotOf(r, ego.get(r.frame_index)) : null;
+    if (s) { const id = s.track || s.key, l = tracks.get(id); if (l) l.push(s); else tracks.set(id, [s]); }
+  }
+  for (const l of tracks.values()) l.sort((a, b) => a.frame - b.frame);
+  return tracks;
+}
+
+/**
+ * A case without a label: what each model sees there, and the labels around it. `boxes`: see `boxesOf`.
+ * @param {{rows: any[], ego: any[]}} stored @param {any} c @returns {Path | {why: string}}
+ */
+export function pathOfBoxes(stored, c) {
+  const ego = new Map(stored.ego.map((e) => [e.frame_index, e])), all = boxesOf(c);
+  const here = all.find((b) => b.frame_index === c.frame_index), now = here ? spotOf(here, ego.get(c.frame_index)) : null;
+  if (!now) return { why: 'No path: our own position is missing in this frame.' };
+  const frames = [...new Set([...stored.ego.map((e) => e.frame_index), ...all.map((b) => b.frame_index)])].sort((a, b) => a - b), at = frames.indexOf(c.frame_index);
+  const first = frames[Math.max(0, at - AROUND)], last = frames[Math.min(frames.length - 1, at + AROUND)];
+  /** @type {Map<number, Spot[]>} */ const by = new Map();
+  /** @type {Map<number, Spot>} */ const one = new Map([[now.frame, now]]);
+  for (const b of all) {
+    const s = b.frame_index >= first && b.frame_index <= last ? spotOf(b, ego.get(b.frame_index)) : null;
+    if (!s) continue;
+    by.set(b.slot, [...(by.get(b.slot) || []), s]);
+    if (!one.has(s.frame)) one.set(s.frame, s);
+  }
+  const own = [...one.values()].sort((a, b) => a.frame - b.frame), me = own.indexOf(now), others = [...tracksOf(stored.rows, ego, first, last).values()];
+  const near = others.filter((l) => l.some((s) => s.frame === now.frame && apart(s, now) < NEAR_M)).length;
+  const models = [...by].map(([slot, boxes]) => ({ slot, boxes: boxes.sort((a, b) => a.frame - b.frame) })).sort((a, b) => a.slot - b.slot);
+  return { now, own, second: [], others, models, mark: null, text: 'grey: labels',
+    alt: `The place from above: the boxes of ${count(models.length, 'model')} in ${count(own.length, 'frame')}, no label. ${near ? `${count(near, 'labelled object')} within ${NEAR_M} m.` : `No labelled object within ${NEAR_M} m.`}`, direction: directionOf(own, me) };
+}
+
+/**
+ * The boxes of the models of a case without a label, in the axes of our car at each frame: metres, degrees. `slot`: the place of the model in `seen_by`, the same in every view.
+ * @param {any} c @returns {{model: string, slot: number, frame_index: number, x_m: number, y_m: number, z_m: number, length_m: number, width_m: number, height_m: number, yaw_deg: number, score: number, object_key: string}[]}
+ */
+export function boxesOf(c) {
+  return (c.boxes || []).map((/** @type {any[]} */ [model, frame_index, x_m, y_m, z_m, length_m, width_m, height_m, yaw_deg, score]) => ({ model, slot: Math.max(0, c.seen_by.indexOf(model)), frame_index, x_m, y_m, z_m, length_m, width_m, height_m, yaw_deg, score, object_key: '' }));
 }
 
 /** @param {Spot[]} own @param {number} me @returns {number} */
@@ -145,7 +185,7 @@ export function fitPath(p, width, height) {
     return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.min((width - 2 * EDGE) / (x1 - x0 || 1), (height - 2 * EDGE) / (y1 - y0 || 1)) };
   };
   const all = frame([...must, ...p.own.flatMap((x) => [x, ...cornersOf(x)]), ...p.second]), part = frame(must), whole = all.scale >= LEAST_PX_M;
-  const mid = whole ? all : part, scale = whole ? Math.min(all.scale, MOST_PX_M) : Math.min(part.scale, LEAST_PX_M);
+  const mid = whole ? all : part, scale = whole ? Math.min(all.scale, p.models ? LEAST_PX_M : MOST_PX_M) : Math.min(part.scale, LEAST_PX_M);
   return { scale, to: (q) => { const t = turn(q); return [width / 2 + (t.x - mid.x) * scale, height / 2 - (t.y - mid.y) * scale]; } };
 }
 

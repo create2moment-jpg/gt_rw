@@ -13,7 +13,7 @@
  */
 import { h, clear, isAbortError } from '../../core/util.js';
 import { selectEl } from '../../components/ui.js';
-import { withAlpha, palette, rampRGB } from '../../core/colors.js';
+import { SLOT_COLORS, withAlpha, palette, rampRGB } from '../../core/colors.js';
 import { isTypingTarget } from '../../core/keyboard.js';
 import { settings } from '../../core/settings.js';
 import { developerMode } from '../../core/mode.js';
@@ -22,7 +22,7 @@ import { visibleObjects } from '../../components/scene.js';
 import { SensorStateApi } from './sensor_state_api.js';
 import { isFc1View } from '../../components/cameraDock_logic.js';
 import { errorText, formatCell, pointsInBox, rankCameras, ruleParams, COUNT_RULES } from './sensor_state_logic.js';
-import { PATH_COLUMNS } from './label_path.js';
+import { PATH_COLUMNS, boxesOf } from './label_path.js';
 import {
   CORE_COLUMNS, INSIDE_COLOR, PALETTE, UNKNOWN_COLOR, UNKNOWN_ID, activeFilters, band, boxLook, indexFacts, inSet, legendOf, ofText, partialRadar, sceneView, modesFor, numericRange, pairRows, packRGB,
   passes, extensions, pathInFrame, countWords, quietColors, rampPos, loadColumns,
@@ -56,6 +56,8 @@ import { TAB_IDS } from '../registry.js';
  * @property {() => void} relayout the layer was opened, closed or its table was
  */
 
+/** A name that fits beside a box: runs often differ at the end only. @param {string} name */
+const shortName = (name) => (name.length > 22 ? `${name.slice(0, 8)}…${name.slice(-13)}` : name);
 const NO_RUN = 'No run here shows this recording. Set the original dataset folder (Sensor state, settings) to open every recording of the store.';
 const HAD = 'gtwb.player.had_facts';
 const recall = () => { try { return localStorage.getItem(HAD) === '1'; } catch { return false; } };
@@ -103,6 +105,8 @@ export function createSensorState(env) {
   ts.sensorStateOpen = null;
   /** @type {{recording_key: string, frame_index: number, center: number[], size: number[], yaw: number, tag: string, wrong: boolean, run: string, cls: string} | null} the predicted box it named */
   let shown = null;
+  /** @type {{recording_key: string, frames: Map<number, any[]>} | null} a case without a label: what each model sees there, by stored frame */
+  let suspects = null;
   /** @type {{link: any, ext: ReturnType<typeof extensions>} | null} the extension of the path, once per recording */
   let extMemo = null;
   /** @type {{link: any, sheet: ReturnType<typeof laneSheet>} | null} the borders of the lanes, once per recording */
@@ -394,6 +398,12 @@ export function createSensorState(env) {
       boxes.push({ ...one, color, fill: color });
       cam.push({ ...one, color });
     }
+    for (const b of (suspects && link && suspects.recording_key === link.recording_key && suspects.frames.get(cur.at)) || []) {
+      const color = SLOT_COLORS[th][b.slot % SLOT_COLORS[th].length], one = { center: b.center, size: b.size, yaw: b.yaw, tag: b.tag, dash: [6, 4], width: 2.2, halo: true };
+      bev.push({ ...one, kind: 'box', stroke: color, fill: withAlpha(color, 0.1), top: true, priority: 1 });
+      boxes.push({ ...one, color });
+      cam.push({ ...one, color });
+    }
     // the sight line: from the camera that judged the view, through the box in front, to the selected one
     const hider = hiderId === null ? null : gts.find((g) => g.id === hiderId);
     const self = sel === null ? null : gts.find((g) => g.id === sel);
@@ -411,6 +421,20 @@ export function createSensorState(env) {
   /** The predicted box of the metrics view, when its frame is on screen. */
   function shownHere() {
     return shown && cur && link && link.recording_key === shown.recording_key && cur.at === shown.frame_index ? shown : null;
+  }
+
+  /** Draw what the models see at the place of a case without a label, in every frame of it, until another case or null. @param {any} c a case of the queue */
+  function showModelBoxes(c) {
+    if (!c && !suspects) return;
+    suspects = c ? { recording_key: c.recording_key, frames: new Map() } : null;
+    for (const b of c ? boxesOf(c) : []) {
+      const at = [b.x_m, b.y_m, b.z_m, b.length_m, b.width_m, b.height_m, b.yaw_deg];
+      if (!at.every(Number.isFinite)) continue;
+      const l = suspects?.frames.get(b.frame_index) || [];
+      l.push({ slot: b.slot, center: at.slice(0, 3), size: at.slice(3, 6), yaw: (b.yaw_deg * Math.PI) / 180, tag: `${shortName(b.model)} ${Number(b.score).toFixed(2)}` });
+      suspects?.frames.set(b.frame_index, l);
+    }
+    env.redraw();
   }
 
   /** @param {string | null | undefined} id */
@@ -900,7 +924,7 @@ export function createSensorState(env) {
       const id = cur ? cur.gtOf.get(key) : undefined, g = cur && id !== undefined ? (cur.bundle.frame.gt || []).find((/** @type {any} */ x) => x.id === id) : null;
       return g ? { box: g, shown: visibleObjects(cur?.bundle, ctx.store.getState()).gts.includes(g) } : null;
     },
-    showEveryBox: resetWorkbenchFilters,
+    showEveryBox: resetWorkbenchFilters, showModelBoxes,
     settings: () => toggleSetup(true),
     /** Show the stored facts (never hides them). */
     open() { if (st.open) return; st.open = true; env.relayout(); renderAll(); env.repoint(); },

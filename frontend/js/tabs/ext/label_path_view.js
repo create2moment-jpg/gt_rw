@@ -1,5 +1,6 @@
 // @ts-check
 /** Draws the path of one suspicious label (label_path.js) in the judging bar. SVG, so that colours follow the theme without drawing again; styles: label_review_style.js. */
+import { SLOT_COLORS } from '../../core/colors.js';
 import { clear, h } from '../../core/util.js';
 import { barMetres, cornersOf, fitPath } from './label_path.js';
 
@@ -41,10 +42,15 @@ function draw(p, width, height) {
   const i = p.own.indexOf(p.now), m = p.mark, gap = m?.kind === 'gap', here = p.second.find((s) => s.frame === p.now.frame);
   /** @type {Element[]} */ const out = [];
   for (const l of p.others) out.push(...line(l, 'lp-other'), ...l.filter((s) => s.frame === p.now.frame).map((s) => box(s, 'lp-other')));
-  out.push(...p.own.filter((s) => s !== p.now).map((s) => box(s, 'lp-box')), ...p.second.filter((s) => s !== here).map((s) => box(s, 'lp-box lp-second')));
-  out.push(...(gap ? [...line(p.own.slice(0, i), 'lp-line'), ...line(p.own.slice(i), 'lp-line')] : line(p.own, 'lp-line')), ...line(p.second, 'lp-line lp-second'));
+  for (const { slot, boxes } of p.models || []) {
+    const g = svg('g', { class: 'lp-model' }, ...boxes.filter((s) => s.frame !== p.now.frame).map((s) => box(s, 'lp-box')), ...line(boxes, 'lp-line'), ...boxes.filter((s) => s.frame === p.now.frame).map((s) => box(s, 'lp-now')));
+    for (const theme of /** @type {const} */ (['light', 'dark'])) g.style.setProperty(`--${theme}`, SLOT_COLORS[theme][slot % SLOT_COLORS[theme].length]);
+    out.push(g);
+  }
+  if (!p.models) out.push(...p.own.filter((s) => s !== p.now).map((s) => box(s, 'lp-box')), ...p.second.filter((s) => s !== here).map((s) => box(s, 'lp-box lp-second')));
+  if (!p.models) out.push(...(gap ? [...line(p.own.slice(0, i), 'lp-line'), ...line(p.own.slice(i), 'lp-line')] : line(p.own, 'lp-line')), ...line(p.second, 'lp-line lp-second'));
   if (gap && m.from && m.to) out.push(...line([m.from, m.to], 'lp-gap'));
-  out.push(box(p.now, 'lp-now'), ...(here ? [box(here, 'lp-now lp-second')] : []));
+  if (!p.models) out.push(box(p.now, 'lp-now'), ...(here ? [box(here, 'lp-now lp-second')] : []));
   if (m?.kind === 'heading') out.push(...p.own.filter((s) => s.yaw !== null).map((s) => arrow(s, s === p.now ? 'lp-mark' : 'lp-line')));
   if (m?.kind === 'offset' && m.from && m.to) out.push(...line(m.line || [], 'lp-expected'), ...line([m.from, m.to], 'lp-mark'));
   const metres = barMetres(fit.scale, width / 5), x1 = width - 10, x0 = x1 - metres * fit.scale;

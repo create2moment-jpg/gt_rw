@@ -60,10 +60,10 @@ export async function register(base) {
   // ------------------------------------------------------------------ the bar
   /** The bar over a small backend in memory. @param {any} [o] */
   async function page(o = {}) {
-    const log = /** @type {string[]} */ ([]), asked = /** @type {any[]} */ ([]), ahead = /** @type {string[]} */ ([]), early = /** @type {any[]} */ ([]);
+    const log = /** @type {string[]} */ ([]), asked = /** @type {any[]} */ ([]), ahead = /** @type {string[]} */ ([]), early = /** @type {any[]} */ ([]), closed = /** @type {string[]} */ ([]);
     const answers = /** @type {Record<string, any>} */ (o.answers || {}), order = o.order || 'random';
     const sum = () => {
-      const st = cases.map((c) => answers[c.case_id]?.state), open = cases.find((c, i) => !st[i] || st[i] === 'changed') || cases.find((c, i) => st[i] === 'skipped'), judged = st.filter((x) => x === 'counts').length;
+      const st = cases.map((c) => answers[c.case_id]?.state), open = cases.find((c, i) => !st[i] || ['changed', 'other_models'].includes(st[i])) || cases.find((c, i) => st[i] === 'skipped'), judged = st.filter((x) => x === 'counts').length;
       return summary({ order, of: 4, goal: 4, judged, in_block: judged, block_end: judged === 4, next_case_id: open ? open.case_id : null, found_wrong: Object.values(answers).filter((a) => a.verdict === 'label_wrong').length, ...(o.summary || {}),
         range: judged === 4 && order === 'random' ? { ...range, judged: 4 } : null, no_range: order === 'largest' ? 'largest_first' : null });
     };
@@ -76,14 +76,14 @@ export async function register(base) {
     }, csv: o.csv || (async () => new Blob(['a'])) };
     const store = S.createStore({ run: 'r', seq: 's1', frame: 5 });
     const ctx = /** @type {any} */ ({ client: { base: '' }, store, navigate: (/** @type {string} */ t) => log.push(`go ${t}`) });
-    const ts = { labelReview: { source: 'gt_quality', rule: 'jump', label_kind: 'manual', order } };
+    const ts = { labelReview: { source: o.source || 'gt_quality', rule: 'jump', label_kind: 'manual', order } };
     const openCase = o.openCase || (async (/** @type {any} */ c) => { const at = { run: 'r', seq: `s${c.position}`, index: 5 }; store.set({ run: at.run, seq: at.seq, frame: at.index }); return { state: 'drawn', why: '', at }; });
-    const view = R.createLabelReview({ ctx, ts, api, openCase, ahead: async (/** @type {any} */ c) => { ahead.push(c.case_id); return o.ahead ? o.ahead(c) : null; }, early: (/** @type {any} */ at) => early.push(at), stored: o.stored, showEveryBox: () => log.push('every box'), settings: () => log.push('settings') });
+    const view = R.createLabelReview({ ctx, ts, api, openCase, ahead: async (/** @type {any} */ c) => { ahead.push(c.case_id); return o.ahead ? o.ahead(c) : null; }, early: (/** @type {any} */ at) => early.push(at), stored: o.stored, closeCase: () => { closed.push('end'); }, showEveryBox: () => log.push('every box'), settings: () => log.push('settings') });
     document.body.append(view.bar);
     await tick();
     const key = async (/** @type {string} */ k, /** @type {any} */ more = {}, target = /** @type {EventTarget} */ (document.body)) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more }); target.dispatchEvent(e); await tick(); return e; };
     const button = (/** @type {string} */ t) => /** @type {HTMLButtonElement} */ ([...view.bar.querySelectorAll('button')].find((b) => (b.textContent || '').includes(t)));
-    return { view, store, ts, log, asked, ahead, early, answers, key, button, text: () => view.bar.innerText || view.bar.textContent || '', line: () => view.bar.querySelector('.lr-case').textContent,
+    return { view, store, ts, log, closed, asked, ahead, early, answers, key, button, text: () => view.bar.innerText || view.bar.textContent || '', line: () => view.bar.querySelector('.lr-case').textContent,
       judged: () => asked.filter((a) => a[0] === 'judge').map((a) => `${a[1].case_id} ${a[1].verdict}`), off: (/** @type {string} */ t) => button(t).getAttribute('aria-disabled') === 'true', end: () => view.destroy() };
   }
 
@@ -325,16 +325,56 @@ export async function register(base) {
   });
 
   // ------------------------------------------------------------------ one case on the screen
+  describe('Label review: cases without a label', () => {
+    const seen = cases.map((c) => ({ ...c, object_key: '', value: 9, seen_by: ['night A', 'night B'], boxes: [] }));
+    it('the words for the same counting', () => {
+      const M = 'missing_labels';
+      expect(L.answersOf(M).map((/** @type {any} */ a) => `${a.key} ${a.name} ${a.verdict}`).join()).toBe('w Label missing label_wrong,r No label needed label_fine,u Unsure unsure');
+      expect(L.answersOf().map((/** @type {any} */ a) => a.name).join()).toBe('Label wrong,Label fine,Unsure');
+      expect(L.reasonText({ ...seen[0], distance_m: 31.2 }, { what: 'x', unit: 'frames' })).toBe('2 models see a PassengerCar at 31 m in 9 frames, no label');
+      expect(L.stateText(summary({ judged: 30, block_end: true, range }), M)).toBe('Judged 30: a label is really missing in 42 to 86 % of the sequences with such a suspicion');
+      expect(L.endText(summary({ judged: 30, block_end: true, range }), '', M).text).toContain('18 missing, 8 not needed, 4 unsure');
+      expect(L.limitsOf({ usage: 'test', sequences: 40, unclear: 1, largest_sequence_share: 0.1, summary: summary({ other_models: 12 }) }, M).join('|'))
+        .toBe('1 case left out: an earlier answer fits more than one of them.|12 answers were given with other models and do not count here.');
+    });
+    it('the bar asks whether a label is missing; an answer about other models is asked again and undo never brings it back as one about these', async () => {
+      const p = await page({ source: 'missing_labels', answers: { c1: { verdict: 'label_wrong', note: '', state: 'other_models' } }, ask: async (/** @type {string} */ path) => { if (path === 'queue') for (const [i, c] of cases.entries()) Object.assign(c, seen[i]); } });
+      try {
+        expect(p.line()).toBe('Case 1 of 4 · 2 models see a PassengerCar at 23 m in 9 frames, no label');
+        expect(p.text()).toContain('You answered this with other models. Please judge again.');
+        expect(p.text()).toContain('Look at camera and lidar first');
+        await p.key('r');
+        expect(p.text()).toContain('Case 1: no label needed. z to undo');
+        await p.key('z');
+        expect(p.judged().join()).toBe('c1 label_fine,c1 withdrawn');
+        for (const k of 'wwww') await p.key(k);
+        expect(p.line()).toContain('A label is really missing in');
+        expect(p.closed.length).toBe(1);
+      } finally { p.end(); for (const c of cases) { delete (/** @type {any} */ (c)).seen_by; delete (/** @type {any} */ (c)).boxes; Object.assign(c, { value: 2.44, object_key: `o${c.position}` }); } }
+    });
+    it('no answer of the search any more: the way back, not "Try again"', async () => {
+      for (const [state, text] of [['not_calculated', 'Start it on the page'], ['calculating', 'is still running']]) {
+        const p = await page({ source: 'missing_labels', ask: async () => { throw Object.assign(failure('not_calculated', 'The search was not run. Start it on the page GT quality.'), { details: { state } }); } });
+        expect(p.line()).toBe('The cases are not there yet');
+        expect(p.text()).toContain(text);
+        expect(p.button('Try again')).toBe(undefined);
+        p.button('Back to GT quality').click();
+        expect(p.log.join()).toBe('go gt_quality');
+        p.end();
+      }
+    });
+  });
+
   describe('Label review: opening a case', () => {
     /** @param {any} [o] */
     function screen(o = {}) {
       const on = /** @type {Record<string, Set<(e: any) => void>>} */ ({}), st = { facts: 'waiting', key: '', found: /** @type {any} */ ({ box: { center: [20, 1, 1], size: [4, 2, 1.5], yaw: 0 }, shown: true }) }, log = /** @type {string[]} */ ([]);
       const bus = { on: (/** @type {string} */ n, /** @type {any} */ f) => { (on[n] ||= new Set()).add(f); return () => on[n].delete(f); }, emit: (/** @type {string} */ n, /** @type {any} */ e) => [...(on[n] || [])].forEach((f) => f(e)) };
       const store = S.createStore({ run: 'x', seq: 'x', frame: 0 });
-      const ss = { locate: async () => o.at || { at: { run: 'r', seq: 's', index: 3 }, why: '' }, placed: () => st.facts, missing: () => 'No stored facts for this sequence.', boxOf: () => st.found, selectObject: (/** @type {string} */ k) => log.push(`select ${k}`) };
+      const ss = { locate: async () => o.at || { at: { run: 'r', seq: 's', index: 3 }, why: '' }, placed: () => st.facts, missing: () => 'No stored facts for this sequence.', boxOf: () => st.found, selectObject: (/** @type {string} */ k) => log.push(`select ${k}`), showModelBoxes: (/** @type {any} */ c) => { if (c) log.push(`boxes of ${c.case_id}`); } };
       const orbit = { cam: { target: [0, 0, 0], dist: 1 } };
       const opener = C.createCaseOpener({ ctx: /** @type {any} */ ({ store, bus }), ss, rendered: () => st.key, longestMs: o.longestMs, views: () => ({ bev: { width: 400, height: 400, setView: (/** @type {any} */ v) => log.push(`bev ${v.cx} ${v.cy}`) }, orbit, camera: { focusBox: () => log.push('camera') }, draw: () => log.push('draw') }) });
-      return { st, bus, store, orbit, log, left: () => Object.values(on).reduce((n, s) => n + s.size, 0), open: (signal = new AbortController().signal) => opener.openCase({ recording_key: 'k', frame_index: 7, object_key: 'o' }, signal) };
+      return { st, bus, store, orbit, log, left: () => Object.values(on).reduce((n, s) => n + s.size, 0), open: (signal = new AbortController().signal, c = /** @type {any} */ ({ recording_key: 'k', frame_index: 7, object_key: 'o' })) => opener.openCase(c, signal) };
     }
     it('waits for the picture and the facts, then selects the object and puts it in the middle of every view', async () => {
       const s = screen(), p = s.open();
@@ -347,6 +387,13 @@ export async function register(base) {
       expect((await p).state).toBe('drawn');
       expect(s.log.join()).toBe('select o,bev 20 1,camera,draw');
       expect([s.orbit.cam.target[0], s.left()].join()).toBe('20,0');
+    });
+    it('a case without a label: what the models see is drawn from the start, its box is in the middle and nothing is selected', async () => {
+      const s = screen({ at: { at: { run: 'r', seq: 's', index: 3 }, why: '' } });
+      s.store.set({ selectedGt: 4 });
+      Object.assign(s.st, { facts: 'yes', key: 'r/s/3', found: null });
+      const got = await s.open(undefined, { case_id: 'm1', recording_key: 'k', frame_index: 7, object_key: '', x_m: 31, y_m: -3, z_m: 0.8, length_m: 4.5, width_m: 1.9, height_m: 1.6, yaw_deg: 90, boxes: [['A', 7]] });
+      expect([got.state, s.log.join(), s.orbit.cam.target.join(), String(s.store.getState().selectedGt)].join('|')).toBe('drawn|boxes of m1,bev 31 -3,camera,draw|31,-3,0.8|null');
     });
     it('no box, a hidden box, no recording, no facts, a failed frame and a frame that never comes', async () => {
       const ready = (/** @type {any} */ found) => { const s = screen(); Object.assign(s.st, { facts: 'yes', key: 'r/s/3', found }); return s.open(); };

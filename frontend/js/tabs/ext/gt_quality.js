@@ -14,6 +14,7 @@ import { injectMetricsStyles } from './metrics_style.js';
 import { openCommand } from './open_command.js';
 import { showRecording } from './scene_facts_open.js';
 import { reviewLine } from './label_review_line.js';
+import { missingLabels } from './missing_labels_group.js';
 import { timeText } from './turning_card.js';
 import { lossBlock } from './data_quality_block.js';
 import { REPORT as LOSS_REPORT, lossRuns, lossState } from './data_quality_logic.js';
@@ -25,15 +26,16 @@ const CONCERNS = 'docs/improvement_plans/CONCERNS.md';
 
 /**
  * @param {HTMLElement} root @param {import('../registry.js').AppContext} ctx
- * @param {{state?: Pick<SensorStateApi, 'post'>, launcher?: any, play?: (recording: string, frame: number | null, object?: string) => unknown, pollMs?: number}} [o] for tests
+ * @param {{state?: any, review?: any, launcher?: any, play?: (recording: string, frame: number | null, object?: string) => unknown, pollMs?: number}} [o] for tests
  * @returns {{unmount(): void}}
  */
 export function mount(root, ctx, o = {}) {
   injectMetricsStyles();
   const base = ctx.client.base || '', api = o.state || new SensorStateApi(base), launcher = o.launcher || new LauncherApi(base);
   const play = o.play || ((/** @type {string} */ recording, /** @type {number | null} */ frame, object = '') => showRecording(ctx, recording, undefined, null, frame, object));
-  const ts = /** @type {{kind?: string, open?: string, loss?: {kind?: string, fault?: string}}} */ (ctx.tabState('gt_quality')), ctl = new AbortController(), client = `gt_quality_${Math.random().toString(36).slice(2, 10)}`;
+  const ts = /** @type {{kind?: string, open?: string, missing?: boolean, loss?: {kind?: string, fault?: string}}} */ (ctx.tabState('gt_quality')), ctl = new AbortController(), client = `gt_quality_${Math.random().toString(36).slice(2, 10)}`;
   /** @type {ReturnType<typeof setTimeout> | null} */ let timer = null;
+  /** @type {ReturnType<typeof missingLabels> | null} its own question, asked once */ let missing = null;
   const labels = h('section', { class: 'ov-card', 'aria-label': 'Evaluated sequences' }), training = h('section', { class: 'ov-card', 'aria-label': 'Training data' });
   root.append(h('div', { class: 'tab' }, h('div', { class: 'tab-scroll' }, h('div', { class: 'dbg-page' },
     h('div', { class: 'ov-title' }, h('h2', null, 'GT quality')),
@@ -94,6 +96,8 @@ export function mount(root, ctx, o = {}) {
         h('p', { class: 'cg-dim' }, r.cases.length < r.fired ? `The ${r.cases.length} largest, at most two per sequence. Click one: the player opens at this frame.` : 'Click one: the player opens at this frame.'),
         h('div', { class: 'gq-cases' }, r.cases.map((/** @type {any} */ c) => h('button', { type: 'button', class: 'btn btn-sm', title: c.recording_key, onclick: () => play(c.recording_key, c.frame_index, c.object_key) }, `▶ ${caseText(c, r.unit)}`)))))] : [line];
     };
+    missing ||= missingLabels(ctx, { signal: ctl.signal, state: api, view: ts, ...(o.review ? { api: o.review } : {}), ...(o.pollMs ? { pollMs: o.pollMs } : {}) });
+    missing.show(k.label_kind);
     const t = k.label_time, worst = t.by_recording.worst[0], points = pointsText(k.points_by_turn), lidar = k.moments.lidar;
     const time = h('div', { class: 'gq-time' }, h('h4', null, 'While we turn'),
       h('p', null, h('b', null, labelTimeText(t, a.settings)), t.time.ms === null || t.verdict === 'fixed' ? '' : ` · ${timeText(t.time)}${nearFar(t) ? ` · ${nearFar(t)}` : ''}`,
@@ -103,7 +107,7 @@ export function mount(root, ctx, o = {}) {
       h('p', { class: 'cg-dim' }, lidar.median_ms === null ? 'These sequences have no lidar.' : `Lidar sample to frame time: ${lidar.median_ms} ms typical, ${lidar.max_ms} ms at most${lidar.without ? `, missing in ${num(lidar.without)} frames` : ''}.`),
       h('button', { type: 'button', class: 'lc-more', title: 'The card "Error while we turn" at the end of the Scorecard', onclick: () => ctx.navigate('scorecard') }, 'The same for the boxes of the models'));
     clear(labels).append(head(pick), h('p', { class: 'gq-head' }, headline(k, a.settings)), h('p', { class: 'cg-dim' }, `${num(k.recordings)} ${k.recordings === 1 ? 'sequence' : 'sequences'}, ${num(k.frames)} frames, ${num(k.labels)} labels${k.without_track ? `, ${num(k.without_track)} of them without a track` : ''}.`),
-      h('div', { class: 'gq-wide' }, h('table', { class: 'mx-tbl gq-tbl' }, GROUPS.map((g) => [h('thead', null, h('tr', null, h('th', null, g.title), h('th', { class: 'r' }, 'found'), h('th', { class: 'r' }, 'share'), h('th', { class: 'r' }, 'sequences'))), h('tbody', null, g.rules.map(row))]))), time);
+      h('div', { class: 'gq-wide' }, h('table', { class: 'mx-tbl gq-tbl' }, GROUPS.map((g) => [h('thead', null, h('tr', null, h('th', null, g.title), h('th', { class: 'r' }, 'found'), h('th', { class: 'r' }, 'share'), h('th', { class: 'r' }, 'sequences'))), h('tbody', null, g.rules.map(row))]), missing.parts)), time);
   }
 
   // ---- the checks over the original training files

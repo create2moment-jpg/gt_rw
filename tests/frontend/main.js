@@ -83,6 +83,7 @@ SUITES.push('./test_debug_runs.js');
 SUITES.push('./test_gt_quality.js');
 SUITES.push('./test_label_review.js');
 SUITES.push('./test_label_path.js');
+SUITES.push('./test_missing_labels.js');
 SUITES.push('./test_data_quality.js');
 SUITES.push('./test_performance.js');
 SUITES.push('./test_tab_finder.js');

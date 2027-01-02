@@ -88,7 +88,7 @@ Send each report to Claude. The result goes into this page, and the fix gets its
 - **State:** open
 - **Why:** correct detections count as errors, in training and in the score.
 - **Basis:** doubt; no rule on the labels alone can find them.
-- **Check:** clips labelled twice (FP-05); later the most certain "false" boxes of today's model, looked at by a person.
+- **Check:** tab **GT quality**, *Several models see it, no label*: needs the results of two configs, then judge 30 cases ([DQ-3](topics/designs/DQ-3_missing_labels.md)). It finds some, never all: what every model misses stays unseen. For that, clips labelled twice (FP-05).
 - **If true:** correct the test labels first, then label confidence ([G-9](configs/gt_lidar_camera/G-9_label_confidence.md)).
 
 ### D8 Automatic labels repeat the errors of the model that made them

@@ -153,6 +153,25 @@ export async function register(base) {
         expect(f.requests.length - n).toBe(4);
       } finally { f.restore(); }
     });
+    it('a case without a label: the boxes of the models in all three views, in each of its frames, until another case', async () => {
+      const f = fixture({ sequences: SEQS, judging: true });
+      const c = { recording_key: 'rec_A', seen_by: ['short', 'night_2026_11_09_wide_range_2'], boxes: [['short', 0, 9, 1, 0.8, 4, 2, 1.5, 90, 0.71], ['night_2026_11_09_wide_range_2', 0, 9.2, 1, 0.8, 4, 2, 1.5, 90, 0.6], ['short', 1, 8, 1, 0.8, 4, 2, 1.5, 90, 0.7], ['short', 1, null, 1, 0.8, 4, 2, 1.5, 90, 0.7]] };
+      const tags = (/** @type {number} */ index = 0) => { const s = f.layer.scene(bundleOf('A', index).frame.gt); return [s.bev, s.boxes, s.cam].map((l) => l.filter((/** @type {any} */ b) => b.dash && !b.pick && b.tag).map((/** @type {any} */ b) => b.tag).join('+')).join('|'); };
+      try {
+        await go(f, 'A');
+        expect(tags()).toBe('||');
+        f.layer.showModelBoxes(c);
+        const two = 'short 0.71+night_20…_wide_range_2 0.60';
+        expect(tags()).toBe(`${two}|${two}|${two}`);
+        f.setBundle(bundleOf('A', 1)); f.layer.onFrame(bundleOf('A', 1)); await tick();
+        expect(tags(1)).toBe('short 0.70|short 0.70|short 0.70');
+        await go(f, 'B');
+        expect(tags()).toBe('||');                                   // the same frame number of another recording
+        await go(f, 'A');
+        f.layer.showModelBoxes(null);
+        expect(tags()).toBe('||');
+      } finally { f.restore(); }
+    });
     it('the size is read with the facts only while judging, in the same request', async () => {
       for (const judging of [true, false]) {
         const f = fixture({ sequences: SEQS, judging });

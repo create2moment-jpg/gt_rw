@@ -36,6 +36,21 @@ The small picture shows the object **from above, fixed in the world**, up to fiv
 
 The number in the picture is always the one of the rule. When the drawn labels do not give the same number, nothing is marked and the picture says *path only*. When our own position is missing, or the object has one label only, a sentence stands there instead.
 
+## Is a label missing?
+The line *Several models see it, no label* on [GT quality](gt_quality.md#missing-several-models-see-it-no-label) gives cases without a label. The keys are the same, the question is another one:
+
+| Key | What it means here |
+|---|---|
+| `w` | **Label missing**: a real object, and it should have a label |
+| `r` | **No label needed**: nothing is there, or your labelling rules leave it out |
+| `u` | **Unsure** |
+
+- **Look at camera and lidar first.** The dashed boxes are what the models think, one colour per model, with its name and score. They follow the arrow keys. No object is selected, because there is none.
+- The small picture shows the boxes of each model in the same colours, and the labels around them in grey.
+- The result reads *a label is really missing in x to y % of the sequences with such a suspicion*. It belongs to these models. Another night of the same configs keeps your answers. With another config the old answers are counted beside the result, and you are asked again.
+- The table for the label team has the place and the size as a hint where to label, never as a finished label.
+- Correct the test labels only together with a new score of **all** models. The places come from these models, so corrections favour them.
+
 ## Two orders
 - **Random**: one case of each sequence, drawn by chance. Only these give a range. They are judged in blocks of 30, and the range appears at the end of a block: whoever stops when the number looks good would bend it.
 - **Largest first**: the most striking cases. Good for finding errors, never a share.
@@ -60,19 +75,20 @@ The number in the picture is always the one of the rule. When the drawn labels d
 | The filters of the workbench hide this object | *Show every box* |
 | The labels changed, so the cases were read again | Nothing. Your saved answers stay |
 | Another sequence is on screen | *Back to the case* |
+| The cases are not there yet | The workbench was started again since the search. *Back to GT quality*, then *Find them* |
 
 ## Limits
-- The 8 rules about labels only. The 4 rules about time concern a whole frame, and one box does not show them.
+- The 8 rules about labels and the missing labels only. The 4 rules about time concern a whole frame, and one box does not show them.
 - The next case is loaded while you look at this one. Answering faster than the disk reads means waiting for it.
 - One person judges. There is no comparison of two reviewers.
 - Needs the sensor state, scene facts and the original data. Plug-in `task.label_review`: off, GT quality and the player are as before.
 
 ## Try it with made-up data
-`.venv/Scripts/python.exe -X utf8 -B tools/synth/label_review_demo.py` makes 44 short drives with planted label faults and starts a separate workbench on `127.0.0.1:8847` with its own settings and answers in the temp folder. `--points 380000 --read-s 1.2` imitates real frames on a slow disk.
+`.venv/Scripts/python.exe -X utf8 -B tools/synth/label_review_demo.py` makes 44 short drives with planted label faults, results of two made-up models, cars without a label (also one in a row of parked ones) and ghosts that both models see, and starts a separate workbench on `127.0.0.1:8847` with its own settings and answers in the temp folder. `--points 380000 --read-s 1.2` imitates real frames on a slow disk, `--models 1` a folder with one model.
 
 ## Code
-`frontend/js/tabs/ext/`: `label_review.js` (bar, keys, steps), `label_review_logic.js` (words), `label_review_api.js`, `label_review_style.js`, `label_review_line.js` (the line on GT quality), `label_path.js` and `label_path_view.js` (the path: geometry, drawing), `player_case.js` (`openCase`: one object on the screen). `sensor_state_layer.js` finds the frame and reads the next recording ahead.
+`frontend/js/tabs/ext/`: `label_review.js` (bar, keys, steps), `label_review_logic.js` (words), `label_review_api.js`, `label_review_style.js`, `label_review_line.js` (the line on GT quality), `label_path.js` and `label_path_view.js` (the path: geometry, drawing), `player_case.js` (`openCase`: one case on the screen). `sensor_state_layer.js` finds the frame, draws the boxes of the models and reads the next recording ahead.
 
-`backend/gtdebug_backend/label_review/` (draw, range, file of the answers) and `ext/label_review.py` (`/api/x/label_review/`: `queue`, `judge`, `summary`, `export`). The answers are in `label_review/judgements.jsonl` beside your settings file, never in the repository.
+`backend/gtdebug_backend/label_review/` (draw, range, file of the answers) and `ext/label_review.py` (`/api/x/label_review/`: `queue`, `judge`, `summary`, `export`; for missing labels also `start`, `cancel`). The answers are in `label_review/judgements.jsonl` beside your settings file, never in the repository.
 
-Tests: `tests/frontend/test_label_review.js`, `tests/frontend/test_label_path.js`, `tests/backend/test_label_review.py`.
+Tests: `tests/frontend/test_label_review.js`, `tests/frontend/test_label_path.js`, `tests/frontend/test_missing_labels.js`, `tests/backend/test_label_review.py`.

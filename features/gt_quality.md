@@ -25,6 +25,23 @@ For the rules about labels (*Tracks* and *Boxes*) the opened line also says how 
 | Two boxes on one place | centres closer than 0.5 m |
 | No lidar point in the box | within 50 m and not hidden |
 
+### Missing: several models see it, no label
+No rule on the labels alone can find an object that nobody labelled. Two models can: when at least two of them see an object in three or more labelled frames and no label explains it, that is a suspicion.
+
+Press **Find them**. Opening the page never starts the search. It can take long, and other numbers of the workbench wait while it runs. You may leave the page: the search goes on, and the line shows the seconds when you come back. **Cancel** stops it. After a restart of the workbench it has to be started again; your answers stay.
+
+| The line says | What to do |
+|---|---|
+| Needs the results of two models | two nights of the same config are one opinion. Run another config, or take over an earlier run ([Run Control](run_control.md)) |
+| was matched before ignore areas were left out, to older scene facts, not with 2 m | **Match again**, no GPU needed |
+| does not name its config | it cannot count: nobody can tell whether it is another model |
+| a number, *5 of 12 sequences* | open the line: which models, where was searched, and the buttons [to judge the cases](label_review.md#is-a-label-missing) |
+| none | no suspicion. It does not prove that the labels are complete: the models can miss the same object |
+| nothing searched | no labelled frame has results of two of these models |
+| failed | the message names the fix, then **Try again** |
+
+Only places where all these models are judged are searched, at most 100 m. At most the five newest configs are asked. An object that goes on where a label starts or ends is often only hidden: these are counted and not listed.
+
 The limits come from physics and are never tuned on the data. `not measurable here` means: nothing could be checked. It does not mean fine.
 
 **While we turn:** the time of the labels against our own position, from parked vehicles. 20 sequences with turning are needed. "Placed once in the world with this same position" means the labels fit by construction, so this cannot be measured.
@@ -100,6 +117,6 @@ All settings: [README of the library](../modules/split_quality/README.md#policy)
 | fine | fine | the model, if its boxes are off: Scorecard > *Error while we turn* |
 
 ## Cannot be seen here
-Objects nobody labelled, boxes wrong in the same way in all frames, labels calculated between two hand-made ones, and the doubts at the end of the page.
+Objects that nobody labelled and no model sees, boxes wrong in the same way in all frames, labels calculated between two hand-made ones, and the doubts at the end of the page.
 
-Code: `frontend/js/tabs/ext/gt_quality.js`, `data_quality_block.js`, `backend/gtdebug_backend/sensor_state_view/metrics_gt_quality.py`, `modules/sensor_state/src/sensor_state/metrics/` (`label_rules.py`, `label_time.py`, `gt_quality.py`), `tools/dataset_checks/`. In a terminal: `python -m sensor_state gt-quality --store <folder>`.
+Code: `frontend/js/tabs/ext/gt_quality.js`, `missing_labels_group.js`, `missing_labels_logic.js`, `data_quality_block.js`, `backend/gtdebug_backend/sensor_state_view/metrics_gt_quality.py` and `metrics_missing.py`, `modules/sensor_state/src/sensor_state/metrics/` (`label_rules.py`, `label_time.py`, `gt_quality.py`, `missing_labels.py`), `tools/dataset_checks/`. In a terminal: `python -m sensor_state gt-quality --store <folder>`.
