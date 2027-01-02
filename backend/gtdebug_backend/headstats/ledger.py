@@ -22,7 +22,9 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from . import frames_check as F
 from . import read as R
+from . import slices as S
 from .ledger_checks import checks, div, finite, planned_kinds, rounded
 
 SCHEMA, VERSION = "gtdebug.train_ledger", 1
@@ -175,6 +177,7 @@ class Scan:
         self.bin_frames: list[dict[str, int]] = [{} for _ in range(bins)]
         self.kinds: dict[str, _Kind] = {}
         self.rec: dict[str, _Rec] = {}
+        self.extras = F.Frames()
         self.seen: set[int] = set()
         self.again: set[int] = set()
 
@@ -245,6 +248,8 @@ class Scan:
         if idx.__class__ is int:
             key = (rec.number << 40) | (idx & 0xFFFFFFFFFF)
             (self.again if key in self.seen else self.seen).add(key)
+        if len(f) > FRAME:                       # time, signal, class mix
+            self.extras.add(len(self.line), rec.number, kind.name, idx, place, f[FRAME])
         if used != 1:
             return 0.0
         self.used += 1
@@ -358,7 +363,7 @@ def _excess(frames: list[list[Any]], cls: float, box: float, usual: dict[str, fl
     return shares, high, shown
 
 
-def explain(scan: Scan, pos: int, rows: dict[int, dict[str, Any]]) -> tuple[str, list[list[Any]], str]:
+def explain(scan: Scan, pos: int, rows: dict[int, dict[str, Any]], flagged: dict[int, str]) -> tuple[str, list[list[Any]], str]:
     """What a jump goes together with, the frames it names, and one sentence."""
     row = rows[pos]
     frames = _frames(row)
@@ -368,6 +373,8 @@ def explain(scan: Scan, pos: int, rows: dict[int, dict[str, Any]]) -> tuple[str,
     few = _median(scan.batch_labels[i] for i in near) or 0.0
     if scan.batch_labels[pos] < few / 5:
         return "few labels", frames, f"This batch has {scan.batch_labels[pos]:.0f} labels, usual are {few:.0f}."
+    if pos in flagged:
+        return flagged[pos], frames, f"A frame of this batch has {'a broken time step' if flagged[pos] == 'broken time step' else 'a sensor without signal'}."
     used = [f for f in frames if f[3] == 1 and finite(f[5]) and finite(f[6])]      # a frame without labels has no box loss
     others = [f for i in near if i in rows for f in _frames(rows[i]) if f[3] == 1]
     usual = {"cls": _median(scan.cls[i] for i in near), "box": _median(scan.box[i] for i in near),
@@ -384,7 +391,7 @@ def explain(scan: Scan, pos: int, rows: dict[int, dict[str, Any]]) -> tuple[str,
     return "not clear", frames, "No single cause stands out."
 
 
-def _jumps(path: Path, scan: Scan) -> list[dict[str, Any]]:
+def _jumps(path: Path, scan: Scan, flagged: dict[int, str]) -> list[dict[str, Any]]:
     found = find_jumps(scan.value)
     if not found:
         return []
@@ -404,7 +411,7 @@ def _jumps(path: Path, scan: Scan) -> list[dict[str, Any]]:
     for pos, size, usual in found:
         if pos not in rows:
             continue
-        cause, frames, text = explain(scan, pos, rows)
+        cause, frames, text = explain(scan, pos, rows, flagged)
         names: dict[str, Any] = {}
         for f in frames:
             names.setdefault(f[0], f[1])
@@ -571,8 +578,11 @@ def analyse(folder: Path, bins: int) -> dict[str, Any]:
                     scan.add(row, no)
     batches = len(scan.line)
     worth, why = _worth(scan)
-    return {"seen": _seen(scan, batches), "learn": _learn(scan), "jumps": _jumps(path, scan) if batches else [], "recordings": worth,
-            "recordings_why": why,
+    extras = scan.extras.finish({rec.number: (rid, scan.recs.get(rid, ("", ""))[1]) for rid, rec in scan.rec.items()})
+    for w in worth:
+        w["reason"] = extras["recordings"].get(w["id"], "")
+    return {"seen": _seen(scan, batches), "learn": _learn(scan), "jumps": _jumps(path, scan, extras["batches"]) if batches else [], "recordings": worth,
+            "recordings_why": why, "extras": extras, "slices": S.read(folder),
             "counts": {"batches": batches, "bad_unknown": scan.bad_unknown, "bad_batches": scan.bad_batches, "bad_epoch_max": max(scan.bad_epoch.values(), default=0),
                        "bad_out": scan.bad_out, "zero": scan.zero}}
 
@@ -584,7 +594,7 @@ def _cached(folder: Path, bins: int) -> dict[str, Any]:
         except OSError:
             return (0, 0)
         return (st.st_size, st.st_mtime_ns)
-    key, now = (str(folder), bins), tuple(sig(n) for n in ("steps.jsonl", "recordings.json"))
+    key, now = (str(folder), bins), tuple(sig(n) for n in ("steps.jsonl", "recordings.json", "slices.jsonl"))
     with _LOCK:
         entry = _CACHE.get(key)
         if entry is None or entry.sig != now:
@@ -620,5 +630,10 @@ def load(root: Path, run: str, bins: int = 30) -> dict[str, Any]:
     data = _cached(folder, bins)
     status = _status(start, folder)
     start = _clean(start)
-    return {"ledger": {"start": {**start, "status": status, "checks": checks(start, data["counts"], status)},
+    on = start.get("extras") or []
+    extra = data["extras"]
+    times, signal = extra["time"] if "time" in on else None, extra["signal"] if "signal" in on else None
+    by_class = {**S.answer(data["slices"], start), "seen": extra["classes"], "ignored": extra["ignored"]} if "slices" in on else None
+    return {"ledger": {"time": times, "signal": signal, "slices": by_class,
+                       "start": {**start, "status": status, "checks": checks(start, data["counts"], status) + F.checks(start, times, signal)},
                        **{k: data[k] for k in ("seen", "learn", "jumps", "recordings", "recordings_why")}, "planned": planned_kinds(start.get("kinds"))}}

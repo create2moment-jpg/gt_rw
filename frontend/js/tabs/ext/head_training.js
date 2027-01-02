@@ -2,7 +2,8 @@
 /**
  * Page "Head in training": what the detection head did while it was trained, with a second training beside it.
  * Data: /api/x/headstats (written by the training recorder and its ledger). Five sections, one question each; what the
- * pictures draw: head_training_logic.js; the ledger part: head_training_ledger.js and its _logic.js.
+ * pictures draw: head_training_logic.js; the ledger part: head_training_ledger.js and its _logic.js; the closer looks
+ * (class and distance, sensors, time, pair): head_training_slices.js and its _logic.js; unseen recordings: _heldout.js.
  * Feature page: features/training_recorder.md.
  */
 import { h, clear } from '../../core/util.js';
@@ -13,6 +14,9 @@ import { colorAt } from './training_logic.js';
 import { pictures, overlay, signs } from './head_training_logic.js';
 import { LEDGER_CSS, startCheck, seenBody, learnBody, differenceBody } from './head_training_ledger.js';
 import { trustSentence, seenSentence, learnSentence, headSentence, differenceSentence } from './head_training_ledger_logic.js';
+import { SLICES_CSS, slicesCard, seenExtras, timeExamples, pairBody } from './head_training_slices.js';
+import { pairSentence } from './head_training_slices_logic.js';
+import { heldoutCard } from './head_training_heldout.js';
 
 /** @typedef {import('../registry.js').AppContext} AppContext */
 
@@ -33,7 +37,7 @@ const CSS = `
 .ht-pic > :last-child { margin-top: auto; } .ht-pic:focus { outline: 3px solid var(--ring); outline-offset: 2px; }
 .ht-map { width: 100%; max-width: 420px; height: auto; align-self: center; } .ht-map rect { fill: none; stroke: var(--border-strong); } .ht-map .from { fill: none; stroke: var(--text-dim); } .ht-map .now { fill: var(--accent); } .ht-map line { stroke: var(--text-dim); opacity: 0.5; } .ht-map text { fill: var(--text-dim); font-size: 10px; }
 .ht-said { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-sm); line-height: 1.6; color: var(--text-dim); }
-${LEDGER_CSS}`;
+${LEDGER_CSS}${SLICES_CSS}`;
 
 /** One colour per thing; without a hue the order gives it, the same for a line and its dotted twin. @param {any[]} series */
 const paint = (series) => { const names = [...new Set(series.map((s) => s.key || s.name))]; return series.map((s) => ({ ...s, color: colorAt(s.hue ?? names.indexOf(s.key || s.name)) })); };
@@ -100,6 +104,25 @@ export function mount(root, ctx) {
     }
   };
 
+  /** The closer looks have their own routes; one that fails says so where it belongs. @param {string} path @param {any} otherwise
+   * @param {AbortSignal} signal */
+  const maybe = async (path, otherwise, signal) => {
+    try {
+      return await get(path, signal);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return otherwise(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /** @param {any} answer @param {string} run */
+  const unseenCard = (answer, run) => {
+    const el = heldoutCard(answer);
+    charts.push(el);
+    if (answer.heldout) return el;
+    return h('div', null, el, h('button', { class: 'btn btn-sm', onclick: () => openCommand(ctx, 'check_checkpoints', { HO_TRAINING: run }) }, 'Check checkpoints on unseen recordings…'));
+  };
+
   /** Cards with one chart each. @param {any[]} pics @param {(p: any) => any[]} [lines] */
   const grid = (pics, lines = (p) => p.series) => {
     const el = h('div', { class: 'ht-grid' });
@@ -115,14 +138,16 @@ export function mount(root, ctx) {
   const section = (no, answer, children) => h('section', { class: 'ht-sec', id: `ht-s${no}`, 'aria-labelledby': `ht-h${no}` },
     h('h2', { id: `ht-h${no}`, tabindex: '-1' }, `${no}. ${SECTIONS[no - 1]}`), h('p', { class: `ht-answer ${answer.level || ''}` }, answer.text), children);
 
-  /** @param {any} t @param {any} other @param {any} led @param {any} led2 */
-  const page = (t, other, led, led2) => {
+  /** @param {any} t @param {any} other @param {any} led @param {any} led2 @param {{unseen: any, unseen2: any, pair: any}} closer */
+  const page = (t, other, led, led2, closer) => {
     drop();
     const found = signs(t), m = t.meta, pics = pictures(t), pics2 = other ? pictures(other) : [];
     const short = (m.looks || 0) < 9;
     const both = (/** @type {any} */ p) => overlay(p, pics2.find((q) => q.id === p.id), other ? other.id : '');
     const learns = pics.filter((p) => LEARNS.includes(p.id)), works = pics.filter((p) => !LEARNS.includes(p.id));
     const how = grid(works, both);
+    const ledger = led.ledger, full = ledger && ledger.seen.frames;
+    const finds = learns.filter((p) => p.id === 'found'), rest = learns.filter((p) => p.id !== 'found');
     const where = map(t);
     if (where) how.append(where);
     const nothing = () => empty('Nothing recorded yet', 'The first values come with the first weight update. The sentences under question 1 say what the recorder has found.');
@@ -130,24 +155,32 @@ export function mount(root, ctx) {
     const signsCard = card('Signs to look at', h('div', null,
         h('ul', { class: 'ht-signs' }, found.length
           ? found.map((s) => h('li', { class: s.level }, s.text, pics.some((p) => p.id === s.see) ? h('button', { onclick: () => jump(s.see) }, 'Show') : null))
-          : h('li', { class: short ? '' : 'good' }, short ? `Only ${m.looks || 0} batches were looked at: enough to see that it works, too few to judge anything.` : 'None of the usual faults. That does not say the training is good.')),
+          : h('li', { class: short ? '' : 'good' }, short ? `Only ${m.looks || 0} batches were looked at: enough to see that it works, too few to judge anything.` : 'None of the usual faults in the pictures. That does not say the training is good.')),
         h('details', null, h('summary', { class: 'ht-dim' }, `About this recording: ${m.status}, ${m.step} steps, ${t.checkpoints.length} checkpoints`),
           h('ul', { class: 'ht-said' }, [...(m.said || []), ...(m.problems || []).map((/** @type {string} */ p) => `Problem: ${p}`),
             ...(m.groups || []).slice(0, 4).map((/** @type {any} */ g) => `Learning rate now ${Number(g.lr).toExponential(2)}, weight decay ${g.weight_decay}.`),
             ...(t.checkpoints.length ? [`Checkpoints: ${t.checkpoints.join(', ')}.`] : [])].map((s) => h('li', null, s))))));
     return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
       h('nav', { class: 'ht-nav', 'aria-label': 'Sections of this page' }, SECTIONS.map((name, i) => h('button', { class: 'btn btn-sm', type: 'button', onclick: () => jump(`s${i + 1}`) }, `${i + 1} ${name}`))),
-      section(1, trustSentence(found, led, m.looks || 0), [startCheck(led), signsCard]),
-      section(2, { text: seenSentence(led) }, seenBody(led, grid)),
-      section(3, { text: learnSentence(led) }, [learns.length ? [dotted(), grid(learns, both)] : nothing(), ...learnBody(led, grid)]),
+      section(1, trustSentence(found, led, m.looks || 0), [startCheck(led), timeExamples(ledger), signsCard]),
+      section(2, { text: seenSentence(led) }, [...seenBody(led, grid), ...(full ? seenExtras(ledger) : [])]),
+      section(3, { text: learnSentence(led) }, [learns.length ? dotted() : nothing(), finds.length ? grid(finds, both) : null, unseenCard(closer.unseen, t.id),
+        rest.length ? grid(rest, both) : null, full ? slicesCard(ledger, led2 && led2.ledger, other ? other.id : '', (st.slices ||= {})) : null, ...learnBody(led, grid)]),
       section(4, { text: headSentence(how.childElementCount, m.looks || 0) }, [how.childElementCount ? [dotted(), how] : nothing()]),
-      section(5, { text: differenceSentence(led, led2) }, differenceBody(led, led2, t.id, other ? other.id : '')));
+      section(5, { text: pairSentence(closer.pair, differenceSentence(led, led2)) }, [
+        ...pairBody(closer.pair, other ? [[t.id, closer.unseen], [other.id, closer.unseen2]] : [[t.id, closer.unseen]]),
+        ...differenceBody(led, led2, t.id, other ? other.id : '')]));
   };
 
   const read = async (/** @type {AbortSignal} */ signal) => {
     const one = (/** @type {string} */ run) => get(`${API}/${encodeURIComponent(run)}`, signal);
-    const [t, other, led, led2] = await Promise.all([one(st.run), st.other ? one(st.other) : null, ledgerOf(st.run, signal), st.other ? ledgerOf(st.other, signal) : null]);
-    return page(t, other, led, led2);
+    const url = (/** @type {string} */ run) => `${API}/${encodeURIComponent(run)}`;
+    const unseenOf = (/** @type {string} */ run) => maybe(`${url(run)}/heldout`, (why) => ({ heldout: null, why }), signal);
+    const pairOf = (/** @type {string} */ a, /** @type {string} */ b) => maybe(`${url(a)}/pair/${encodeURIComponent(b)}`,
+      (why) => ({ said: [`Not known whether this is a fair pair: ${why}`] }), signal);
+    const [t, other, led, led2, unseen, unseen2, pair] = await Promise.all([one(st.run), st.other ? one(st.other) : null, ledgerOf(st.run, signal),
+      st.other ? ledgerOf(st.other, signal) : null, unseenOf(st.run), st.other ? unseenOf(st.other) : null, st.other ? pairOf(st.run, st.other) : null]);
+    return page(t, other, led, led2, { unseen, unseen2, pair });
   };
 
   const show = () => region.run((signal) => {

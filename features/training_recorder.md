@@ -40,6 +40,22 @@ A third callback writes one line per batch into `ledger/` beside `head/`. A trai
 
 The learning rate plan is made for the full training, so a short one sees only its rising start. Set *Learning rate* under the advanced options if you want more.
 
+## The closer looks
+
+| Where | What | Reads |
+|---|---|---|
+| 1 | broken time steps, impossible speeds, another recording without a fresh start, sensors with almost no signal; examples | ledger |
+| 2 | classes in the labels, sensor signal per kind of label | ledger |
+| 3, after "Does it find the objects?" | the check on unseen recordings ([how to run it](check_checkpoints.md)) | `heldout/result.json` |
+| 3 | labels found by class and distance, or by length; per kind of label; with *Compare with* the other training's share beside it | `ledger/slices.jsonl` |
+| 5 | same start and same data? and what unseen recordings said | both ledgers |
+
+- A cell with under 200 labels says "few".
+- A time step is broken when it is missing or not positive, or over 20 % off the middle of its recording **and** of the run. A real gap in a recording counts too: it is a thing to look at, not a fault.
+- A sensor value of exactly 0 was switched off by the training on purpose. Under 5 % of the usual of that sensor in the batches around it (about 200) is "almost no signal". With several cameras each is judged on its own, when the recorder wrote them one by one.
+- The pair compares the start weights, the seed of the training, the seed of the data order, and batch by batch which frames both saw and their loss. On a GPU the loss can drift even with the same seed and data.
+- An older ledger says "not recorded (older training)" in these places.
+
 ## The pictures of the recorder
 
 *Signs to look at* (section 1) lists clear faults in words: broken numbers, a rising loss, a part that is not trained, a sensor that changes nothing, a memory that stays empty. Each leads to its picture. No sign does not mean the training is good.
@@ -82,4 +98,4 @@ Files: `artifacts/training_records/<name>/` with `head/` (numbers), `checkpoints
 
 ## For developers
 
-`adapters/capture/gtdebug_capture/train_stats/`: `stats.py` (calculations, no hooks), `collect.py` (hooks), `lightning.py` (registers the callbacks), `ledger.py`, `ledger_math.py`, `ledger_data.py`, `start_check.py` (the ledger, format `gtdebug.train_ledger` version 1), `files.py` (format `gtdebug.head_stats` version 1). Started by `tools/training_recorder/run.py`, read by `backend/gtdebug_backend/headstats/` (`ledger.py` and `ledger_checks.py` for the ledger, route `GET /api/x/headstats/runs/<id>/ledger?bins=30`), drawn by `frontend/js/tabs/ext/head_training*.js`. The start tool and the page work without torch. Tests: `tests/capture/test_train_stats.py` and `test_train_ledger.py` (need torch and Lightning, else skipped), `tests/backend/test_headstats.py`, `tests/backend/test_headstats_ledger.py`, `tests/frontend/test_head_training.js`, `tests/frontend/test_head_training_ledger.js`.
+`adapters/capture/gtdebug_capture/train_stats/`: `stats.py` (calculations, no hooks), `collect.py` (hooks), `lightning.py` (registers the callbacks), `ledger.py`, `ledger_math.py`, `ledger_data.py`, `start_check.py` (the ledger, format `gtdebug.train_ledger` version 1), `files.py` (format `gtdebug.head_stats` version 1). Started by `tools/training_recorder/run.py`, read by `backend/gtdebug_backend/headstats/` (`ledger.py` and `ledger_checks.py` for the ledger, route `GET /api/x/headstats/runs/<id>/ledger?bins=30`; `slices.py`, `frames_check.py`, `pair.py` and `heldout.py` with the routes `runs/<id>/heldout` and `runs/<a>/pair/<b>`), drawn by `frontend/js/tabs/ext/head_training*.js`. The start tool and the page work without torch. Tests: `tests/capture/test_train_stats.py` and `test_train_ledger.py` (need torch and Lightning, else skipped), `tests/backend/test_headstats.py`, `tests/backend/test_headstats_ledger.py`, `tests/backend/test_headstats_closer.py`, `tests/frontend/test_head_training.js`, `tests/frontend/test_head_training_ledger.js`, `tests/frontend/test_head_training_slices.js`.

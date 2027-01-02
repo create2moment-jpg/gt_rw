@@ -85,6 +85,8 @@ SUITES.push('./test_gt_quality.js');
 SUITES.push('./test_scenarios.js');
 SUITES.push('./test_head_training.js');
 SUITES.push('./test_head_training_ledger.js');
+SUITES.push('./test_head_training_slices.js');
+SUITES.push('./test_head_training_heldout.js');
 SUITES.push('./test_label_review.js');
 SUITES.push('./test_label_path.js');
 SUITES.push('./test_missing_labels.js');

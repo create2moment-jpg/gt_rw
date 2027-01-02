@@ -21,7 +21,7 @@ export const LEDGER_CSS = `
 export const table = (name, head, rows) => h('div', { class: 'ht-scroll', tabindex: '0', role: 'region', 'aria-label': name }, simpleTable(head, rows));
 
 /** A short id of a recording, its full hash as title and a button to copy it. @param {{id: string, hash: string}} r */
-function recording(r) {
+export function recording(r) {
   const full = r.hash || r.id;
   return h('span', { class: 'ht-id', title: full }, r.id, h('button', {
     class: 'btn btn-sm', 'aria-label': `Copy the full id of recording ${r.id}`,
@@ -75,8 +75,8 @@ export function learnBody(a, grid) {
         h('span', null, j.recordings.map((/** @type {any} */ r) => h('div', null, recording(r), ` frame ${r.frame}`)), j.more ? h('div', { class: 'ht-dim' }, `and ${j.more} more`) : null)]))
       : empty('No jump found', 'No batch lies far above the loss of the batches around it.')),
     card('Recordings worth a look', led.recordings.length
-      ? h('div', null, table('Recordings worth a look', ['Recording', 'Kind', 'Frames', 'Labels', 'Loss against the usual'], led.recordings.map((/** @type {any} */ r) => [
-        recording(r), L.kindName(r.kind), String(r.frames), String(r.labels), L.times(r.ratio)])),
+      ? h('div', null, table('Recordings worth a look', ['Recording', 'Kind', 'Frames', 'Labels', 'Loss against the usual', 'Also seen'], led.recordings.map((/** @type {any} */ r) => [
+        recording(r), L.kindName(r.kind), String(r.frames), String(r.labels), L.times(r.ratio), r.reason || '—'])),
       h('p', { class: 'ht-dim' }, `Each frame's objects loss per label is held against the middle value of the same kind of label in the batches around it (at least ${L.FEW} other recordings). Listed: 1.3 times the usual or more, and far outside the spread of the recordings of its kind. A recording here can be hard or wrongly labelled.`))
       : empty(led.recordings_why ? 'No recording is judged' : 'No recording stands out', led.recordings_why || 'None with at least 5 judged frames lies both 1.3 times above the usual of its kind and outside its spread.')),
   ];
