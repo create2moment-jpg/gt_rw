@@ -8,6 +8,7 @@ The only page that says what is being done, what waits and what comes next. Deta
 | **[Head report](improvement_plans/topics/designs/HR-1_head_report.md):** reference points, denoising, loss weights, tracked and new queries, attention, over the checkpoints | plan reviewed and pushed (v5.495) | build steps 1 and 2, then one run on a real checkpoint |
 | **[Training recorder](improvement_plans/topics/designs/HR-2_training_recorder.md):** what the head does during a short training, tab *Head in training* | built, tested on a CPU with made-up data | you: smoke test on the A6000 |
 | **[Are our choices for the head right?](improvement_plans/topics/designs/HR-3_right_choices.md):** tracked queries, own motion, start points | the series for tracking and own motion is built, tested without a real checkpoint | you: run it on one checkpoint; start points after step 1 of the Head report |
+| **[Training section](improvement_plans/topics/designs/HR-4_training_section.md):** can I trust the run, what did it see, from whom does it learn, which recording caused a jump | step 1 built, tested on a CPU with made-up data | you: smoke test on the A6000, then a short fine-tune |
 
 ## Waiting for you
 Most useful first. None of it blocks the work above.

@@ -1,8 +1,8 @@
 """Starts a short training of the model project with the recorder on, and says afterwards what it has recorded.
 
 Standard library only; the training itself runs in the model environment as its own process. Everything one training
-writes lies in one new folder: ``head/`` (the recorder), ``checkpoints/`` (weights at chosen steps), ``project/`` (what
-the project writes itself). Nothing is sent anywhere: the variables of the cloud and of the tracking servers are taken
+writes lies in one new folder: ``head/`` (the recorder), ``ledger/`` (every batch, off with ``--no-ledger``),
+``checkpoints/`` (weights at chosen steps), ``project/`` (what the project writes itself). Nothing is sent anywhere: the variables of the cloud and of the tracking servers are taken
 out of the environment, so the project logs into a local file.
 
 Exit codes: 0 recorded; 1 the training failed or nothing was recorded; 2 the settings are not usable.
@@ -49,6 +49,8 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--every", default="")
     p.add_argument("--checkpoint-steps", default=None)
     p.add_argument("--extra", default="", help="more overrides of the config, separated by spaces")
+    p.add_argument("--seed", default="", help="random seed of the training; empty = the config's")
+    p.add_argument("--no-ledger", action="store_true", help="do not write down every batch")
     p.add_argument("--dry-run", action="store_true")
     return p.parse_args(argv)
 
@@ -92,6 +94,16 @@ def overrides(a: argparse.Namespace, folder: Path) -> list[str]:
         out.append(f"trainer.max_time={minutes // 1440:02d}:{minutes // 60 % 24:02d}:{minutes % 60:02d}:00")
     out += [f"trainer.callbacks.GtStepCheckpoints.folder={(folder / 'checkpoints').as_posix()}",
             f"trainer.callbacks.GtStepCheckpoints.steps='{saves}'"]
+    if not a.no_ledger:
+        out += [f"trainer.callbacks.GtTrainingLedger.out={(folder / 'ledger').as_posix()}",
+                f"trainer.callbacks.GtTrainingLedger.config={a.config}",
+                f"trainer.callbacks.GtTrainingLedger.note={a.mode}",
+                f"trainer.callbacks.GtTrainingLedger.flush={5 if a.mode == 'smoke' else 50}"]
+        if a.checkpoint:
+            out.append(f"trainer.callbacks.GtTrainingLedger.checkpoint={Path(a.checkpoint).as_posix()}")
+    seed = number(a.seed, "Random seed", low=0)
+    if seed is not None:
+        out.append(f"training_config.seed={seed}")
     if a.checkpoint:
         out.append(f"train_checkpoint={Path(a.checkpoint).as_posix()}")
     if a.data:
@@ -120,7 +132,32 @@ def environment(reference: str) -> dict[str, str]:
     return env
 
 
-def result(folder: Path, rc: int) -> int:
+def ledger_words(start: dict) -> list[str]:
+    """What the ledger says about the start of the training, in two or three sentences."""
+    said = []
+    weights = start.get("weights") or {}
+    if weights.get("compared"):
+        parts = weights.get("parts", {})
+        total = sum(p["weights"] for p in parts.values())
+        same = sum(p["same"] for p in parts.values())
+        other = sorted(k for k, p in parts.items() if p["same"] < p["weights"])
+        said.append(f"Weights: {100 * same / max(total, 1):.1f} % are those of the checkpoint"
+                    + (f"; not (all of) these parts: {', '.join(other[:6])}" + (" and more" if len(other) > 6 else "") if other else "") + ".")
+    else:
+        said.append(f"Weights: not compared ({weights.get('why') or 'no reason given'}).")
+    s = start.get("settings") or {}
+    warmup, planned, steps = s.get("warmup_steps"), s.get("planned_steps"), start.get("steps", 0)
+    if warmup and planned and warmup >= planned:
+        said.append(f"Learning rate: the warm-up takes {warmup} steps and the run {planned}, so it never reaches the planned rate.")
+    if s.get("time_limit") is False and start.get("status") == "finished" and planned and steps < planned:
+        said.append(f"The training ended early: {steps} of {planned} steps.")
+    empty = sorted(k for k, v in (start.get("kinds") or {}).items() if not v.get("recordings"))
+    if empty:
+        said.append(f"No recording at all for: {', '.join(empty)}. Each epoch then ends early and repeats the same short data.")
+    return said
+
+
+def result(folder: Path, rc: int, ledger: bool = True) -> int:
     """What the training left, in words. Success means: it ended by itself AND the recorder has looked at the head."""
     meta: dict = {}
     with contextlib.suppress(OSError, ValueError):
@@ -133,9 +170,24 @@ def result(folder: Path, rc: int) -> int:
         print(f"[training]   {s}")
     for s in meta.get("problems", []):
         print(f"[training]   PROBLEM: {s}")
+    problems = list(meta.get("problems", []))
+    if ledger:
+        start: dict = {}
+        with contextlib.suppress(OSError, ValueError):
+            start = json.loads((folder / "ledger" / "start.json").read_text(encoding="utf-8"))
+        if not start:
+            problems.append("no ledger was written: the reason stands above, at the lines with [ledger]")
+            print(f"[training]   PROBLEM: {problems[-1]}")
+        else:
+            for s in ledger_words(start):
+                print(f"[training]   {s}")
+            for s in start.get("problems", []):
+                print(f"[training]   PROBLEM (ledger): {s}")
+            if start.get("status") == "ledger stopped":
+                problems.append("ledger stopped")
     saved = sorted((folder / "checkpoints").glob("*.ckpt")) if (folder / "checkpoints").is_dir() else []
     print(f"[training]   {len(saved)} checkpoints" + (f", {sum(f.stat().st_size for f in saved) / 1e9:.1f} GB together" if saved else ""))
-    ok = rc == 0 and meta.get("looks", 0) > 0 and not meta.get("problems")
+    ok = rc == 0 and meta.get("looks", 0) > 0 and not problems
     if ok:
         print(f"[training] DONE, {meta.get('step')} steps. Look at it: tab 'Head in training', training '{folder.name}'.")
     elif meta.get("looks", 0) > 0:
@@ -182,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         return stop(f"only {free:.0f} GB free on the disk of {a.root}; 20 GB are needed")
     (folder / "project").mkdir(parents=True)
     rc = subprocess.call(cmd, env=environment(a.reference), cwd=folder / "project")     # the project writes ./outputs
-    return result(folder, rc)
+    return result(folder, rc, ledger=not a.no_ledger)
 
 
 if __name__ == "__main__":

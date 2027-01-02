@@ -339,6 +339,8 @@ CATALOG: tuple[Command, ...] = (
              Param("TRAIN_SAVE_STEPS", "Checkpoints at steps", "sequences", "", advanced=True, help="numbers with commas; empty = 0, 100, 300, 1000 and so on. The end is always kept"),
              Param("TRAIN_DATASET_NAME", "Dataset name", "name", "", advanced=True, help="with a dataset folder; empty = the config's"),
              Param("TRAIN_DATASET_VERSIONS", "Dataset versions", "sequences", "", advanced=True, help="with a dataset folder: TRAIN and VAL, e.g. 13,14; empty = the config's"),
+             Param("TRAIN_SEED", "Random seed", "int", "", advanced=True, help="empty = the config's"),
+             Param("TRAIN_LEDGER", "Write down every batch", "bool", "1", advanced=True, help="start check, recordings and losses per frame of every batch"),
              Param("TRAIN_DRY_RUN", "Only show the command", "bool", "", advanced=True), _P_PY, _P_HB),
             ("gpu", "model_env"), "minutes to one night",
             goal="See what the detection head does while it learns",

@@ -2,6 +2,7 @@
 
     GET /api/x/headstats/runs            recorded trainings, newest first
     GET /api/x/headstats/runs/<id>       one training: what was recorded, over the steps (``bins`` 10 to 200)
+    GET /api/x/headstats/runs/<id>/ledger   its ledger: start check, what it saw, how it learned, jumps (``bins`` 10 to 200)
 
 Reads ``artifacts/training_records/<id>/`` only; writes nothing.
 """
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..headstats import ledger as L
 from ..headstats import read as R
 from ..store import BadRequest, NotFound
 
@@ -24,10 +26,11 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
     if method not in ("GET", "HEAD"):
         raise BadRequest(f"{method} not allowed on /api/x/headstats")
     if not parts or parts == [""]:
-        return {"name": NAME, "description": DESCRIPTION, "routes": ["runs", "runs/<id>"]}
+        return {"name": NAME, "description": DESCRIPTION, "routes": ["runs", "runs/<id>", "runs/<id>/ledger"]}
     if parts == ["runs"]:
         return {"runs": R.list_runs(root_of(app))}
-    if parts[0] == "runs" and len(parts) == 2:
+    ledger = len(parts) == 3 and parts[2] == "ledger"
+    if parts[0] == "runs" and (len(parts) == 2 or ledger):
         raw = (query or {}).get("bins")
         raw = raw[-1] if isinstance(raw, (list, tuple)) else raw
         try:
@@ -35,7 +38,7 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         except ValueError:
             raise BadRequest(f"bins must be a whole number, got {raw!r}") from None
         try:
-            return R.load(root_of(app), parts[1], bins)
+            return (L.load if ledger else R.load)(root_of(app), parts[1], bins)
         except FileNotFoundError:
             raise NotFound(f"no recorded training '{parts[1]}'") from None
         except R.Unreadable as e:

@@ -1,4 +1,4 @@
-"""The two callbacks. Both are off unless the training is started with them (``trainer.callbacks.<Name>.…``).
+"""The callbacks of a recorded training (the third, ``GtTrainingLedger``, is in ``ledger``). All are off unless the training is started with them (``trainer.callbacks.<Name>.…``).
 
 ``GtHeadRecorder``     writes what the head does into ``out`` (see ``files``); never changes the training
 ``GtStepCheckpoints``  weights at chosen steps inside an epoch; has its own errors, so a broken statistic never costs a
@@ -14,6 +14,7 @@ from typing import Any
 
 from .collect import Collector
 from .files import Folder
+from .ledger import GtTrainingLedger
 
 
 def _lightning() -> Any:
@@ -258,7 +259,7 @@ class GtStepCheckpoints(_pl.Callback):
 
 
 def register() -> None:
-    """Make both callbacks known to the config-driven callback table of the training (idempotent)."""
+    """Make the callbacks known to the config-driven callback table of the training (idempotent)."""
     from ..callback_names import register_short
 
-    register_short(GtHeadRecorder, GtStepCheckpoints)
+    register_short(GtHeadRecorder, GtStepCheckpoints, GtTrainingLedger)

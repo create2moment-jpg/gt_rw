@@ -1,4 +1,4 @@
-"""``python -B -m gtdebug_capture.train_stats <the usual arguments of the project's training>``: makes the two callbacks
+"""``python -B -m gtdebug_capture.train_stats <the usual arguments of the project's training>``: makes the callbacks
 known, then calls the unchanged training. They run only when ``trainer.callbacks.<Name>.…`` names them."""
 from __future__ import annotations
 

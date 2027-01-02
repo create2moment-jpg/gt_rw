@@ -3,5 +3,11 @@
 ``stats``    the calculations, plain functions on tensors
 ``collect``  reads them out of an ordinary training step with read-only hooks
 ``files``    the folder a training writes (the contract with the workbench)
-``lightning`` the two callbacks: ``GtHeadRecorder`` and ``GtStepCheckpoints``
+``lightning`` the callbacks ``GtHeadRecorder`` and ``GtStepCheckpoints``, and the registration of all three
+
+The training ledger (design HR-4) writes every batch down, in its own folder and with its own errors:
+``ledger``      the callback ``GtTrainingLedger``
+``ledger_math`` its values per frame, plain functions on tensors
+``ledger_data`` which recording a frame comes from, and what the sampler draws from
+``start_check`` the settings of a training and the comparison with its checkpoint
 """

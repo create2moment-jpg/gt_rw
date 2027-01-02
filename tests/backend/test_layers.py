@@ -126,6 +126,7 @@ ALLOWED: dict[tuple[str, str], str] = {
 ADAPTER_IMPORTS_BACKEND: dict[str, str] = {
     "adapters/capture/gtdebug_capture/probe/index.py": "optional W24 path resolver, guarded by try/except",
     "adapters/capture/gtdebug_capture/radar_point_filter.py": "shared stdlib rule module; P5.3 (sensor.radar)",
+    "adapters/live/gtdebug_live/choices_table.py": "shared stdlib matching rules: one definition of found / false box; HR-3",
     "adapters/live/gtdebug_live/hwprofile.py": "shared stdlib hardware policy (kernel); P7.1 installed packages",
     "adapters/live/gtdebug_live/timing.py": "shared stdlib module; P7.1 installed packages",
 }

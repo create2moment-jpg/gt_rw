@@ -8,6 +8,30 @@
 2. Then *Short fine-tune* (1000 steps from a checkpoint) or *One night* (ends by the clock).
 3. Open the tab **Head in training**. It also works while the training runs: press *Read again*.
 
+The page answers five questions, each with one sentence first. The buttons at the top jump between them.
+
+| Section | What is there | Needs |
+|---|---|---|
+| 1 Can I trust this run? | start check (checkpoint, warm-up, broken-gradient protection, frozen parts, empty kinds of label, early epochs) and the signs of the pictures | the start check needs the ledger |
+| 2 What did it see? | frames and recordings, manual against automatic, planned share, waiting time | ledger |
+| 3 Does it learn, and from whom? | found, loss, distance, scores, learning rate; by kind of label and place in the clip; time lag; jumps; recordings worth a look | the split needs the ledger |
+| 4 How does the head work? | the other pictures of the recorder | recorder |
+| 5 Is a difference real? | the recorded settings that differ from the training chosen under *Compare with* | both with a ledger |
+
+## The training ledger
+
+A third callback writes one line per batch into `ledger/` beside `head/`. A training without it (older, or switched off) shows the reason in sections 1 and 2; nothing else changes.
+
+- **Start check:** every line is a recorded fact, marked *Fault*, *Look*, *Info* or *Fine*. The last epoch of an ended run is judged for ending early only when neither the planned steps nor a time limit can have cut it. The warm-up is held against the steps done once the run has ended. The best answer is "No known fault found", never "the run is fine".
+- **Kinds of label:** manual and automatic labels are compared only with at least 20 recordings of each. Manual labels are few, from other places and times: a difference can come from that.
+- **Loss:** objects per label and background per query, so a batch with few labels does not look bad by itself.
+- **Time lag (experimental):** how far the boxes lie behind the labels, from moving objects, with a range offset estimated beside it and an uncertainty from the spread between recordings. Under 500 labels or 20 recordings nothing is said; under 0.02 s or twice the uncertainty: no lag measurable. If two kinds differ, one of them may be off in time; which one is not known. The true offset is usually **larger** than the number: a planted 0.20 s showed as 0.12 s on a weak head, because the matching between boxes and labels hides part of it.
+- **Jumps:** a batch far above the median of the 101 batches around it. "Goes with" names the first that fits: broken values, few labels, one recording, all frames, else not clear. It is what happened together, not a proven cause.
+- **Recordings worth a look:** every frame is held against the middle objects loss of its own kind of label in the batches around it. Listed: at least 1.3 times the usual, far outside the spread of its kind, and at least 5 frames. Runs under 100 batches list none. Such a recording can be hard or wrongly labelled.
+- Recordings appear as short ids; the full split hash is in the tooltip and on the *Copy* button. No names.
+- One pair of trainings without a second seed proves nothing.
+- Only the first GPU is seen when several train. A whole night (100 000 batches) takes about 10 s to open once on the development PC, then it is kept.
+
 | Kind | Starts from | Good for |
 |---|---|---|
 | Smoke test | new weights or a checkpoint | does everything work on this machine? |
@@ -16,9 +40,9 @@
 
 The learning rate plan is made for the full training, so a short one sees only its rising start. Set *Learning rate* under the advanced options if you want more.
 
-## What you see
+## The pictures of the recorder
 
-*Signs to look at* lists clear faults in words: broken numbers, a rising loss, a part that is not trained, a sensor that changes nothing, a memory that stays empty. Each leads to its picture. No sign does not mean the training is good.
+*Signs to look at* (section 1) lists clear faults in words: broken numbers, a rising loss, a part that is not trained, a sensor that changes nothing, a memory that stays empty. Each leads to its picture. No sign does not mean the training is good.
 
 | Picture | Healthy | Suspicious |
 |---|---|---|
@@ -42,6 +66,7 @@ With *Compare with* a second training lies dotted over the first. One training e
 - **The training stays the same.** In tests the weights with and without recorder are equal bit for bit, in full and mixed precision. The recorder only reads; it uses no random numbers.
 - If a part of the recorder fails, only that part is switched off and named on the page. The training goes on.
 - It looks at one batch every 5, 23 or 53 steps (by kind) and averages the losses over all steps. On a CPU with a small model it took 1 to 3 % of the time; the smoke test prints the share on your machine.
+- The ledger works on every batch: about 8 ms per step, 4 to 5 % on that small model. Not measured on a GPU; `ledger_seconds` against `seconds` in `ledger/start.json` gives the share. Switch it off with *Write down every batch*.
 - Nothing is sent anywhere: the upload of the training project is switched off for a recording and its tracking server settings are removed. No recording names and no sensor data are stored, only numbers.
 - Checkpoints: weights only, at chosen steps and at the end; skipped with a message when the disk has less than 20 GB free.
 
@@ -57,4 +82,4 @@ Files: `artifacts/training_records/<name>/` with `head/` (numbers), `checkpoints
 
 ## For developers
 
-`adapters/capture/gtdebug_capture/train_stats/`: `stats.py` (calculations, no hooks), `collect.py` (hooks), `lightning.py` (two callbacks: recorder, checkpoints), `files.py` (format `gtdebug.head_stats` version 1). Started by `tools/training_recorder/run.py`, read by `backend/gtdebug_backend/headstats/`, drawn by `frontend/js/tabs/ext/head_training*.js`. The start tool and the page work without torch. Tests: `tests/capture/test_train_stats.py` (needs torch and Lightning, else skipped), `tests/backend/test_headstats.py`, `tests/frontend/test_head_training.js`.
+`adapters/capture/gtdebug_capture/train_stats/`: `stats.py` (calculations, no hooks), `collect.py` (hooks), `lightning.py` (registers the callbacks), `ledger.py`, `ledger_math.py`, `ledger_data.py`, `start_check.py` (the ledger, format `gtdebug.train_ledger` version 1), `files.py` (format `gtdebug.head_stats` version 1). Started by `tools/training_recorder/run.py`, read by `backend/gtdebug_backend/headstats/` (`ledger.py` and `ledger_checks.py` for the ledger, route `GET /api/x/headstats/runs/<id>/ledger?bins=30`), drawn by `frontend/js/tabs/ext/head_training*.js`. The start tool and the page work without torch. Tests: `tests/capture/test_train_stats.py` and `test_train_ledger.py` (need torch and Lightning, else skipped), `tests/backend/test_headstats.py`, `tests/backend/test_headstats_ledger.py`, `tests/frontend/test_head_training.js`, `tests/frontend/test_head_training_ledger.js`.

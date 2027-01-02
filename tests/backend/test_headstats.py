@@ -93,8 +93,11 @@ class Starting(unittest.TestCase):
             rc = RUN.main(["--root", str(self.d / "out"), "--reference", str(self.d / "ref"), "--python", "py", "--config", "c", *more])
         return rc, out.getvalue(), calls
 
-    def done(self, **meta):
+    def done(self, ledger: Any = None, **meta: Any):
         def call(folder):
+            if ledger != {}:
+                (folder / "ledger").mkdir()
+                (folder / "ledger" / "start.json").write_text(json.dumps({"status": "finished", "problems": [], "steps": 20, **(ledger or {})}), encoding="utf-8")
             (folder / "head").mkdir()
             (folder / "head" / "meta.json").write_text(json.dumps({"looks": 4, "step": 20, "said": ["Matching: recorded."], "problems": [], **meta}), encoding="utf-8")
             return 0
@@ -120,6 +123,35 @@ class Starting(unittest.TestCase):
         rc, said, _ = self.run_tool("--name", "none")
         self.assertEqual(rc, 1)
         self.assertIn("NOTHING RECORDED", said)
+
+    def test_the_ledger_is_on_unless_switched_off_and_the_seed_reaches_the_config(self):
+        _, _, calls = self.run_tool("--name", "on", "--checkpoint", str(self.d / "x.ckpt"), "--seed", "7", call=self.done())
+        cmd = calls[0][0]
+        self.assertIn(f"trainer.callbacks.GtTrainingLedger.out={(self.d / 'out' / 'on' / 'ledger').resolve().as_posix()}", cmd)
+        self.assertIn(f"trainer.callbacks.GtTrainingLedger.checkpoint={(self.d / 'x.ckpt').as_posix()}", cmd)
+        self.assertIn("trainer.callbacks.GtTrainingLedger.config=c", cmd)
+        self.assertIn("training_config.seed=7", cmd)
+        rc, _, calls = self.run_tool("--name", "off", "--no-ledger", call=self.done(ledger={}))
+        self.assertEqual(rc, 0)
+        self.assertFalse([c for c in calls[0][0] if "Ledger" in c or c.startswith("training_config.seed")])
+
+    def test_the_end_says_what_the_ledger_found_at_the_start(self):
+        start = {"steps": 20, "settings": {"warmup_steps": 5000, "planned_steps": 1000, "time_limit": False},
+                 "weights": {"compared": True, "parts": {"start points": {"weights": 10, "same": 10}, "boxes and classes": {"weights": 30, "same": 0}}},
+                 "kinds": {"manual": {"planned": 0.1, "recordings": 0}, "auto": {"planned": 0.9, "recordings": 5}}}
+        rc, said, _ = self.run_tool("--name", "a", "--mode", "finetune", "--checkpoint", str(self.d / "x.ckpt"), call=self.done(ledger=start))
+        self.assertEqual(rc, 0, said)
+        for words in ("25.0 % are those of the checkpoint; not (all of) these parts: boxes and classes.", "never reaches the planned rate",
+                      "ended early: 20 of 1000 steps", "No recording at all for: manual."):
+            self.assertIn(words, said)
+
+    def test_a_ledger_that_is_missing_or_stopped_is_not_a_success(self):
+        for name, ledger, words in (("none", {}, "no ledger was written"),
+                                    ("stop", {"status": "ledger stopped", "problems": ["ledger stopped: x"]}, "PROBLEM (ledger): ledger stopped: x")):
+            rc, said, _ = self.run_tool("--name", name, call=self.done(ledger=ledger))
+            self.assertEqual(rc, 1, said)
+            self.assertIn(words, said)
+            self.assertIn("PARTLY", said)
 
     def test_the_night_ends_by_the_clock_and_versions_name_the_split(self):
         (self.d / "data").mkdir()
