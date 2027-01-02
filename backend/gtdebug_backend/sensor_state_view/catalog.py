@@ -139,7 +139,7 @@ def list_versions(root: Path) -> list[dict[str, Any]]:
             continue                      # one damaged entry hides only itself
         if e.get("kind") == "dataset" and isinstance(e.get("id"), str) and ID_RE.match(e["id"]):
             out.append({k: e.get(k) for k in ("id", "created_utc", "dataset_name", "label_set", "manifest")})
-    out = list({e["id"]: e for e in reversed(out)}.values())[::-1]        # a version that was entered again counts once, at its newest entry
+    out = list({e["id"]: e for e in out}.values())        # a version that was entered again counts once, with its newest entry (the files are in order of time)
     out.sort(key=lambda e: (str(e.get("created_utc") or ""), e["id"]))
     return out
 

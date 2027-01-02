@@ -145,8 +145,14 @@ export class CatalogueApi {
   }
 
   /** @param {string} route a GET route of the result layers @returns {Promise<any>} */
-  async get(route) {
-    const res = await this.fetch(`${this.base}/api/x/result_layers/${route}`, { cache: 'no-store' });
+  get(route) { return this.ask(route, { cache: 'no-store' }); }
+
+  /** @param {string} route @param {any} doc @returns {Promise<any>} */
+  post(route, doc) { return this.ask(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) }); }
+
+  /** @param {string} route @param {any} init @returns {Promise<any>} */
+  async ask(route, init) {
+    const res = await this.fetch(`${this.base}/api/x/result_layers/${route}`, init);
     const text = await res.text();
     /** @type {any} */ let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }

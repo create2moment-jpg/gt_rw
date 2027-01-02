@@ -84,6 +84,17 @@ export async function register(base) {
         expect([...host.querySelectorAll('[role=status] > div')].map((d) => d.textContent)).toEqual(words);
       }, { words, used: 'o1' });
     });
+    it('one press uses the newest version, and it is offered only where that is possible', async () => {
+      expect([L.newerVersion(V, 'o1'), L.newerVersion(V, 'n1'), L.newerVersion(V, 'gone'), L.newerVersion(null, 'o1')]).toEqual([V[0], null, null, null]);
+      const find = (/** @type {HTMLElement} */ host) => /** @type {HTMLButtonElement | undefined} */ ([...host.querySelectorAll('button')].find((b) => b.textContent === 'Use version 2'));
+      await withCard(V, async (host, urls) => {
+        /** @type {HTMLButtonElement} */ (find(host)).click();
+        await until(() => urls.some((u) => u.endsWith('/versions/use')));
+        expect(urls.filter((u) => u.endsWith('/versions/use')).length).toBe(1);
+        await until(() => urls.filter((u) => u.endsWith('/catalogue')).length > 1);
+      }, { used: 'o1' });
+      await withCard(V, async (host) => { expect(find(host)).toBe(undefined); });
+    });
     it('a store with one version shows nothing of it', async () => {
       await withCard([], async (host) => {
         expect(/Versions of the data|What changed|older data|In use here/.test(host.textContent || '')).toBe(false);

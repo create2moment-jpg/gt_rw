@@ -34,3 +34,10 @@ export function olderText(list, matched) {
   const own = matched && list ? list.find((v) => v.ids.includes(matched)) : null;
   return !list || !own || list.find((v) => related(v, own)) === own ? '' : `its scores belong to older data: ${versionText(own, list)}`;
 }
+
+/** The version to offer when the one in use is not the newest of its dataset, else null. @param {DataVersion[] | null} list @param {string | null | undefined} used */
+export function newerVersion(list, used) {
+  const own = used && list ? list.find((v) => v.ids.includes(used)) : null;
+  const newest = list && own ? list.find((v) => related(v, own)) : null;
+  return newest && newest !== own ? newest : null;
+}

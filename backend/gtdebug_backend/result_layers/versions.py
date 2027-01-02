@@ -6,6 +6,7 @@ folder itself works on one of them only.
 
     versions(view) -> {"versions": [{"id", "ids", "dataset", "number", "split", "created_utc", "sequences", "labels"}, ...]}      newest first, [] for one
     changes(view)  -> {"changes": {..., "words": [text, ...]}}
+    use(view, id)  -> {"used": {"version": {...}, "previous": id, "status": "in_use" | "nothing_to_do"}}      every part of the tool works on it from then on
 """
 from __future__ import annotations
 
@@ -13,11 +14,12 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from ..api.errors import BadRequest
 from ..guard.singleflight import SingleFlight
 from ..resources.registry import MappingCache
 from ..sensor_state_view import metrics_cli as CLI
-from ..sensor_state_view.catalog import _stamp, changed_ns, check_layout, list_versions
-from ..sensor_state_view.linked import facts_root, store_args
+from ..sensor_state_view.catalog import ID_RE, _stamp, changed_ns, check_layout, list_versions
+from ..sensor_state_view.linked import facts_root, is_linked, store_args
 from ..sensor_state_view.metrics_run import WAIT_S, Runner
 from ..sensor_state_view.service import View
 from ..sensor_state_view.settings import value
@@ -62,3 +64,13 @@ def changes(view: View) -> dict[str, Any]:
     root = view.store_root()
     check_layout(root)
     return _ask(root, "--changes")
+
+
+def use(root: Path, ident: str) -> dict[str, Any]:
+    """Writes one catalog entry (the module does): the caller makes sure that no run is writing to the store."""
+    check_layout(root)
+    if is_linked(root):
+        raise BadRequest("This is the results folder of one model, which belongs to one version of the scene facts. Open the store with the scene facts to change the version there.")
+    if not ID_RE.match(ident) or ident.startswith("-") or not any(e["id"] == ident for e in list_versions(root)):
+        raise BadRequest("The store has no such dataset version. Open the card again.")
+    return _runner.run(f"use {root}", CLI.command(CLI.VERSIONS, *store_args(root), "--json", "--use", ident), float(value("sensor_state.metrics_timeout_s")))

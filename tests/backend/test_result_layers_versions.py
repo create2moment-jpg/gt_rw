@@ -93,6 +93,36 @@ def test_a_results_folder_shows_the_versions_of_its_base_store(tmp_path, monkeyp
     assert [r["id"] for r in rows] == [third, old] and set(rows[0]["ids"]) == {third, new}
 
 
+def test_a_version_is_used_by_every_part_from_then_on(tmp_path, monkeypatch):
+    root, folder = tmp_path / "store", tmp_path / "model"
+    build = ("build", "--reader", "synthetic", "--out", str(root), "--set", 'build.facts=["object_motion"]', "--data")
+    old, new = (cli(*build, f"scale:{n}:3:5")["dataset_version"] for n in (2, 3))
+    user: list[str | None] = [None]
+    app = SimpleNamespace(ext_state={EXT.NAME: {"view": SimpleNamespace(store_root=lambda: root), "import": SimpleNamespace(state=lambda: {"state": "idle"})}})
+    monkeypatch.setattr(EXT.SV, "enabled", lambda: True)
+    monkeypatch.setattr(EXT.LAUNCHER, "get", lambda app: SimpleNamespace(store_user=lambda folder: user[0]))
+
+    def post(doc: Any) -> dict:
+        return EXT.handle(app, "POST", ["versions", "use"], {}, json.dumps(doc).encode())
+
+    assert CAT.default_version(root) == new
+    user[0] = "the night"
+    with pytest.raises(StoreError, match="the night is writing"):
+        post({"id": old})
+    user[0] = None
+    for bad in ({}, {"id": 3}, {"id": "--json"}, {"id": "gone"}, {"id": old, "x": 1}):
+        with pytest.raises(StoreError):
+            post(bad)
+    assert CAT.default_version(root) == new
+    assert post({"id": old})["used"]["status"] == "in_use"
+    assert CAT.default_version(root) == old
+    cli("add-run", "--store", str(root), "--data", str(root), "--reader", "synthetic", "--run-name", "m")
+    assert cli("match", "--store", str(root))["dataset_version"] == old                 # the module works on the same one
+    cli("link", "--store", str(folder), "--base", str(root))
+    with pytest.raises(StoreError, match="results folder"):
+        V.use(folder, new)
+
+
 def test_the_routes_are_behind_the_switch_and_read_only(monkeypatch):
     app = SimpleNamespace(ext_state={})
     monkeypatch.setattr(EXT.SV, "enabled", lambda: False)

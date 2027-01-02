@@ -10,6 +10,7 @@ section 8 is the contract of the two GET routes). Part of the sensor state featu
                                                               (``result_layers/sequence_errors.py``)
   GET  versions                                               the dataset versions that differ in their data (empty for one), ``result_layers/versions.py``
   GET  changes                                                what changed between the two newest of them, in words
+  POST versions/use {id}                                      every part of the tool works on this version from now on; refused while a run writes to the store
   POST display     {models: {model_key: {name, slot, line, role, about}}}    keeps the look of models (setting ``result_layers.models``); send only
                                                               what changed: the rest stays as stored, or as it was proposed
   import/...       "Add results" (``result_layers/import_job.py``): GET browse [root, rel], GET state; POST check, start, cancel
@@ -30,8 +31,10 @@ from ..result_layers.sequence_errors import errors
 from ..result_layers.sequence_facts import find
 from ..result_layers.store_provider import StoreLayers, model_key, store_models
 from ..result_layers.versions import changes, versions
+from ..result_layers.versions import use as use_version
 from ..sensor_state_view import results as R
 from ..sensor_state_view import service as SV
+from ..sensor_state_view.metrics_run import Busy
 from . import sensor_state as SENSOR_STATE
 from ._origin import launch_gate, require_json, strict_guard
 
@@ -74,6 +77,19 @@ def _import(app) -> ImportJob:
 def match_running(app) -> bool:
     m = app.ext_state.get(SENSOR_STATE.NAME, {}).get("metrics")
     return m is not None and m.match.state()["state"] == "running"
+
+
+def _use_version(app, doc: dict[str, Any]) -> dict[str, Any]:
+    """Not beside anything that writes to the store: its results would be matched with another version than the one it started on."""
+    if set(doc) != {"id"} or not isinstance(doc["id"], str):
+        raise BadRequest("the request is {id: dataset version}")
+    with SENSOR_STATE.store_writer(app):
+        if _import(app).state()["state"] == "running" or match_running(app):
+            raise Busy("Results are being added to the store right now; wait for that or stop it first.")
+        root = _view(app).store_root()
+        if user := LAUNCHER.get(app).store_user(str(root)):
+            raise Busy(f"{user} is writing to this store right now; change the version when it has finished.")
+        return use_version(root, doc["id"])
 
 
 def _keep_look(view: SV.View, done: dict[str, Any]) -> None:
@@ -123,6 +139,8 @@ def handle(app, method: str, parts: list[str], query: dict, body: bytes | None):
         return errors(_view(app), _first(query, "family"), _number(query, "distance", 2.0), _number(query, "score", None))
     if method in ("GET", "HEAD") and parts == ["versions"]:
         return versions(_view(app))
+    if method == "POST" and parts == ["versions", "use"]:
+        return _use_version(app, _doc(body))
     if method in ("GET", "HEAD") and parts == ["changes"]:
         return changes(_view(app))
     if method in ("GET", "HEAD") and parts == ["layers"]:

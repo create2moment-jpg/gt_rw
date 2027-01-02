@@ -1052,6 +1052,10 @@ class Launcher:
     def night_trash_empty(self, confirm: str = "") -> dict[str, Any]:
         return NR.empty(self._night_folders(), confirm)
 
+    def store_user(self, folder: str) -> str | None:
+        """The live run that writes to this results store, for the parts of the workbench that write one small entry there themselves."""
+        return self._store_in_use(_real(folder))
+
     def _store_in_use(self, store: str) -> str | None:
         """The live run that writes to this results store (its name, else its title); a second one would share its work files."""
         with self._lock:

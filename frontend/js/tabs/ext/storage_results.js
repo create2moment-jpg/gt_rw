@@ -24,7 +24,7 @@ import { TAKE_COMMAND, takeValues } from './take_run_logic.js';
 import { openCommand } from './open_command.js';
 import { runSet } from './sets_logic.js';
 import { setShown } from './shown_model.js';
-import { inUseText, olderText, versionsLine } from './dataset_versions_logic.js';
+import { inUseText, newerVersion, olderText, versionName, versionsLine } from './dataset_versions_logic.js';
 
 /** @typedef {import('./result_layers_picker.js').Model} Model */
 /** @typedef {{path: string, bytes: number, objects: number, compact: number, export: number, nights: {count: number, bytes: number}, complete: boolean}} StoreScan */
@@ -123,7 +123,7 @@ export function mountResultsStore(host, o) {
   /** @type {import('./sets_logic.js').Listing | null} the sensor sets and the set of every run */ let sets = null;
   /** @type {import('./dataset_versions_logic.js').DataVersion[] | null} only when the store has several with other data */ let versions = null;
   /** @type {string[] | null} what changed between the two newest, once asked for */ let changed = null;
-  let assigning = '';
+  let assigning = '', switching = false;
   let dead = false, path = false, help = false;
   const editor = new EditorSlot();
   const open = new Set();
@@ -155,10 +155,26 @@ export function mountResultsStore(host, o) {
     if (!dead) draw();
   }
 
+  /** Every part of the tool works on this version from now on. @param {import('./dataset_versions_logic.js').DataVersion} v */
+  async function switchTo(v) {
+    switching = true;
+    draw();
+    try { await api.post('versions/use', { id: v.id }); toast(`In use now: ${versionName(v)}`, 'info'); ctx.bus.emit('reload-data'); } catch (err) { toast(/** @type {any} */ (err).message || String(err), 'error'); }
+    switching = false;
+    if (!dead) await load();
+  }
+
+  /** What is in use when that is not the newest, and the way to the newest (a results folder belongs to one version). @param {string} used */
+  function inUsePart(used) {
+    const newer = cat && cat.store && !cat.store.facts_path ? newerVersion(versions, cat.dataset_version) : null;
+    return h('div', null, used, ' ', newer ? [button(switching ? 'Changing …' : `Use ${newer.number ? `version ${newer.number}` : 'the newest'}`, () => { void switchTo(newer); }, { class: 'btn btn-sm btn-primary', disabled: switching }),
+      h('div', { class: 'sr-dim' }, 'Player, GT quality and scores then work on it. Models matched with the other version need Prepare once (no GPU).')] : null);
+  }
+
   function versionsPart() {
     const line = versionsLine(versions);
     const used = inUseText(versions, cat && cat.dataset_version);
-    return !line ? null : h('div', { class: 'sr-note' }, h('span', { class: 'sr-dim' }, line, ' '), used ? h('div', null, used) : null,
+    return !line ? null : h('div', { class: 'sr-note' }, h('span', { class: 'sr-dim' }, line, ' '), used ? inUsePart(used) : null,
       changed ? h('div', { role: 'status' }, changed.map((t) => h('div', null, t))) : button('What changed', () => { void showChanges(); }));
   }
 
