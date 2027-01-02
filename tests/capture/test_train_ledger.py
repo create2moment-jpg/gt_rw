@@ -3,9 +3,14 @@ callback on a small stand-in of head and loss, and the promise that the training
 Needs torch + Lightning; skipped where they are missing."""
 from __future__ import annotations
 
+import enum
 import importlib
+import itertools
 import json
+import multiprocessing
 import os
+import queue
+import random
 import sys
 import time
 from types import SimpleNamespace as NS
@@ -19,9 +24,13 @@ pytest.importorskip("torchvision")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "adapters", "capture"))
 
 from gtdebug_capture.train_stats import ledger_math as M  # noqa: E402
-from gtdebug_capture.train_stats import start_check  # noqa: E402
+from gtdebug_capture.train_stats import ledger_signal, start_check  # noqa: E402
 from gtdebug_capture.train_stats.ledger import GtTrainingLedger  # noqa: E402
-from gtdebug_capture.train_stats.ledger_data import Sampler, clean, recording_of  # noqa: E402
+from gtdebug_capture.train_stats.ledger_data import Sampler, clean, data_seed, recording_of  # noqa: E402
+from gtdebug_capture.train_stats.ledger_part import Batch, Detection  # noqa: E402
+from gtdebug_capture.train_stats.ledger_signal import spread  # noqa: E402
+from gtdebug_capture.train_stats.ledger_slices import Slices  # noqa: E402
+from gtdebug_capture.train_stats.ledger_time import TimeCheck  # noqa: E402
 from gtdebug_capture.train_stats.lightning import GtHeadRecorder  # noqa: E402
 
 nn = torch.nn
@@ -29,6 +38,13 @@ T = torch.tensor
 HASH_A, HASH_B = "a1" * 32, "b2" * 32
 CLASS_WEIGHT, AVERAGE = 2.0, 1.5
 Q, K, DT = 6, 3, 0.5
+
+
+def closed(part: Any, batch: Any) -> tuple[Any, Any]:
+    """What a part hands over for a batch; here it must have something."""
+    got = part.close(batch)
+    assert got is not None
+    return got
 
 
 def solve(uu: float, ur: float, rr: float, du: float, dr: float) -> tuple[float, float]:
@@ -112,13 +128,26 @@ class Meta(NamedTuple):
     sequence_name: list
     frame_idx: Any
     first_frame_in_sequence: Any
+    timestamp_ns: Any = None
+
+
+HASH_C = "c3" * 32
+STEP_NS = int(DT * 1e9)
 
 
 class Frames(torch.utils.data.Dataset):
-    """Batch i: two frames. The second has no label in the third batch and is left out in the fourth."""
+    """Batch i: two frames. The second has no label in the third batch and is left out in the fourth.
 
-    def __init__(self, n: int = 20) -> None:
-        self.n = n
+    Planted faults (batch numbers count from 0): ``gap_at`` one time step twice as long; ``switch_at`` from here on the
+    second batch slot holds another recording, without a fresh start; ``lidar_off`` the training switches the lidar of the
+    first slot off (its map is then a constant, as after the embedder); ``lidar_empty`` that map is a constant without
+    the switch; ``lidar_weak`` the map of the second slot is 100 times weaker; ``camera_empty`` the second camera of the
+    first slot is a constant."""
+
+    def __init__(self, n: int = 20, gap_at: int = -1, switch_at: int = -1, lidar_off: int = -1, lidar_weak: int = -1,
+                 lidar_empty: int = -1, camera_empty: int = -1) -> None:
+        self.n, self.gap_at, self.switch_at, self.lidar_off, self.lidar_weak = n, gap_at, switch_at, lidar_off, lidar_weak
+        self.lidar_empty, self.camera_empty = lidar_empty, camera_empty
 
     def __len__(self) -> int:
         return self.n
@@ -129,10 +158,29 @@ class Frames(torch.utils.data.Dataset):
         labels[..., :2], labels[..., 11:13] = (torch.rand(2, 3, 2, generator=g) - 0.5) * 3, 3.0
         valid = torch.ones(2, 3, dtype=torch.bool)
         valid[1] = i != 2
-        meta = Meta([f"{HASH_A}_rec_secret_1", f"{HASH_B}_rec_secret_2"], T([i, i + 50]), T([i == 0, i == 0], dtype=torch.int8))
+        second = f"{HASH_C}_rec_secret_3" if 0 <= self.switch_at <= i else f"{HASH_B}_rec_secret_2"
+        gap = int(0 <= self.gap_at <= i)
+        meta = Meta([f"{HASH_A}_rec_secret_1", second], T([i, i + 50]), T([i == 0, i == 0], dtype=torch.int8),
+                    torch.full((2,), 1_700_000_000_000_000_000 + (i + gap) * STEP_NS))
+        maps = {name: torch.randn(2, 3, 8, 8, generator=g) for name in ("camera", "radar", "lidar")}
+        second_camera = maps["camera"] * 2
+        if i == self.camera_empty:
+            second_camera[0] = 0.3
+        off = torch.zeros(2, 1, 1, 1, dtype=torch.bool)
+        off[0] = i == self.lidar_off
+        if i in (self.lidar_off, self.lidar_empty):
+            maps["lidar"][0] = 0.7
+        if i == self.lidar_weak:
+            maps["lidar"][1] *= 0.01
         return {"frame_meta": {"valid": True, "data": meta}, "x": torch.randn(2, Q, 4, generator=g), "labels": labels,
                 "cls": torch.randint(0, K, (2, 3), generator=g), "valid": valid,
-                "mask": T([True, i != 3]), "weights": T([1.0, 0.5])}
+                "mask": T([True, i != 3]), "weights": T([1.0, 0.5]),
+                "maps": maps, "camera2": second_camera, "off": off if off.any() else None, "dt": DT * (2 if i == self.gap_at else 1)}
+
+
+class ModalityDropout(nn.Module):
+    def forward(self, lidar: Any) -> tuple:
+        return None, None, lidar
 
 
 class FusionHead(nn.Module):
@@ -201,6 +249,7 @@ class Net(pl.LightningModule):
     def __init__(self, auto: bool = True, nan_batch: int | None = None) -> None:
         super().__init__()
         self.head, self.loss, self.automatic_optimization = FusionHead(), FusionHeadLoss(), auto
+        self.dropout = ModalityDropout()
         self.nan_batch, self._sequence_index, self.logged = nan_batch, torch.zeros(2, dtype=torch.long), []
         self._config = NS(seed=11, lr_scheduler_config=NS(learning_rate=1e-2))
 
@@ -213,8 +262,12 @@ class Net(pl.LightningModule):
         x = batch["x"] * (float("nan") if i == self.nan_batch else 1.0)
         pose = torch.eye(4).repeat(2, 1, 1)
         pose[:, 0, 3] = -2.0
-        motion = NS(relative_ego_poses=pose, relative_ego_pose_timestamps_s=torch.full((2, 1), DT))
-        logits, boxes = self.head(NS(x=x, rel_odometry=motion))
+        motion = NS(relative_ego_poses=pose, relative_ego_pose_timestamps_s=torch.full((2, 1), batch["dt"]))
+        maps = batch["maps"]
+        self.dropout(batch["off"])
+        sensors = NS(camera_inputs=[NS(features=[maps["camera"]]), NS(features=[batch["camera2"]])],
+                     radar_input=NS(features=[maps["radar"]]), lidar_input=NS(features=[maps["lidar"]]))
+        logits, boxes = self.head(NS(x=x, rel_odometry=motion, cross_attn_input=sensors))
         self._sequence_index += 1
         loss, cls, box = self.loss(logits, boxes, batch)
         self.logged.append((float(cls), float(box)))
@@ -226,13 +279,13 @@ class Net(pl.LightningModule):
         return {"loss": loss}
 
 
-def train(net: Any, callbacks: list, steps: int = 8, **kw: Any) -> dict:
-    pl.seed_everything(1)
+def train(net: Any, callbacks: list, steps: int = 8, data: Any = None, seed: int = 1, **kw: Any) -> dict:
+    pl.seed_everything(seed)
     for p in net.parameters():
         nn.init.normal_(p, 0.1, 0.3)
     t = pl.Trainer(max_steps=steps, accelerator="cpu", logger=False, enable_checkpointing=False, enable_progress_bar=False,
                    enable_model_summary=False, callbacks=callbacks, **kw)
-    t.fit(net, torch.utils.data.DataLoader(Frames(), batch_size=None))
+    t.fit(net, torch.utils.data.DataLoader(Frames() if data is None else data, batch_size=None))
     return {k: v.clone() for k, v in net.state_dict().items()}
 
 
@@ -517,3 +570,280 @@ def test_with_a_loss_scaler_broken_gradients_are_unknown_not_zero(tmp_path):
     train(Net(), [Scaled(), GtTrainingLedger(str(tmp_path / "l"))], steps=2, precision="bf16-mixed")
     rows = read(tmp_path / "l")[2]
     assert [(r["grad"], r["clip"], r["bad"]) for r in rows] == [(None, None, None)] * 2
+
+
+# ---------------------------------------------------------------------------------------------------- parts (HR-5)
+def frames_of(rows: list) -> list[tuple]:
+    """(batch, recording, frame entry, what the parts added)."""
+    return [(r["b"], f[0], f, f[17] if len(f) > 17 else {}) for r in rows for f in r["f"]]
+
+
+def judged(rows: list) -> dict:
+    """The rows as the workbench judges them."""
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "backend"))
+    checks = pytest.importorskip("gtdebug_backend.headstats.frames_check")
+    frames, numbers = checks.Frames(), {}
+    for batch, rid, f, extra in frames_of(rows):
+        frames.add(batch, numbers.setdefault(rid, len(numbers)), "manual", f[1], f[2], extra)
+    return frames.finish({n: (rid, "") for rid, n in numbers.items()})
+
+
+def own_problems(start: dict) -> list[str]:
+    """Without the one every stand-in training has: it has no sampler to read the kinds from."""
+    return [p for p in start["problems"] if not p.startswith("kinds of the recordings")]
+
+
+def slices_of(path: Any) -> list[dict]:
+    return [json.loads(x) for x in (path / "slices.jsonl").read_text().splitlines()]
+
+
+def test_the_cells_add_up_to_the_frames(tmp_path):
+    train(Net(), [GtTrainingLedger(str(tmp_path / "l"), flush=3)])
+    start, _, rows = read(tmp_path / "l")
+    lines = slices_of(tmp_path / "l")
+    assert start["extras"] == ["slices", "time", "signal", "print"] and own_problems(start) == []
+    assert start["classes"] == ["class 0", "class 1", "class 2"] and start["bins"] == {"range": [30, 60, 100], "length": [1.5, 6.0]}
+    assert [(x["b0"], x["b1"]) for x in lines] == [(1, 1), (2, 4), (5, 7), (8, 8)]
+    cells = [c for x in lines for part in x["kinds"].values() for c in part["c"]]
+    entries = [f for _, _, f, _ in frames_of(rows) if f[3]]
+    for at, column in ((3, 4), (5, 9), (6, 10)):                               # labels, found, distance
+        assert sum(c[at] for c in cells) == pytest.approx(sum(f[column] for f in entries), rel=1e-6)
+    assert sum(c[4] for c in cells) == pytest.approx(sum(f[5] for f in entries), rel=1e-9)
+    assert all(c[7] >= 1 for c in cells) and list(lines[0]["kinds"]) == ["unknown"]
+    assert all(sum(extra["nc"]) == (f[4] if f[3] else 0) and extra["ign"] <= 1 for _, _, f, extra in frames_of(rows))
+    assert all("rec_secret" not in (tmp_path / "l" / n).read_text() for n in os.listdir(tmp_path / "l"))
+
+
+def test_a_class_moved_by_3_m_lowers_only_its_own_cells(tmp_path):
+    def found(shift: float, name: str) -> dict:
+        labels = torch.zeros(1, 6, 16)
+        labels[0, :, 0] = T([10.0, 45.0, 10.0, 45.0, 80.0, 120.0])             # near, far and very far
+        labels[0, :, 3] = T([4.0, 4.0, 8.0, 8.0, 1.0, 4.0]).log()
+        targets = torch.zeros(1, 6, K)
+        targets[0, torch.arange(6), T([0, 0, 1, 1, 2, 2])] = 1
+        boxes = labels.clone()
+        boxes[0, 2:4, 1] += shift                                              # only class 1
+        logits = targets * 8 - 4
+        matched = targets.any(-1)
+        hit, dist = M.found_per_query(logits, boxes, targets, labels, matched, K)
+        part = Slices()
+        part.detection(Detection(logits, boxes, targets, labels, K, torch.ones(1, 6), matched, ~matched, hit, dist, T([True])))
+        rows, host = closed(part, Batch(None, ["a"], ["a"], None, "cpu"))
+        part.decode(rows, host, ["a"])
+        os.makedirs(tmp_path / name)
+        part.flush(1, 1, lambda rid: "manual", str(tmp_path / name))
+        return {tuple(c[:3]): (c[3], c[5]) for c in slices_of(tmp_path / name)[0]["kinds"]["manual"]["c"]}
+
+    good, moved = found(0.0, "a"), found(3.0, "b")
+    assert good == {(0, 0, 1): (1, 1), (0, 1, 1): (1, 1), (1, 0, 2): (1, 1), (1, 1, 2): (1, 1), (2, 2, 0): (1, 1), (2, 3, 1): (1, 1)}
+    assert {k: v for k, v in moved.items() if v != good[k]} == {(1, 0, 2): (1, 0), (1, 1, 2): (1, 0)}
+
+
+def test_false_boxes_leave_out_what_the_ignore_mask_covers(tmp_path):
+    targets = torch.zeros(1, 3, K)
+    targets[0, 0, 0] = 1
+    logits = torch.full((1, 3, K), 3.0)
+    matched, none = targets.any(-1), torch.zeros(1, 3, dtype=torch.bool)
+    part = Slices()
+    part.detection(Detection(logits, torch.zeros(1, 3, 16), targets, torch.zeros(1, 3, 16), K, torch.zeros(1, 3), matched,
+                             T([[False, True, False]]), none, torch.zeros(1, 3), T([True])))
+    rows, host = closed(part, Batch(None, ["a"], ["a"], None, "cpu"))
+    assert part.decode(rows, host, ["a"]) == [{"nc": [1, 0, 0], "ign": 1}]
+    part.flush(1, 1, lambda rid: "auto", str(tmp_path))
+    assert slices_of(tmp_path)[0]["kinds"]["auto"]["fb"] == [[0, 0, 1]]
+
+
+def test_channel_names_come_from_the_label_classes_of_the_loss():
+    class Labels(enum.IntEnum):
+        LABEL, PASSENGER_CAR, PEDESTRIAN, BUS = range(4)
+        label_offset = classmethod(lambda cls: 1)
+        num_parent_classes = classmethod(lambda cls: 2)
+        num_valid_classes = classmethod(lambda cls: 3)
+
+    assert Slices(Labels)._names(3) == ["passenger car", "pedestrian", "bus"]
+    assert Slices(Labels)._names(2) == ["passenger car", "pedestrian"]
+    assert Slices(Labels)._names(5) == [f"class {i}" for i in range(5)]
+
+
+def test_the_motion_and_the_time_of_each_frame(tmp_path):
+    train(Net(), [GtTrainingLedger(str(tmp_path / "l"), flush=3)])
+    rows = read(tmp_path / "l")[2]
+    first, later = rows[0]["f"][0][17], rows[3]["f"][1][17]
+    assert (first["ts"], first["ff"], first["sw"]) == (None, 1, 0)
+    assert (later["dt"], later["em"], later["ed"], later["ts"], later["ff"], later["sw"]) == (DT, 2.0, 0.0, DT, 0, 0)
+    time_ = judged(rows)["time"]
+    assert time_["frames"] == 16 and [time_[k] for k in ("bad_step", "mismatch", "too_fast", "no_reset")] == [0, 0, 0, 0]
+
+
+def test_a_doubled_time_step_and_a_recording_switched_without_a_fresh_start_are_seen(tmp_path):
+    train(Net(), [GtTrainingLedger(str(tmp_path / "l"), flush=3)], data=Frames(gap_at=4, switch_at=6))
+    rows = read(tmp_path / "l")[2]
+    assert [(f[17]["dt"], f[17]["ts"]) for f in rows[4]["f"]] == [(2 * DT, 2 * DT)] * 2
+    assert (rows[6]["f"][1][17]["sw"], rows[6]["f"][1][17]["ts"], rows[7]["f"][1][17]["sw"]) == (1, None, 0)
+    time_ = judged(rows)["time"]
+    assert (time_["bad_step"], time_["mismatch"], time_["no_reset"]) == (2, 0, 1)
+    assert {(e["what"], e["value"]) for e in time_["examples"]} == {("bad_step", 2 * DT), ("no_reset", 7.0)}
+
+
+def test_a_sensor_switched_off_is_exactly_zero_and_a_weak_one_stands_out(tmp_path):
+    train(Net(), [GtTrainingLedger(str(tmp_path / "l"), flush=3)], data=Frames(lidar_off=2, lidar_weak=5, lidar_empty=6))
+    rows = read(tmp_path / "l")[2]
+    assert list(rows[0]["f"][0][17]["sig"]) == ["camera", "radar", "lidar"]
+    assert rows[2]["f"][0][17]["sig"]["lidar"] == 0 and rows[2]["f"][1][17]["sig"]["lidar"] > 0.5
+    assert 0 < rows[5]["f"][1][17]["sig"]["lidar"] < 0.05
+    assert rows[6]["f"][0][17]["sig"]["lidar"] == 1e-12                       # constant, but nobody switched it off
+    signal = {r["sensor"]: (r["frames"], r["off"], r["silent"]) for r in judged(rows)["signal"]["rows"]}
+    assert signal == {"camera 1 of 2": (16, 0, 0), "camera 2 of 2": (16, 0, 0), "radar": (16, 0, 0), "lidar": (16, 1, 2)}
+
+
+def test_only_a_map_of_zeros_or_a_switched_off_sensor_is_exactly_0():
+    constant = torch.stack([torch.full((9, 9), 0.1), torch.full((9, 9), -6.0)])[None]      # what an embedder makes of zeros
+    assert spread([constant, constant]).tolist() == [1e-12]
+    assert spread([constant], T([True])).tolist() == [0.0]
+    assert spread([torch.zeros(1, 2, 9, 9)]).tolist() == [0.0] and spread([torch.zeros(1, 2, 9, 9)], T([False])).tolist() == [1e-12]
+    assert float(spread([constant + torch.randn(1, 2, 9, 9)])) > 0.3
+
+
+@pytest.mark.parametrize("layers,size", [(2, 32), (4, 64), (6, 128)])
+def test_an_empty_lidar_is_far_below_the_usual_also_with_padded_convolutions(layers, size):
+    torch.manual_seed(0)
+    parts = []
+    for i in range(layers):
+        parts += [nn.Conv2d(4 if i == 0 else 8, 8, 3, padding=1), nn.ReLU()]
+    net = nn.Sequential(*parts).eval()
+    with torch.no_grad():
+        for m in net:
+            if isinstance(m, nn.Conv2d):
+                m.bias.fill_(0.5)
+        empty, usual = net(torch.zeros(1, 4, size, size)), net(torch.randn(1, 4, size, size))
+    assert float(empty.std((-2, -1)).mean()) > 0.05 * float(usual.std((-2, -1)).mean())     # the border alone would hide it
+    assert float(spread([empty])) < 0.05 * float(spread([usual]))
+
+
+def test_a_batch_without_own_motion_time_gets_no_keys_for_it():
+    part = TimeCheck()
+    meta = NS(timestamp_ns=torch.tensor([5]), first_frame_in_sequence=torch.tensor([0]))
+    rows, host = closed(part, Batch(meta, ["a"], ["a"], None, "cpu"))
+    assert list(part.decode(rows, host, ["a"])[0]) == ["ts", "ff", "sw"]
+    rows, host = closed(part, Batch(meta, ["a"], ["a"], (torch.eye(4)[None], T([float("nan")])), "cpu"))
+    got = part.decode(rows, host, ["a"])[0]
+    assert (got["dt"], got["em"]) == (None, 0.0)
+
+
+def test_the_fingerprint_tells_the_start_weights_apart(tmp_path):
+    def run(seed: int, name: str) -> dict:
+        net = Net()
+        pl.seed_everything(seed)
+        with torch.no_grad():
+            for p in net.parameters():
+                p.copy_(torch.randn_like(p))
+        t = pl.Trainer(max_steps=1, accelerator="cpu", logger=False, enable_checkpointing=False, enable_progress_bar=False,
+                       enable_model_summary=False, callbacks=[GtTrainingLedger(str(tmp_path / name))])
+        t.fit(net, torch.utils.data.DataLoader(Frames(), batch_size=None))
+        return read(tmp_path / name)[0]["fingerprint"]
+
+    a, b, c = run(1, "a"), run(1, "b"), run(2, "c")
+    assert a == b
+    assert a and all(len(a[k]) == 16 and a[k] != c[k] for k in a)
+
+
+def test_a_part_that_fails_is_switched_off_alone(tmp_path, monkeypatch):
+    plain = train(Net(), [])
+    monkeypatch.setattr(ledger_signal, "spread", lambda *a: 1 / 0)
+    seen = train(Net(), [GtTrainingLedger(str(tmp_path / "l"), flush=3)])
+    assert all(torch.equal(plain[k], seen[k]) for k in plain)
+    start, _, rows = read(tmp_path / "l")
+    assert start["status"] == "finished" and start["extras"] == ["slices", "time", "print"] and len(rows) == 8
+    assert own_problems(start) == ["signal switched off: ZeroDivisionError: division by zero"]
+    assert "sig" not in rows[3]["f"][0][17] and "dt" in rows[3]["f"][0][17] and slices_of(tmp_path / "l")
+
+
+def test_every_part_has_its_switch(tmp_path):
+    train(Net(), [GtTrainingLedger(str(tmp_path / "l"), slices=False, time_check=False, signal=False, fingerprint=False)], steps=2)
+    start, _, rows = read(tmp_path / "l")
+    assert start["extras"] == [] and "fingerprint" not in start and "classes" not in start
+    assert all(len(f) == 17 for r in rows for f in r["f"]) and not (tmp_path / "l" / "slices.jsonl").exists()
+
+
+def test_the_start_tool_turns_the_parts_off_by_name():
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools", "training_recorder"))
+    run = importlib.import_module("run")
+    assert run.parts_off("all") == run.parts_off("") == []
+    assert run.parts_off("none") == ["slices", "time_check", "signal", "fingerprint"]
+    assert run.parts_off("slices, time") == ["signal", "fingerprint"]
+    with pytest.raises(SystemExit):
+        run.parts_off("slices,colour")
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_a_batch_slot_keeps_its_clip_with_several_workers(workers):
+    """The project's meta batch, frames handed to the workers in turn as its producer does (needs the model project)."""
+    it = pytest.importorskip("xtorch_extensions.datasets.loomy.iterator")
+    batch, lengths = 2, [5, 3, 7, 2, 6, 4, 5, 3, 8, 2] * 6
+    clips = iter([it.ConsecutiveFrames([((name, i), None) for i in range(n)]) for name, n in enumerate(lengths)])
+    source = it.MetaBatchConstructionIterator(clips, batch, workers)
+    queues: list[list] = [[] for _ in range(workers)]
+    for i in range(workers * batch * 20):
+        queues[i % workers].append(next(source)[0])
+    batches = [queues[w % workers][w // workers * batch:(w // workers + 1) * batch] for w in range(20 * workers)]
+    for slot in range(batch):
+        column = [b[slot] for b in batches]
+        for (clip, frame), (next_clip, next_frame) in itertools.pairwise(column):
+            assert (next_clip, next_frame) == (clip, frame + 1) if frame + 1 < lengths[clip] else next_frame == 0
+
+
+def test_the_data_seed_is_the_one_of_the_running_data_module_not_the_training_seed(tmp_path):
+    assert data_seed(NS(datamodule=NS(train_dataset=NS(_iterable=NS(_frame_generator=NS(_seed=4711)))))) == 4711
+    assert data_seed(NS(datamodule=NS(train_dataset=NS(_frame_generator=NS(_seed=None))))) is None
+    assert data_seed(NS()) is None
+    train(Net(), [GtTrainingLedger(str(tmp_path / "l"))], steps=1)
+    start = read(tmp_path / "l")[0]
+    assert start["settings"]["data_seed"] is None and start["settings"]["seed"] == 11
+
+
+def test_one_dead_camera_of_two_stands_out_beside_the_mean(tmp_path):
+    train(Net(), [GtTrainingLedger(str(tmp_path / "l"), flush=3)], data=Frames(camera_empty=4))
+    rows = read(tmp_path / "l")[2]
+    usual, dead = rows[3]["f"][0][17], rows[4]["f"][0][17]
+    assert len(usual["cam"]) == 2 and usual["sig"]["camera"] == pytest.approx(sum(usual["cam"]) / 2, rel=1e-3)
+    assert dead["cam"][1] == 1e-12 and dead["cam"][0] > 0.5 and dead["sig"]["camera"] > 0.2
+
+
+def test_a_training_seed_also_fixes_the_order_of_the_data(tmp_path):
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools", "training_recorder"))
+    run = importlib.import_module("run")
+    base = ["--root", str(tmp_path), "--reference", "r", "--python", "p", "--config", "c"]
+    seeded = run.overrides(run.parse([*base, "--seed", "7"]), tmp_path)
+    assert "training_config.seed=7" in seeded and "loomy_data_config.seed=7" in seeded
+    assert not [o for o in run.overrides(run.parse(base), tmp_path) if ".seed=" in o]
+    with pytest.raises(SystemExit):
+        run.overrides(run.parse([*base, "--seed", str(2**32)]), tmp_path)
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_the_order_of_the_batches_is_reproducible_with_several_workers(workers):
+    """The project's task choice, meta batch and producer; the recordings are stand-ins that shuffle with the seed as the
+    real ones do (needs the model project)."""
+    it = pytest.importorskip("xtorch_extensions.datasets.loomy.iterator")
+    producer = pytest.importorskip("xtorch_extensions.datasets.loomy.producer")
+    batch = 2
+
+    def batches(seed: int) -> list:
+        def clips(task: str) -> Any:
+            names = [(task, n) for n in range(40)]
+            random.Random(seed).shuffle(names)
+            return iter([it.ConsecutiveFrames([((name, i), None) for i in range(3 + name[1] % 5)]) for name in names])
+
+        chosen = it.ChanceBasedBalancingIterator(chances_per_task={"a": 0.7, "b": 0.3}, seed=seed, iterate_through_all_frames=False,
+                                                 consecutive_frames_iterator_per_task_id={"a": clips("a"), "b": clips("b")})
+        source = it.MetaBatchConstructionIterator(chosen, batch, workers)
+        count = itertools.count()
+        queues: list[queue.Queue] = [queue.Queue() for _ in range(workers)]
+        made = producer.LoomyProducer(progress_status=multiprocessing.Array("i", workers), task_queues=queues,
+                                      generator_callback=lambda: (next(count), next(source)[0]), num_workers=workers)
+        made.start()
+        made.join()
+        frames = [[q.get_nowait()[1] for _ in range(q.qsize())] for q in queues]
+        return [frames[w % workers][w // workers * batch:(w // workers + 1) * batch] for w in range(20 * workers)]
+
+    assert batches(5) == batches(5) and batches(5) != batches(6)

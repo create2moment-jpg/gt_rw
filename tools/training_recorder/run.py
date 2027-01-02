@@ -49,8 +49,10 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--every", default="")
     p.add_argument("--checkpoint-steps", default=None)
     p.add_argument("--extra", default="", help="more overrides of the config, separated by spaces")
-    p.add_argument("--seed", default="", help="random seed of the training; empty = the config's")
+    p.add_argument("--seed", default="", help="fixes the start weights and the order of the data; empty = the config's (data: another order each run)")
     p.add_argument("--no-ledger", action="store_true", help="do not write down every batch")
+    p.add_argument("--ledger-parts", default="all",
+                   help="which extra parts the ledger records: all (default), none, or some of slices,time,signal,print")
     p.add_argument("--dry-run", action="store_true")
     return p.parse_args(argv)
 
@@ -70,6 +72,22 @@ def number(text: str, what: str, kind: type = int, low: float = 1) -> float | in
 def stop(words: str) -> int:
     print(f"[training] NOT STARTED: {words}", file=sys.stderr, flush=True)
     return 2
+
+
+MAX_SEED = 2**32 - 1                   # what the data module draws its own seed from
+PARTS = {"slices": "slices", "time": "time_check", "signal": "signal", "print": "fingerprint"}   # name -> ledger switch
+
+
+def parts_off(text: str) -> list[str]:
+    """The switches to turn off for ``--ledger-parts``."""
+    words = {w for w in re.split(r"[,; ]+", text.strip().lower()) if w}
+    if words <= {"all"}:
+        return []
+    if words == {"none"}:
+        words = set()
+    elif unknown := words - set(PARTS):
+        raise SystemExit(stop(f"Ledger parts: all, none or some of {', '.join(PARTS)}; got '{', '.join(sorted(unknown))}'"))
+    return [switch for name, switch in PARTS.items() if name not in words]
 
 
 def overrides(a: argparse.Namespace, folder: Path) -> list[str]:
@@ -101,9 +119,13 @@ def overrides(a: argparse.Namespace, folder: Path) -> list[str]:
                 f"trainer.callbacks.GtTrainingLedger.flush={5 if a.mode == 'smoke' else 50}"]
         if a.checkpoint:
             out.append(f"trainer.callbacks.GtTrainingLedger.checkpoint={Path(a.checkpoint).as_posix()}")
+        out += [f"trainer.callbacks.GtTrainingLedger.{switch}=False" for switch in parts_off(a.ledger_parts)]
     seed = number(a.seed, "Random seed", low=0)
     if seed is not None:
-        out.append(f"training_config.seed={seed}")
+        if seed > MAX_SEED:
+            raise SystemExit(stop(f"Random seed must be at most {MAX_SEED}, got {seed}"))
+        # the second one orders the data; without it the data module draws another one in every run
+        out += [f"training_config.seed={seed}", f"loomy_data_config.seed={seed}"]
     if a.checkpoint:
         out.append(f"train_checkpoint={Path(a.checkpoint).as_posix()}")
     if a.data:
@@ -233,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
     if free < 20:
         return stop(f"only {free:.0f} GB free on the disk of {a.root}; 20 GB are needed")
     (folder / "project").mkdir(parents=True)
+    started = {"schema": "gtdebug.training_start", "version": 1, "mode": a.mode, "config": a.config, "overrides": more}
+    (folder / "started.json").write_text(json.dumps(started, indent=1), encoding="utf-8")      # heldout.py builds the same model from it
     rc = subprocess.call(cmd, env=environment(a.reference), cwd=folder / "project")     # the project writes ./outputs
     return result(folder, rc, ledger=not a.no_ledger)
 

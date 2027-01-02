@@ -1,6 +1,7 @@
 """Once, at the start of a training: what it is set to, and how much of the checkpoint arrived in the model."""
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable
 from typing import Any
@@ -108,6 +109,21 @@ def load_checkpoint(path: str) -> dict[str, Any]:
     except ImportError:
         return state
     return migrate_legacy_encoder_keys(state)
+
+
+def fingerprint(module: Any, *, head_path: str | None) -> dict[str, str]:
+    """{part: first 16 of the sha256 over names, types, shapes and bytes of its start weights}, parts as in ``weights``.
+    Same fingerprint = the same weights bit for bit."""
+    import torch
+
+    parts: dict[str, Any] = {}
+    for name, value in sorted(module.state_dict().items()):
+        if not torch.is_tensor(value):
+            continue
+        h = parts.setdefault(part_of(name, head_path), hashlib.sha256())
+        h.update(f"{name}|{value.dtype}|{tuple(value.shape)}|".encode())
+        h.update(memoryview(value.detach().cpu().contiguous().reshape(-1).view(torch.uint8).numpy()))
+    return {part: h.hexdigest()[:16] for part, h in sorted(parts.items())}
 
 
 def weights(module: Any, checkpoint: str, *, head_path: str | None) -> dict[str, Any]:

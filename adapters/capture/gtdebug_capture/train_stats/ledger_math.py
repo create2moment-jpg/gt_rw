@@ -34,16 +34,23 @@ def class_sums(logits: Any, targets: Any, ignore: Any, alpha: float, gamma: floa
     counted = ~matched if ignore is None else ignore.bool() & ~matched
     per_query = loss.double().sum(-1)
     return {"n": matched.sum(1), "matched": (per_query * matched).sum(1),
-            "background": (per_query * counted).sum(1), "background_queries": counted.sum(1), "is_matched": matched}
+            "background": (per_query * counted).sum(1), "background_queries": counted.sum(1), "is_matched": matched,
+            "per_query": per_query, "is_counted": counted}
 
 
-def found_and_distance(logits: Any, boxes: Any, targets: Any, label_boxes: Any, matched: Any, parents: int) -> tuple[Any, Any]:
-    """Labels found (matched, right main class, score above 0.3, within 2 m) and the summed BEV centre distance."""
+def found_per_query(logits: Any, boxes: Any, targets: Any, label_boxes: Any, matched: Any, parents: int) -> tuple[Any, Any]:
+    """(B, Q): the label is found (right main class, score above 0.3, within 2 m), and its BEV centre distance."""
     score, best = logits[..., :parents].float().max(-1)
     right = targets[..., :parents].gather(-1, best.unsqueeze(-1)).squeeze(-1) > 0
     dist = (boxes[..., :2].float() - label_boxes[..., :2].float()).norm(dim=-1)
     found = matched & right & (score.sigmoid() > FOUND_SCORE) & (dist < FOUND_M)
-    return found.sum(1), torch.where(matched, dist.clamp(max=DIST_CAP_M), 0.0).double().sum(1)
+    return found, torch.where(matched, dist.clamp(max=DIST_CAP_M), 0.0).double()
+
+
+def found_and_distance(logits: Any, boxes: Any, targets: Any, label_boxes: Any, matched: Any, parents: int) -> tuple[Any, Any]:
+    """Labels found and the summed centre distance, per frame."""
+    found, dist = found_per_query(logits, boxes, targets, label_boxes, matched, parents)
+    return found.sum(1), dist.sum(1)
 
 
 def lag_sums(boxes: Any, label_boxes: Any, matched: Any, motion: Any, ego: tuple[Any, Any] | None, first: Any = None) -> Any:

@@ -82,6 +82,23 @@ def _running_generator(dataset: Any) -> Any:
     return None
 
 
+def data_seed(trainer: Any) -> int | None:
+    """The seed the data module's frame generator draws the order of the data with, or None when it cannot be read.
+    (The config draws a random one per process when none is set, so the training's seed says nothing about it.)"""
+    module = getattr(trainer, "datamodule", None)
+    dataset = getattr(module, "train_dataset", None)
+    dataset = getattr(module, "_train_dataset", None) if dataset is None else dataset
+    for _ in range(4):
+        if dataset is None:
+            break
+        seed = getattr(getattr(dataset, "_frame_generator", None), "_seed", None)
+        if isinstance(seed, int):
+            return seed
+        inner = getattr(dataset, "_iterable", None)
+        dataset = getattr(dataset, "dataset", None) if inner is None else inner
+    return None
+
+
 class Sampler:
     """The recordings the sampler of the training draws from.
 

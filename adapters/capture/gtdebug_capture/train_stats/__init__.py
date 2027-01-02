@@ -9,5 +9,6 @@ The training ledger (design HR-4) writes every batch down, in its own folder and
 ``ledger``      the callback ``GtTrainingLedger``
 ``ledger_math`` its values per frame, plain functions on tensors
 ``ledger_data`` which recording a frame comes from, and what the sampler draws from
-``start_check`` the settings of a training and the comparison with its checkpoint
+``start_check`` the settings of a training, the comparison with its checkpoint and the fingerprint of the start weights
+``ledger_part`` the interface of its optional parts (design HR-5): ``ledger_slices``, ``ledger_time``, ``ledger_signal``
 """

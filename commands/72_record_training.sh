@@ -8,8 +8,9 @@
 #   TRAIN_NAME  TRAIN_STEPS  TRAIN_HOURS (night, default 8)  TRAIN_BATCH  TRAIN_WORKERS  TRAIN_LR   empty = the config's own
 #   TRAIN_EVERY       look at one batch each so many updates        TRAIN_SAVE_STEPS  checkpoints, e.g. 0,100,300,1000
 #   TRAIN_DATASET_NAME  TRAIN_DATASET_VERSIONS (TRAIN,VAL e.g. 13,14)   TRAIN_EXTRA  more overrides, separated by spaces
-#   TRAIN_SEED        random seed of the training (empty = the config's)
+#   TRAIN_SEED        fixes the start weights and the order of the data (empty = another order each run)
 #   TRAIN_LEDGER      1 (default) = also write down every batch (start check, recordings, losses per frame); 0 = off
+#   TRAIN_LEDGER_PARTS all (default) | none | some of slices,time,signal,print (what is written beside the batches)
 #   TRAIN_DRY_RUN=1   only show the command
 . "$(dirname "$0")/_common.sh"
 use_model_python
@@ -29,4 +30,5 @@ logged "$GTVAL_PYTHON" -B "$WS/tools/training_recorder/run.py" --mode "${TRAIN_M
   --config "${TRAIN_CONFIG:-sparse_detection_temporal_1v5r_loomy_trifocal}" --checkpoint "${TRAIN_CHECKPOINT:-}" \
   --data "${TRAIN_DATA:-}" --dataset-name "${TRAIN_DATASET_NAME:-}" --versions "${TRAIN_DATASET_VERSIONS:-}" \
   --steps "${TRAIN_STEPS:-}" --hours "${TRAIN_HOURS:-8}" --batch "${TRAIN_BATCH:-}" --workers "${TRAIN_WORKERS:-}" \
-  --learning-rate "${TRAIN_LR:-}" --every "${TRAIN_EVERY:-}" --extra "${TRAIN_EXTRA:-}" --seed "${TRAIN_SEED:-}" "$@"
+  --learning-rate "${TRAIN_LR:-}" --every "${TRAIN_EVERY:-}" --extra "${TRAIN_EXTRA:-}" --seed "${TRAIN_SEED:-}" \
+  --ledger-parts "${TRAIN_LEDGER_PARTS:-all}" "$@"

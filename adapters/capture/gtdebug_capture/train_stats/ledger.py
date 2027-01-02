@@ -3,7 +3,14 @@ never stops the training or the recorder, and the training is not changed.
 
 ``start.json``       the settings, the checkpoint comparison, what the sampler draws from, how far the training got
 ``recordings.json``  {short id: {hash, kind}}
-``steps.jsonl``      one line per batch; ``f`` holds one entry per frame (see ``FRAME_VALUES``)
+``steps.jsonl``      one line per batch; ``f`` holds one entry per frame (see ``FRAME_VALUES``) and, as an 18th value,
+                     what the parts below add (left out when they add nothing)
+
+Parts (design HR-5), each with its own switch and its own failure: ``slices`` (``ledger_slices``, writes
+``slices.jsonl``), ``time`` (``ledger_time``), ``signal`` (``ledger_signal``) and ``print``, the fingerprint of the start
+weights (``start.json``, ``fingerprint``). ``settings.data_seed`` is the seed the data module orders the data with, null
+when not readable; ``settings.seed`` is the training's seed. ``start.json`` ``extras`` names the parts
+that were on and working.
 
 Seconds of a batch line: ``time`` is batch start to batch end and does NOT contain ``wait``; ``wait`` is the time from
 the end of the batch before (after every callback and the module's own hook, so a checkpoint saved there counts as
@@ -27,7 +34,8 @@ from typing import Any
 from . import ledger_math as M
 from . import start_check
 from .collect import by_class
-from .ledger_data import Sampler, clean, frame_meta, recording_of
+from .ledger_data import Sampler, clean, data_seed, frame_meta, recording_of
+from .ledger_part import Batch, Detection, Part
 
 SCHEMA, VERSION = "gtdebug.train_ledger", 1
 PACKED = ("cls", "box", "grad", "bad", "bad_out", "zero", "loss")     # per batch, before the frames
@@ -59,8 +67,12 @@ class GtTrainingLedger(_pl.Callback):
     """out: a new folder. checkpoint: the weights the training starts from, to compare them with the model. config: the
     config's name, only written down. flush: bring the values over and write them every so many batches."""
 
-    def __init__(self, out: str, checkpoint: str = "", config: str = "", note: str = "", flush: int = 50) -> None:
+    def __init__(self, out: str, checkpoint: str = "", config: str = "", note: str = "", flush: int = 50,
+                 slices: bool = True, time_check: bool = True, signal: bool = True, fingerprint: bool = True) -> None:
         super().__init__()
+        self.wanted = {"slices": bool(slices), "time": bool(time_check), "signal": bool(signal), "print": bool(fingerprint)}
+        self.parts: list[Part] = []
+        self._delivered: set[str] = set()
         self.out, self.checkpoint, self.config, self.note = str(out), str(checkpoint), str(config), str(note)
         self.flush_every = max(1, int(flush))
         self.alive = self.mine = False                            # mine: the folder was made by this ledger
@@ -99,6 +111,22 @@ class GtTrainingLedger(_pl.Callback):
                 self._save()
         self.seconds += time.perf_counter() - t
 
+    def _part(self, part: Part, work: Callable[[], Any]) -> Any:
+        """One part's work. An error switches that part off, and only it."""
+        try:
+            return work()
+        except Exception as e:
+            if part in self.parts:
+                self.parts.remove(part)
+            self._drop(part.name, e)
+            return None
+
+    def _drop(self, name: str, error: Exception) -> None:
+        self._problem(f"{name} switched off: {type(error).__name__}: {error}")
+        print(f"[ledger] {clean(self.start['problems'][-1], self.names)}", flush=True)
+        if name not in self._delivered and name in self.start.get("extras", []):
+            self.start["extras"].remove(name)
+
     def _problem(self, words: str) -> None:
         words = clean(words, self.names)
         problems = self.start.setdefault("problems", [])
@@ -126,11 +154,43 @@ class GtTrainingLedger(_pl.Callback):
             self.start["settings"] = start_check.settings(trainer, pl_module, head_path=head_path,
                                                           checkpoint=self.checkpoint, config=self.config)
             self.start["weights"] = start_check.weights(pl_module, self.checkpoint, head_path=head_path)
+            self.start["settings"]["data_seed"] = data_seed(trainer)
+            self._make_parts(pl_module, head_path)
             self._watch(pl_module, head)
             self._after_batch(pl_module)
             self._save()
             print(f"[ledger] writes to {self.out}", flush=True)
         self._safe(work)
+
+    def _make_parts(self, module: Any, head_path: str | None) -> None:
+        """The wanted parts. One that cannot start is named in ``problems`` and left out."""
+        import importlib
+        import sys
+
+        def slices() -> Part:
+            loss = by_class(module, "FusionHeadLoss")[1]
+            enum = getattr(sys.modules.get(type(loss).__module__), "DyoLabelClasses", None) if loss is not None else None
+            return importlib.import_module(".ledger_slices", __package__).Slices(enum)
+
+        makers = {"slices": slices,
+                  "time": lambda: importlib.import_module(".ledger_time", __package__).TimeCheck(),
+                  "signal": lambda: importlib.import_module(".ledger_signal", __package__).Signal()}
+        self.start["extras"] = []
+        for name, make in makers.items():
+            if not self.wanted[name]:
+                continue
+            try:
+                self.parts.append(make())
+                self.start["extras"].append(name)
+            except Exception as e:
+                self._drop(name, e)
+        if self.wanted["print"]:
+            try:
+                prints: dict[str, Any] = start_check.fingerprint(module, head_path=head_path)
+                self.start["fingerprint"] = prints
+                self.start["extras"].append("print")
+            except Exception as e:
+                self._drop("print", e)
 
     def _after_batch(self, module: Any) -> None:
         """Waiting starts after the module's own ``on_train_batch_end``, which Lightning calls after every callback:
@@ -176,15 +236,29 @@ class GtTrainingLedger(_pl.Callback):
 
         loss._compute_losses = wrapped
         self._unhook.append(undo)
+        _, dropout = by_class(module, "ModalityDropout")
+        if dropout is not None:
+            def switched_off(_m: Any, _a: tuple, masks: Any) -> None:
+                def work() -> None:
+                    if self.now is not None and module.training:
+                        for part in list(self.parts):
+                            self._part(part, lambda p=part: p.switched_off(masks))
+                self._safe(work)
+            self._unhook.append(dropout.register_forward_hook(switched_off).remove)
         if head is None:
             return
 
-        def ego(_m: Any, args: tuple, kwargs: dict) -> None:
+        def head_inputs(_m: Any, args: tuple, kwargs: dict) -> None:
             def work() -> None:
                 inputs = kwargs.get("inputs", args[0] if args else None)
                 motion = getattr(inputs, "rel_odometry", None)
-                if self.now is not None and motion is not None:
-                    self.now["ego"] = (motion.relative_ego_poses.detach(), motion.relative_ego_pose_timestamps_s.detach())
+                if self.now is None or not module.training:
+                    return
+                pose, dt = (getattr(motion, k, None) for k in ("relative_ego_poses", "relative_ego_pose_timestamps_s"))
+                if pose is not None and dt is not None:
+                    self.now["ego"] = (pose.detach(), dt.detach())
+                for part in list(self.parts):
+                    self._part(part, lambda p=part: p.head_inputs(inputs))
             self._safe(work)
 
         def decoder(_m: Any, _a: tuple, out: Any) -> None:
@@ -193,7 +267,7 @@ class GtTrainingLedger(_pl.Callback):
                     self.now["bad_queries"] = M.broken(out[0][-1].detach())
             self._safe(work)
 
-        self._unhook.append(head.register_forward_pre_hook(ego, with_kwargs=True).remove)
+        self._unhook.append(head.register_forward_pre_hook(head_inputs, with_kwargs=True).remove)
         if getattr(head, "_transformer_decoder", None) is not None:
             self._unhook.append(head._transformer_decoder.register_forward_hook(decoder).remove)
 
@@ -217,7 +291,12 @@ class GtTrainingLedger(_pl.Callback):
         sums = M.class_sums(logits, targets, ignore, loss._sigmoid_focal_loss_alpha, loss._sigmoid_focal_loss_gamma, class_mask)
         used = torch.ones(b, dtype=torch.bool, device=logits.device) if mask is None else mask.detach().bool()
         parents = min(int(getattr(head, "_num_parent_classes", 0) or logits.shape[-1]), logits.shape[-1])
-        found, dist = M.found_and_distance(logits, boxes, targets, labels, sums["is_matched"], parents)
+        found_each, dist_each = M.found_per_query(logits, boxes, targets, labels, sums["is_matched"], parents)
+        found, dist = found_each.sum(1), dist_each.sum(1)
+        call = Detection(logits, boxes, targets, labels, parents, sums["per_query"], sums["is_matched"], sums["is_counted"],
+                         found_each, dist_each, used)
+        for part in list(self.parts):
+            self._part(part, lambda p=part: p.detection(call))
         meta = now.get("meta")
         first = getattr(meta, "first_frame_in_sequence", None)
         if first is not None:
@@ -296,10 +375,10 @@ class GtTrainingLedger(_pl.Callback):
         b = 0 if frames is None else frames.shape[0]
         meta = now.get("meta")
         names = getattr(meta, "sequence_name", None)
-        names = [names] if isinstance(names, str) else list(names) if isinstance(names, (list, tuple)) else []
+        names = [names] if isinstance(names, str) else [str(n) for n in names] if isinstance(names, (list, tuple)) else []
         ids = ["unknown"] * b
         if len(names) == b:
-            for i, name in enumerate(map(str, names)):
+            for i, name in enumerate(names):
                 if "dummy" in name:
                     continue
                 ids[i], full = recording_of(name)
@@ -311,7 +390,7 @@ class GtTrainingLedger(_pl.Callback):
         place = getattr(module, "_sequence_index", None)
         column = []
         for t in (index, place):
-            column.append(t.to(device).double().reshape(b, 1) if t is not None and t.numel() == b else nan.expand(b, 1))
+            column.append(t.to(device, non_blocking=True).double().reshape(b, 1) if t is not None and t.numel() == b else nan.expand(b, 1))
         bad = now.get("bad")
         if bad is None and "grad_now" not in now:
             bad = nan.new_zeros(())
@@ -326,29 +405,64 @@ class GtTrainingLedger(_pl.Callback):
         pack = torch.stack([nan if v is None else torch.as_tensor(v, dtype=torch.float64, device=device).detach().reshape(()) for v in scalars.values()])
         if b:
             pack = torch.cat([pack, torch.cat([frames, *column], 1).reshape(-1)])
+        # The parts: one row per frame each, sent over with the values above.
+        batch = Batch(meta, names if len(names) == b else ids, ids, now.get("ego"), device)
+        added, packs = [], [pack]
+        for part in list(self.parts) if b else []:
+            got = self._part(part, lambda p=part: p.close(batch))
+            if got is not None:
+                rows, host = got
+                added.append((part, rows.shape[1], host))
+                packs.append(rows.double().reshape(-1).to(device))
         known = {"b": now["b"], "s": now.get("s"), "e": now["e"], "lr": now["lr"], "wait": now["wait"],
-                 "time": time.perf_counter() - now["t"], "ids": ids}
-        self.pending.append((known, pack))
+                 "time": time.perf_counter() - now["t"], "ids": ids, "parts": added,
+                 "dummy": [len(names) == b and "dummy" in n for n in (names if len(names) == b else ids)]}
+        self.pending.append((known, torch.cat(packs)))
 
     # ------------------------------------------------------------------ writing
     def _write(self, trainer: Any) -> None:
         """One transfer for all waiting batches."""
         import torch
+        self._sampled(trainer)                              # first: the kinds of the recordings are needed below
         if self.pending:
-            host = torch.cat([p for _, p in self.pending]).cpu().tolist()
+            host = torch.cat([p for _, p in self.pending]).cpu()
             clip = self.start["settings"].get("clip")
             if str(getattr(trainer, "gradient_clip_algorithm", "")).lower().endswith("value"):
                 clip = None
             lines, at = [], 0
             for known, pack in self.pending:
                 row, at = host[at:at + pack.numel()], at + pack.numel()
-                lines.append(json.dumps(self._line(known, row, clip), separators=(",", ":"), allow_nan=False) + "\n")
+                base = len(PACKED) + len(known["ids"]) * len(COLUMNS)
+                line = self._line(known, row[:base].tolist(), clip)
+                self._add_parts(known, row[base:], line["f"])
+                lines.append(json.dumps(line, separators=(",", ":"), allow_nan=False) + "\n")
             with open(os.path.join(self.out, "steps.jsonl"), "a", encoding="utf-8", newline="\n") as fh:
                 fh.writelines(lines)
+            first, last = self.pending[0][0]["b"], self.pending[-1][0]["b"]
+            for part in list(self.parts):
+                self._part(part, lambda p=part: p.flush(first, last, self._kind_of, self.out))
             self.start["steps"] = int(trainer.global_step)
             self.pending = []
-        self._sampled(trainer)
         self._save()
+
+    def _kind_of(self, recording: str) -> str:
+        return self.recordings.get(recording, {}).get("kind", "unknown")
+
+    def _add_parts(self, known: dict[str, Any], values: Any, frames: list[list[Any]]) -> None:
+        """Hand each part its rows back and append what it says to the frame entries (not to padding frames)."""
+        at, extra = 0, [{} for _ in frames]
+        for part, width, host in known["parts"]:
+            rows, at = values[at:at + width * len(frames)].reshape(len(frames), width), at + width * len(frames)
+            if part not in self.parts:
+                continue
+            said = self._part(part, lambda p=part, r=rows, h=host: p.decode(r, h, known["ids"]))
+            if said is not None:
+                self._delivered.add(part.name)
+                for entry, more in zip(extra, said, strict=True):
+                    entry.update(more)
+        for frame, more, dummy in zip(frames, extra, known["dummy"], strict=True):
+            if more and not dummy:
+                frame.append(more)
 
     @staticmethod
     def _line(known: dict[str, Any], row: list[float], clip: float | None) -> dict[str, Any]:
@@ -398,6 +512,8 @@ class GtTrainingLedger(_pl.Callback):
             return
         if self.batches >= SAMPLER_BATCHES:
             self._no_sampler()
+        for part in list(self.parts):
+            self._part(part, lambda p=part: self.start.update(p.header()))
         self.start |= {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "batches": self.batches,
                        "seconds": round(time.perf_counter() - self.started, 2), "ledger_seconds": round(self.seconds, 3)}
         for name, value in (("recordings.json", self.recordings),
