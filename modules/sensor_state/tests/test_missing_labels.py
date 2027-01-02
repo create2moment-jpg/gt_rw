@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,9 +31,9 @@ def boxes(*rows: dict[str, Any]) -> M.Boxes:
 
 
 def labels(*rows: dict[str, Any]) -> M.Labels:
-    base = {"frame": 0, "x": 20.0, "y": 0.0, "length": 4.5, "width": 1.9, "yaw": 0.0, "found": True}
+    base = {"frame": 0, "x": 20.0, "y": 0.0, "length": 4.5, "width": 1.9, "yaw": 0.0, "missed": False}
     full = [{**base, **r} for r in rows]
-    return M.Labels(**{k: np.array([r[k] for r in full], dtype=int if k == "frame" else bool if k == "found" else float) for k in base})
+    return M.Labels(**{k: np.array([r[k] for r in full], dtype=int if k == "frame" else bool if k == "missed" else float) for k in base})
 
 
 def tracks(*rows: tuple[int, str, float, float]) -> M.Tracks:
@@ -51,21 +52,21 @@ def test_an_unlabelled_car_in_a_row_of_labelled_parked_cars_is_free():
     row = [{"y": 2.5 * k} for k in (-2, -1, 1, 2)]
     assert free({"y": 0.0}, *row)
     assert not free({"y": 2.5}, *row)                                          # the same box on a labelled car
-    assert not free({"y": 0.0}, *row[:2], {"y": 2.5, "found": False}, row[3])  # this model missed the neighbour: the box may be that car in the wrong place
+    assert not free({"y": 0.0}, *row[:2], {"y": 2.5, "missed": True}, row[3])  # no model found the neighbour: the box may be that car in the wrong place
 
 
 @pytest.mark.parametrize(("label", "why"), [
     ({"x": 21.4}, "the centre is within 1.5 m"),
     ({"x": 20.3, "y": 1.45, "length": 0.6, "width": 0.6}, "another class, a person beside the car, within 1.5 m"),
     ({"x": 27.0, "length": 18.0, "width": 2.5}, "a box on the trailer of a long label whose centre is 7 m away"),
-    ({"x": 23.0, "found": False}, "3 m off a label the model missed"),
-    ({"x": 23.0, "y": 2.6, "found": False}, "3.97 m off a label the model missed")])
+    ({"x": 23.0, "missed": True}, "3 m off a label all models missed"),
+    ({"x": 23.0, "y": 2.6, "missed": True}, "3.97 m off a label all models missed")])
 def test_what_a_label_explains_is_not_free(label, why):
     assert not free({"x": 20.0}, label), why
 
 
 def test_what_a_label_does_not_explain():
-    assert free({}, {"x": 24.01, "y": 2.0, "found": False}) and free({}, {"y": 2.0}) and free({}, {"frame": 1}) and free({}, {"y": 2.0, "yaw": math.nan})
+    assert free({}, {"x": 24.01, "y": 2.0, "missed": True}) and free({}, {"y": 2.0}) and free({}, {"frame": 1}) and free({}, {"y": 2.0, "yaw": math.nan})
     assert M.free_of_labels(boxes({}), labels()).tolist() == [True] and M.free_of_labels(boxes(), labels({})).size == 0
 
 
@@ -81,7 +82,7 @@ def test_turned_boxes_overlap_as_on_paper():
 def test_large_tables_are_cut_into_parts_without_a_difference(monkeypatch):
     rng = np.random.default_rng(3)
     b = boxes(*({"frame": int(f), "x": x, "y": y} for f, x, y in zip(rng.integers(0, 30, 400), rng.uniform(0, 60, 400), rng.uniform(-20, 20, 400), strict=True)))
-    n = labels(*({"frame": int(f), "x": x, "y": y, "found": bool(k)} for f, x, y, k in zip(rng.integers(0, 30, 300), rng.uniform(0, 60, 300), rng.uniform(-20, 20, 300), rng.integers(0, 2, 300), strict=True)))
+    n = labels(*({"frame": int(f), "x": x, "y": y, "missed": bool(k)} for f, x, y, k in zip(rng.integers(0, 30, 300), rng.uniform(0, 60, 300), rng.uniform(-20, 20, 300), rng.integers(0, 2, 300), strict=True)))
     whole = M.free_of_labels(b, n)
     monkeypatch.setattr(M, "PAIRS_AT_ONCE", 7)
     assert (M.free_of_labels(b, n) == whole).all() and 0 < whole.sum() < 400
@@ -143,7 +144,7 @@ def both(*parts: M.Boxes, off: float = 0.3) -> M.Seen:
 
 def found(seen: M.Seen, fr: M.Frames, *lab: tuple[int, str, float, float]) -> tuple[list[list[int]], int]:
     """(frames of each suspicion, chains that continue a labelled object)."""
-    got, goes_on = M.suspicions(seen, M.chains(seen, fr), tracks(*lab), fr)
+    got, goes_on = M.suspicions(seen, M.over_holes(seen, M.chains(seen, fr), fr), tracks(*lab), fr)
     return [seen.frame[list(s.rows)].tolist() for s in got], len(goes_on)
 
 
@@ -175,25 +176,65 @@ def test_two_parked_cars_beside_each_other_stay_two():
     fr = frames(ego=OUR_CAR["drives"])
     one, two = drive(lambda t: (60.0, 5.0), ALL, fr), drive(lambda t: (60.0, 7.5), [0, 1, 2, 4, 5, 6, 7], fr)
     got = found(both(one, two), fr)[0]
-    assert sorted(got) == [[0, 1, 2], ALL, [4, 5, 6, 7]]                       # in frame 3 the second one is not taken over by the first
+    assert sorted(got) == [ALL, [0, 1, 2, 4, 5, 6, 7]]                         # in frame 3 the second one is not taken over by the first
 
 
-def test_two_frames_do_not_fire_and_a_gap_ends_a_chain():
+def test_two_frames_do_not_fire_and_a_hole_of_three_ends_an_object():
     fr = frames()
     here = lambda which: both(drive(lambda t: (30.0, 5.0), which, fr))  # noqa: E731
     assert found(here([2, 3]), fr) == ([], 0) and found(here([2, 3, 4]), fr) == ([[2, 3, 4]], 0)
-    assert found(here([0, 1, 3, 4, 6, 7]), fr) == ([], 0) and found(here([0, 1, 2, 4, 5, 6]), fr) == ([[0, 1, 2], [4, 5, 6]], 0)
+    assert found(here([0, 1, 5, 6]), fr) == ([], 0) and found(here([0, 1, 2, 6, 7]), fr) == ([[0, 1, 2]], 0)
     late = frames(times=[0.0, 0.5, 1.0, 1.71, 2.2, 2.7])                       # 0.71 s: these two are not compared
     assert found(both(drive(lambda t: (30.0, 5.0), list(range(6)), late)), late) == ([[0, 1, 2], [3, 4, 5]], 0)
     two = frames(3, recordings=2)
     assert found(both(drive(lambda t: (30.0, 5.0), list(range(1, 5)), two)), two) == ([], 0)     # the end of one recording and the start of the next
 
 
+@pytest.mark.parametrize("which", [[0, 1, 3, 4, 6, 7], [0, 1, 2, 5, 6], [0, 2, 4], [0, 3, 6], [1, 2, 4]])
+@pytest.mark.parametrize("ego", OUR_CAR)
+def test_pieces_of_one_object_are_one_suspicion_of_the_frames_that_were_seen(ego, which):
+    fr = frames(ego=OUR_CAR[ego])
+    assert found(both(drive(lambda t: (30.0, 5.0), which, fr)), fr) == ([which], 0)
+    fast = drive(lambda t: (10 + 30.0 * t, 3.0), which, fr)
+    a = np.radians(fr.ego_yaw[fast.frame])
+    assert found(both(M.Boxes(**{**fast.__dict__, "vx": 30 * np.cos(a), "vy": -30 * np.sin(a)})), fr) == ([which], 0)
+
+
+def test_what_is_too_far_or_of_another_class_is_no_piece_of_the_object():
+    """After one missing frame, 0.93 s: 2 + 5 * 0.9334^2 = 6.36 m."""
+    fr = frames()
+    here, there = drive(lambda t: (30.0, 5.0), [0, 1, 2], fr), lambda d, **more: drive(lambda t: (30.0, 5.0 + d), [4, 5, 6], fr, **more)
+    assert len(found(both(here, there(6.3)), fr)[0]) == 1 and len(found(both(here, there(6.4)), fr)[0]) == 2
+    assert len(found(both(here, there(0.0, cls="LargeVehicle")), fr)[0]) == 2
+    assert found(both(here, there(0.0), there(2.5)), fr) == ([[0, 1, 2, 4, 5, 6], [4, 5, 6]], 0)                  # the nearest one is the same object
+
+
+def test_the_unlabelled_car_in_a_parked_row_is_found_when_each_model_misses_neighbours():
+    """Five cars side by side, 2.5 m apart, the middle one has no label. Each model misses each labelled one in 20 % of the frames and sees the middle one."""
+    fr = frames(12, ego=OUR_CAR["drives"])
+    beside = (0.0, 2.5, 7.5, 10.0)
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        lab = labels(*({"frame": f, "x": 80 - fr.ego_x[f], "y": y} for f in range(12) for y in beside))
+        hit = [rng.random(lab.frame.size) >= 0.2 for _ in range(2)]
+        lab = replace(lab, missed=M.missed_by_all([np.ones(lab.frame.size, bool)] * 2, hit))
+        assert 0 < lab.missed.sum() < (~hit[0]).sum()
+        middle = drive(lambda t: (80.0, 5.0), list(range(12)), fr)
+        seen = M.join([b.take(np.flatnonzero(M.free_of_labels(b, lab))) for b in (middle, replace(middle, y=middle.y + 0.3))])
+        (which,), goes_on = found(seen, fr)
+        assert len(which) >= 8 and goes_on == 0, seed
+
+
+def test_a_label_is_missed_when_it_was_asked_for_and_nobody_found_it():
+    counts, hit = np.array([[1, 1, 0, 0, 1], [1, 1, 1, 0, 1]], bool), np.array([[0, 1, 0, 0, 1], [0, 0, 0, 0, 1]], bool)
+    assert M.missed_by_all(list(counts), list(hit)).tolist() == [True, False, True, False, False]
+
+
 def test_one_model_alone_in_a_frame_is_a_gap():
     fr = frames()
     a = drive(lambda t: (30.0, 5.0), ALL, fr)
     seen = M.join([a, a.take(np.array([0, 1, 2, 4, 5]))])
-    assert found(seen, fr) == ([[0, 1, 2]], 0)
+    assert found(seen, fr) == ([[0, 1, 2, 4, 5]], 0)
 
 
 def test_without_our_own_pose_there_is_no_chain():
@@ -201,7 +242,7 @@ def test_without_our_own_pose_there_is_no_chain():
     seen = both(drive(lambda t: (30.0, 5.0), ALL, fr))
     x = fr.ego_x.copy()
     x[3] = math.nan
-    assert found(seen, M.Frames(fr.recording, fr.time_s, x, fr.ego_y, fr.ego_yaw)) == ([[0, 1, 2], [4, 5, 6, 7]], 0)
+    assert found(seen, M.Frames(fr.recording, fr.time_s, x, fr.ego_y, fr.ego_yaw)) == ([[0, 1, 2, 4, 5, 6, 7]], 0)
     assert found(seen, M.Frames(fr.recording, fr.time_s, np.full(8, math.nan), fr.ego_y, fr.ego_yaw)) == ([], 0)
 
 
@@ -234,6 +275,12 @@ def test_a_label_that_ends_where_the_chain_starts_is_continued():
     assert chain_of([3, 4, 5], at(1)) == ([[3, 4, 5]], 0)                      # two frames before: not just before
 
 
+def test_a_label_in_the_hole_of_a_chain_is_continued():
+    """The object itself has its label in one frame and the boxes go on before and after: as before, this is a label that comes and goes. A neighbour labelled all the time is not."""
+    assert chain_of([0, 1, 2, 4, 5], at(3)) == ([], 1) and chain_of([0, 3, 4], at(1), at(2)) == ([], 1)
+    assert chain_of([0, 1, 2, 4, 5], *(at(f, "b", 2.5) for f in ALL)) == ([[0, 1, 2, 4, 5]], 0)
+
+
 def test_a_neighbour_that_is_labelled_all_the_time_is_not_continued():
     beside = [at(f, "b", 2.5) for f in ALL]
     assert chain_of([3, 4, 5], *beside) == ([[3, 4, 5]], 0)
@@ -250,5 +297,9 @@ def test_the_frame_shown_and_the_order():
     seen = M.join([a, a, a.take(np.array([1, 2]))])
     (s,), _ = M.suspicions(seen, M.chains(seen, fr), tracks(), fr)
     assert seen.frame[s.shown] == 2 and s.seen_by == (0, 1, 2) and s.distance_m == pytest.approx(math.hypot(40 - 16 * STEP, 5))     # most models first, then nearest
+    # a parked car 4 m to the left that we pass: 20 m ahead, 12, 4.5 and 3 m (beside us now), then behind
+    passed = both(boxes(*({"frame": f, "x": x, "y": 4.0} for f, x in enumerate((20.0, 12.0, 4.5, 3.0, -3.0, -11.0)))), off=0.0)
+    shown = lambda *rows: passed.x[M.suspicions(passed, [list(rows)], tracks(), fr)[0][0].shown]  # noqa: E731
+    assert shown(0, 1, 2, 3, 4, 5) == 4.5 and shown(3, 4, 5) == 3.0            # never ahead: at least in front
     some = [M.Suspicion((0,) * n, 0, who, d) for n, who, d in ((5, (0, 1), 9.0), (3, (0, 1, 2), 50.0), (9, (0, 1), 60.0), (9, (0, 1), 20.0))]
     assert sorted(some, key=M.largest_first) == [some[1], some[3], some[2], some[0]]

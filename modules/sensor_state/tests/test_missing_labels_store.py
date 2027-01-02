@@ -57,8 +57,15 @@ class Made:
             made = [drive(i, cars, s.get("without", {}) if holes else {}, areas=s.get("areas", ()) if holes else (), kind=s.get("kind", "manual")) for i, s in enumerate(scenes)]
             assert sensor_state.build(out=out, reader=reader_of(*made)).exit_code == 0
 
-    def model(self, name: str, *, options: Sequence[str] = (), by_class: str = "", **judged: Any) -> tuple[str, str]:
-        r = app.add_run(store=self.store, reader="synthetic", data=self.full, reader_options=[*EXACT, *options], run_name=name, config_name=name, **judged)
+    def blind_to(self, *cars: int) -> str:
+        """A store without these cars: who predicts from it does not see them."""
+        out = str(self.tmp / f"without_{'_'.join(map(str, cars))}")
+        made = drive(0, {**ROW, **MORE}, {c: ALL for c in cars})
+        assert sensor_state.build(out=out, reader=reader_of(made)).exit_code == 0
+        return out
+
+    def model(self, name: str, *, options: Sequence[str] = (), by_class: str = "", data: str = "", **judged: Any) -> tuple[str, str]:
+        r = app.add_run(store=self.store, reader="synthetic", data=data or self.full, reader_options=[*EXACT, *options], run_name=name, config_name=name, **judged)
         assert r.exit_code == 0, r.problems
         rules = self.tmp / f"{name}.toml"
         rules.write_text(f"[rule.strict]\ndistance_m = 2.0\nsame_class = true\nscore_min = 0.3\n{by_class}", encoding="utf-8")
@@ -115,6 +122,24 @@ def test_only_where_all_models_are_judged_and_with_the_limit_of_each(tmp_path):
     assert places(got["kinds"][0]) == [(40.0, 10.0, 6), (75.0, 0.0, 6)] and got["models"][0]["score_limit_by_class"] == {"PassengerCar": 0.1}
     three = made.ask(own, far, weak)["kinds"][0]                               # a third model that sees nothing takes nothing away
     assert three["fired"] == 2 and {tuple(c["seen_by"]) for c in three["suspicions"]} == {("m0", "m1")}
+
+
+def test_a_neighbour_hides_the_car_only_when_no_model_found_it(tmp_path):
+    """Car 3 has no label; 2 and 4 stand 2.5 m beside it."""
+    made = Made(tmp_path, [{"without": {3: ALL}}])
+    a, b, c = made.model("a", data=made.blind_to(2)), made.model("b", data=made.blind_to(4)), made.model("c", data=made.blind_to(2, 4))
+    assert places(made.ask(a, b)["kinds"][0]) == [(40.0, 10.0, 6)]
+    assert made.ask(a, c)["kinds"][0]["fired"] == 0                            # nobody found car 2: the boxes may be that car in the wrong place
+    d = made.model("d", data=made.full)
+    assert places(made.ask(a, c, d)["kinds"][0]) == [(40.0, 10.0, 6)]
+
+
+def test_a_label_no_model_was_asked_for_is_not_missed(tmp_path):
+    """Judged up to 11 m to the side: car 4 at 12.5 m counts for nobody, so nobody missed it, and car 3 at 10 m is found beside it."""
+    made = Made(tmp_path, [{"without": {3: ALL}}])
+    blind = made.blind_to(4, 5)
+    a, b = (made.model(n, data=blind, evaluation_range=["100"], evaluation_grid=[-96, 192, -48, 11]) for n in "ab")
+    assert places(made.ask(a, b)["kinds"][0]) == [(40.0, 10.0, 6)]
 
 
 def test_a_wrong_question_is_refused_with_the_way_out(tmp_path, capsys):

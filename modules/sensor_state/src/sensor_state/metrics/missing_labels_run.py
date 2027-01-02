@@ -1,7 +1,7 @@
 """``missing-labels``: objects without a label that several models see, read from a store. Read only.
 
-The rules are in :mod:`.missing_labels`. Here: one model after the other is opened, reduced to the boxes no label explains and closed again; then they are joined, followed over
-time and counted per kind of label. The caller chooses the match sets and names the models: two of them must be two different opinions (two checkpoints of one config are one).
+The rules are in :mod:`.missing_labels`. Here: one model after the other is opened, reduced to its false boxes and to which labels it found, and closed again; then the boxes no
+label explains are joined, followed over time and counted per kind of label. The caller chooses the match sets and names the models: two of them must be two different opinions (two checkpoints of one config are one).
 
 The search covers only what ALL chosen models are judged on (``core.eval_range.common``, their supported range and classes, at most ``RANGE_M``), and frames that at least two of
 them evaluated. Each model keeps its own score limit; ignore areas count nowhere, as in every other number.
@@ -36,7 +36,10 @@ SCHEMA_VERSION = "1"
 RULE = "several_models"
 BOX_COLUMNS = ("model", "frame_index", "x_m", "y_m", "z_m", "length_m", "width_m", "height_m", "yaw_deg", "score")
 _NUMBERED = ("CREATE OR REPLACE TEMP TABLE ml_frame AS SELECT frame_key, row_number() OVER (ORDER BY recording_key, frame_time_ns, frame_key) - 1 AS nr "
-             "FROM frame WHERE labelled")  # the same numbers on every connection, because all read the same dataset version
+             "FROM frame WHERE labelled")
+_NUMBERED_LABELS = ("CREATE OR REPLACE TEMP TABLE ml_label AS SELECT object_key, f.nr AS frame_nr, row_number() OVER (ORDER BY f.nr, object_key) - 1 AS nr "
+                    "FROM objects JOIN ml_frame f USING (frame_key) WHERE kind = 'object'")
+# both give the same numbers on every connection, because all read the same dataset version
 _LIMITS = (("range_x_min_m", "x", np.greater_equal), ("range_x_max_m", "x", np.less_equal), ("range_y_min_m", "y", np.greater_equal), ("range_y_max_m", "y", np.less_equal))
 
 
@@ -89,13 +92,11 @@ def choose(loc: Location, models: Sequence[tuple[str, str]]) -> list[Chosen]:
         raise UsageError("name at least two models (--model MATCH_SET=NAME): one alone may repeat its own mistake")
     out = []
     for ident, name in models:
-        unit = read_unit(loc, "match", ident)
-        assert unit is not None  # an unknown id is refused
-        run = read_unit(loc, "run", str(unit[1]["run_id"]))
-        assert run is not None
-        if unit[1].get(AREAS_FIELD) != OUT:
-            raise UsageError(f"{name} was matched before ignore areas were left out, so its boxes there would look like missing labels: match it again (no GPU: `match --run {unit[1]['run_id'][:12]}`)")
-        out.append(Chosen(unit[0], name, unit[1], run[1]))
+        match = (read_unit(loc, "match", ident) or ("", {}))[1]  # an unknown id is refused
+        run = (read_unit(loc, "run", str(match["run_id"])) or ("", {}))[1]
+        if match.get(AREAS_FIELD) != OUT:
+            raise UsageError(f"{name} was matched before ignore areas were left out, so its boxes there would look like missing labels: match it again (no GPU: `match --run {match['run_id'][:12]}`)")
+        out.append(Chosen(ident, name, match, run))
     if len({m.match["run_id"] for m in out}) < len(out):
         raise UsageError("one run is named twice: that is one model, not two")
     if len({m.match["dataset_version"] for m in out}) > 1:
@@ -121,8 +122,19 @@ def _scene(con: duckdb.DuckDBPyConnection) -> _Scene:
     return _Scene(_o(t["rec"]), _o(t["kind"]), np.asarray(t["stored"]).astype(int), ns, M.Frames(_o(t["rec"]), ns / 1e9, _f(t["ex"]), _f(t["ey"]), _f(t["eyaw"])))
 
 
-def _one_model(store: str | Location, m: Chosen, area: Area, n_frames: int) -> tuple[M.Boxes, np.ndarray, dict[str, Any]]:
-    """(the boxes of this model that no label explains, the frames it evaluated, its score limits). Everything else of it is gone when this returns."""
+@dataclass(frozen=True)
+class _Model:
+    """What is kept of one model. ``counts``, ``found``: per label of the store, in the order of ``ml_label``."""
+
+    false: M.Boxes
+    evaluated: np.ndarray  # per frame
+    counts: np.ndarray
+    found: np.ndarray
+    limits: dict[str, Any]
+
+
+def _one_model(store: str | Location, m: Chosen, area: Area, n_frames: int) -> _Model:
+    """Its false boxes inside the searched area, and which labels it was asked for and found. Everything else of it is gone when this returns."""
     run = open_run(store, m.match_set_id)
     try:
         rule = run.rule_for(M.MATCH_M)
@@ -138,19 +150,35 @@ def _one_model(store: str | Location, m: Chosen, area: Area, n_frames: int) -> t
                         "p.pred_yaw_deg AS yaw, p.pred_vx_m_s AS vx, p.pred_vy_m_s AS vy, p.score FROM ml_false w JOIN prediction p USING (prediction_key) ORDER BY w.nr, p.score DESC, p.prediction_key").fetchnumpy()
         boxes = M.Boxes(np.asarray(b["nr"]).astype(int), _o(b["cls"]), *(_f(b[k]) for k in ("x", "y", "z", "length", "width", "height", "yaw", "vx", "vy", "score")))
         boxes = boxes.take(np.flatnonzero(area.inside(boxes)))
-        t = con.execute("SELECT f.nr, o.x_m AS x, o.y_m AS y, o.length_m AS length, o.width_m AS width, o.yaw_deg AS yaw, h.object_key IS NOT NULL AS found FROM objects o "
-                        "JOIN ml_frame f USING (frame_key) LEFT JOIN (SELECT DISTINCT object_key FROM ws_pairs WHERE object_key IS NOT NULL AND prediction_key IS NOT NULL AND score >= lim) h "
-                        "ON h.object_key = o.object_key WHERE o.kind = 'object' AND f.nr IN (SELECT nr FROM ml_false)").fetchnumpy()
-        labels = M.Labels(np.asarray(t["nr"]).astype(int), *(_f(t[k]) for k in ("x", "y", "length", "width", "yaw")), found=np.asarray(t["found"]).astype(bool))
+        con.execute(_NUMBERED_LABELS)
+        t = con.execute("SELECT l.nr, bool_or(p.prediction_key IS NOT NULL AND p.score >= p.lim) AS found FROM ws_pairs p JOIN ml_label l USING (object_key) GROUP BY l.nr").fetchnumpy()
+        counts, found = np.zeros((2, _count(con)), dtype=bool)
+        counts[np.asarray(t["nr"]).astype(int)] = True
+        found[np.asarray(t["nr"]).astype(int)] = np.asarray(t["found"]).astype(bool)
         default, by_class = run.limit_spec()
-        return boxes.take(np.flatnonzero(M.free_of_labels(boxes, labels))), evaluated, {"score_limit": default, "score_limit_by_class": by_class}
+        return _Model(boxes, evaluated, counts, found, {"score_limit": default, "score_limit_by_class": by_class})
     finally:
         run.con.close()
 
 
-def _tracks(con: duckdb.DuckDBPyConnection, recordings: Sequence[str]) -> M.Tracks:
-    """The labels with a track number of these recordings."""
+def _count(con: duckdb.DuckDBPyConnection) -> int:
+    return int((con.execute("SELECT count(*) FROM ml_label").fetchone() or (0,))[0])
+
+
+def _unexplained(con: duckdb.DuckDBPyConnection, models: Sequence[_Model]) -> list[M.Boxes]:
+    """The false boxes of each model that no label explains. ``con``: of the scene facts."""
     con.execute(_NUMBERED)
+    con.execute(_NUMBERED_LABELS)
+    con.execute("CREATE OR REPLACE TEMP TABLE ml_asked AS SELECT unnest(?::BIGINT[]) AS frame_nr", [np.unique(np.concatenate([m.false.frame for m in models])).tolist()])
+    t = con.execute("SELECT l.nr, l.frame_nr, o.x_m AS x, o.y_m AS y, o.length_m AS length, o.width_m AS width, o.yaw_deg AS yaw FROM ml_label l JOIN ml_asked USING (frame_nr) "
+                    "JOIN objects o USING (object_key)").fetchnumpy()
+    missed = M.missed_by_all([m.counts for m in models], [m.found for m in models])[np.asarray(t["nr"]).astype(int)]
+    labels = M.Labels(np.asarray(t["frame_nr"]).astype(int), *(_f(t[k]) for k in ("x", "y", "length", "width", "yaw")), missed=missed)
+    return [m.false.take(np.flatnonzero(M.free_of_labels(m.false, labels))) for m in models]
+
+
+def _tracks(con: duckdb.DuckDBPyConnection, recordings: Sequence[str]) -> M.Tracks:
+    """The labels with a track number of these recordings. After :func:`_unexplained`, on the same connection."""
     con.execute("CREATE OR REPLACE TEMP TABLE ml_rec AS SELECT unnest(?::VARCHAR[]) AS recording_key", [list(recordings)])
     t = con.execute("SELECT f.nr, dense_rank() OVER (ORDER BY o.recording_key, o.track_key) AS track, o.x_m AS x, o.y_m AS y FROM objects o JOIN ml_frame f USING (frame_key) "
                     "JOIN ml_rec USING (recording_key) WHERE o.kind = 'object' AND o.track_key <> ''").fetchnumpy()
@@ -206,12 +234,12 @@ def compute(store: str | Location, models: Sequence[tuple[str, str]]) -> dict[st
     finally:
         facts.con.close()
     parts = [_one_model(store, m, area, scene.index.size) for m in chosen]
-    boxes = [p[0] for p in parts]
-    checked = np.sum([p[1] for p in parts], axis=0) >= M.MIN_MODELS
-    seen = M.join(boxes)
-    chains = [c for c in M.chains(seen, scene.frames) if len(c) >= M.MIN_FRAMES]
+    checked = np.sum([p.evaluated for p in parts], axis=0) >= M.MIN_MODELS
     facts = open_facts(store, version)
     try:
+        boxes = _unexplained(facts.con, parts)
+        seen = M.join(boxes)
+        chains = [c for c in M.over_holes(seen, M.chains(seen, scene.frames), scene.frames) if len(c) >= M.MIN_FRAMES]
         tracks = _tracks(facts.con, sorted({str(scene.key[seen.frame[c[0]]]) for c in chains}))
     finally:
         facts.con.close()
@@ -234,11 +262,11 @@ def compute(store: str | Location, models: Sequence[tuple[str, str]]) -> dict[st
             "suspicions": [_case(s, seen, boxes, scene) for rec in drawn for s in by_rec[rec]], "largest": [_case(s, seen, boxes, scene) for s in _largest(mine, recording)]})
     data = read_unit(open_existing(store), "dataset", version)
     return {"schema_version": SCHEMA_VERSION, "kind": "missing_labels", "dataset_version": version, **origin(data[1] if data else {}), "rules_sha256": rules_sha256(), "rule": RULE,
-            "models": [{"id": f"m{i}", "name": m.name, "match_set_id": m.match_set_id, **p[2], "evaluation_range_known": m.match.get("evaluation_range") is not None, "frames": int(p[1].sum())}
+            "models": [{"id": f"m{i}", "name": m.name, "match_set_id": m.match_set_id, **p.limits, "evaluation_range_known": m.match.get("evaluation_range") is not None, "frames": int(p.evaluated.sum())}
                        for i, (m, p) in enumerate(zip(chosen, parts, strict=True))],
             "searched": {"evaluation_range": None if area.range is None else area.range.doc(), "text": f"{M.RANGE_M:g} m" if area.range is None else area.range.words(), "at_most_m": M.RANGE_M},
             "box_columns": list(BOX_COLUMNS), "kinds": kinds,
-            "settings": {"match_m": M.MATCH_M, "near_label_m": M.NEAR_LABEL_M, "missed_label_m": M.MISSED_LABEL_M, "min_frames": M.MIN_FRAMES, "min_models": M.MIN_MODELS, "step_max_s": M.STEP_MAX_S, "jump_m_s2": M.JUMP_M_S2}}
+            "settings": {"match_m": M.MATCH_M, "near_label_m": M.NEAR_LABEL_M, "missed_label_m": M.MISSED_LABEL_M, "min_frames": M.MIN_FRAMES, "min_models": M.MIN_MODELS, "hole_frames": M.HOLE_FRAMES, "step_max_s": M.STEP_MAX_S, "jump_m_s2": M.JUMP_M_S2}}
 
 
 def render(a: Mapping[str, Any]) -> str:

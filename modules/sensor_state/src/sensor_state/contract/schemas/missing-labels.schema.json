@@ -6,7 +6,7 @@
     "suspicion": {"type": "object", "additionalProperties": false, "description": "one object over labelled frames in a row, in the axes of our car. Place: the middle of the boxes of the models in the frame shown; size, height and heading: of their best scored box",
       "required": ["recording_key", "class", "frame_index", "frame_time_ns", "x_m", "y_m", "z_m", "length_m", "width_m", "height_m", "yaw_deg", "distance_m", "frames", "first_frame_index", "last_frame_index", "seen_by", "points", "boxes"],
       "properties": {
-        "recording_key": {"type": "string"}, "class": {"type": "string"}, "frame_index": {"type": "integer", "description": "stored index of the frame to look at: most models, then nearest"}, "frame_time_ns": {"type": "integer"},
+        "recording_key": {"type": "string"}, "class": {"type": "string"}, "frame_index": {"type": "integer", "description": "stored index of the frame to look at: most models, then more ahead of us than beside us, then nearest"}, "frame_time_ns": {"type": "integer"},
         "x_m": {"type": "number"}, "y_m": {"type": "number"}, "z_m": {"type": ["number", "null"]}, "length_m": {"type": ["number", "null"]}, "width_m": {"type": ["number", "null"]}, "height_m": {"type": ["number", "null"]},
         "yaw_deg": {"type": ["number", "null"]}, "distance_m": {"type": "number"}, "frames": {"type": "integer", "minimum": 3}, "first_frame_index": {"type": "integer"}, "last_frame_index": {"type": "integer"},
         "seen_by": {"type": "array", "items": {"type": "string"}, "description": "ids of models"},

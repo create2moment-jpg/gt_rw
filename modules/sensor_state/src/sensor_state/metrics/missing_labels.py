@@ -4,7 +4,7 @@ The steps, each one function:
 
 1. :func:`free_of_labels`: the false boxes of ONE model that no label explains. Only geometry counts, never the cause of ``why``.
 2. :func:`join`: the boxes of different models on one object in one frame. Only places with at least ``MIN_MODELS`` models stay.
-3. :func:`chains`: the same object over labelled frames in a row, followed in the world.
+3. :func:`chains`: the same object over labelled frames in a row, followed in the world; :func:`over_holes` joins the pieces of one object that was lost for a frame or two.
 4. :func:`suspicions`: chains of at least ``MIN_FRAMES`` frames that do not continue a labelled object.
 
 What comes out is a **suspicion**, not a proven error. No limit is fitted to data: each one is taken from an existing rule, named beside it.
@@ -29,10 +29,11 @@ from sensor_state.metrics.why_config import LIMITS
 
 MATCH_M = MatchRule.distance_m  # 2 m, as the rule `strict`: boxes of two models this close are one object, and the least a place may be off from one frame to the next
 NEAR_LABEL_M = LIMITS["duplicate_m"]  # a label centre this close: the box is on that object
-MISSED_LABEL_M = LIMITS["place_m"]  # a label this close that the model missed: the box is that object in the wrong place
+MISSED_LABEL_M = LIMITS["place_m"]  # a label this close that no model found: the boxes are that object in the wrong place
 RANGE_M = LIMITS["label_range_m"]  # nobody promised labels beyond
 MIN_FRAMES = MIN_TRACK
 MIN_MODELS = 2
+HOLE_FRAMES = 2  # labelled frames in a row without two models that do not end an object: one fewer than make one
 PAIRS_AT_ONCE = 1_000_000  # memory only: pairs of a box and a label looked at together
 
 
@@ -72,7 +73,7 @@ class Labels(_Rows):
     length: np.ndarray
     width: np.ndarray
     yaw: np.ndarray
-    found: np.ndarray  # bool: this model has a box on it that counts. A label that counts nowhere is not found
+    missed: np.ndarray  # bool, from `missed_by_all`
 
 
 @dataclass(frozen=True)
@@ -127,7 +128,7 @@ class Seen(_Rows):
 @dataclass(frozen=True)
 class Suspicion:
     rows: tuple[int, ...]  # of `Seen`, one per frame, in the order of time
-    shown: int  # the row to look at: most models, then nearest
+    shown: int  # the row to look at, see `_to_look_at`
     seen_by: tuple[int, ...]  # models
     distance_m: float
 
@@ -146,9 +147,15 @@ def _overlap(dx: np.ndarray, dy: np.ndarray, a: tuple[np.ndarray, ...], b: tuple
     return out
 
 
+def missed_by_all(counts: Sequence[np.ndarray], found: Sequence[np.ndarray]) -> np.ndarray:
+    """Per label: it counts for at least one model and none of them has a box on it. ``counts``, ``found``: one array per model over the same labels. A label that one model found
+    is no excuse for the boxes beside it, and one that counts for no model (its class, its place) was never asked for."""
+    return np.any(counts, axis=0) & ~np.any(found, axis=0)
+
+
 def free_of_labels(boxes: Boxes, labels: Labels) -> np.ndarray:
     """True for each box of a model that no label of its frame explains, whatever the classes: it overlaps no label, no label centre is within ``NEAR_LABEL_M``, and no label
-    the model missed is within ``MISSED_LABEL_M``. A found neighbour explains nothing farther off, so a car in a row of labelled parked ones stays."""
+    all models missed is within ``MISSED_LABEL_M``. A found neighbour explains nothing farther off, so a car in a row of labelled parked ones stays."""
     free = np.ones(boxes.frame.size, dtype=bool)
     labels = labels.take(np.argsort(labels.frame, kind="stable"))
     first = np.searchsorted(labels.frame, boxes.frame, side="left")
@@ -163,7 +170,7 @@ def free_of_labels(boxes: Boxes, labels: Labels) -> np.ndarray:
         j = np.arange(i.size) - np.repeat(np.cumsum(n) - n, n) + first[i]
         dx, dy = labels.x[j] - boxes.x[i], labels.y[j] - boxes.y[i]
         d = np.hypot(dx, dy)
-        explained = (d <= NEAR_LABEL_M) | (~labels.found[j] & (d <= MISSED_LABEL_M))
+        explained = (d <= NEAR_LABEL_M) | (labels.missed[j] & (d <= MISSED_LABEL_M))
         reach = (np.hypot(boxes.length[i], boxes.width[i]) + np.hypot(labels.length[j], labels.width[j])) / 2
         k = np.flatnonzero(~explained & (d < reach))
         explained[k] = _overlap(dx[k], dy[k], (boxes.length[i[k]], boxes.width[i[k]], boxes.yaw[i[k]]), (labels.length[j[k]], labels.width[j[k]], labels.yaw[j[k]]))
@@ -263,6 +270,47 @@ def chains(seen: Seen, frames: Frames) -> list[list[int]]:
     return done + open_
 
 
+def over_holes(seen: Seen, pieces: Sequence[Sequence[int]], frames: Frames) -> list[list[int]]:
+    """The pieces of one object as one chain: the next one begins after at most ``HOLE_FRAMES`` labelled frames, with the same class and where the object can be after the time in
+    between. Nearest first, each end and each beginning once. A piece may be one frame long. What is between is not filled: a chain has the frames that were seen."""
+    wx, wy = frames.world(seen.frame, seen.x, seen.y)
+    mvx, mvy = (np.nan_to_num(v) for v in frames.turned(seen.frame, seen.vx, seen.vy))
+    begins: dict[int, list[int]] = defaultdict(list)
+    for k, c in enumerate(pieces):
+        begins[int(seen.frame[c[0]])].append(k)
+    near: list[tuple[float, int, int]] = []
+    for k, c in enumerate(pieces):
+        e, f = c[-1], int(seen.frame[c[-1]])
+        for g in range(f + 2, f + 2 + HOLE_FRAMES):
+            if any(frames.step_s(a, a + 1) is None for a in range(f, g)):
+                break
+            dt = float(frames.time_s[g] - frames.time_s[f])
+            for n in begins.get(g, ()):
+                s = pieces[n]
+                if seen.cls[s[0]] != seen.cls[e]:
+                    continue
+                v = _speed(wx, wy, frames, seen.frame, c[-2], e) if len(c) > 1 else _speed(wx, wy, frames, seen.frame, s[0], s[1]) if len(s) > 1 else (float(mvx[e]), float(mvy[e]))
+                if (d := math.hypot(wx[s[0]] - wx[e] - v[0] * dt, wy[s[0]] - wy[e] - v[1] * dt)) < _gate(dt):
+                    near.append((d, k, n))
+    after: dict[int, int] = {}
+    later: set[int] = set()
+    for _, k, n in sorted(near):
+        if k not in after and n not in later:
+            after[k] = n
+            later.add(n)
+    out = []
+    for k in range(len(pieces)):
+        if k in later:
+            continue
+        whole: list[int] = []
+        at: int | None = k
+        while at is not None:
+            whole += pieces[at]
+            at = after.get(at)
+        out.append(whole)
+    return out
+
+
 def _speed(wx: np.ndarray, wy: np.ndarray, frames: Frames, frame: np.ndarray, a: int, b: int) -> tuple[float, float]:
     dt = float(frames.time_s[frame[b]] - frames.time_s[frame[a]])
     return float(wx[b] - wx[a]) / dt, float(wy[b] - wy[a]) / dt
@@ -281,15 +329,19 @@ class _Labelled:
         return slice(int(np.searchsorted(self.t.frame, first, side="left")), int(np.searchsorted(self.t.frame, last, side="right")))
 
     def continued(self, seen: Seen, chain: Sequence[int], wx: np.ndarray, wy: np.ndarray) -> bool:
-        """A label in the frame just before or after, where the object is expected, whose track has no label while the chain lasts. A neighbour that is labelled all the time
-        does not count, and neither does a label without a track number: nobody can tell."""
-        first, last = int(seen.frame[chain[0]]), int(seen.frame[chain[-1]])
-        during = set(self.t.track[self._in(first, last)].tolist())
-        for end, beside, other in ((chain[0], chain[1], first - 1), (chain[-1], chain[-2], last + 1)):
+        """A label in the frame just before or after, or in a hole of the chain, where the object is expected, whose track has no label in the frames of the chain. A neighbour
+        that is labelled all the time does not count, and neither does a label without a track number: nobody can tell."""
+        at = [int(seen.frame[i]) for i in chain]
+        during = {t for f in at for t in self.t.track[self._in(f, f)].tolist()}
+        edges = [(chain[0], chain[1], at[0] - 1), (chain[-1], chain[-2], at[-1] + 1)]
+        for k in range(1, len(chain)):
+            if at[k] > at[k - 1] + 1:
+                edges += [(chain[k - 1], chain[k - 2] if k > 1 else chain[k], at[k - 1] + 1), (chain[k], chain[k - 1], at[k] - 1)]
+        for end, beside, other in edges:
             dt = self.frames.step_s(min(other, int(seen.frame[end])), max(other, int(seen.frame[end])))
             if dt is None:
                 continue
-            vx, vy = _speed(wx, wy, self.frames, seen.frame, beside, end)  # also for the start: both times run backwards there
+            vx, vy = _speed(wx, wy, self.frames, seen.frame, beside, end)  # the same whichever of the two is first
             sign = 1.0 if other > seen.frame[end] else -1.0
             s = self._in(other, other)
             near = np.hypot(self.wx[s] - wx[end] - sign * vx * dt, self.wy[s] - wy[end] - sign * vy * dt) < _gate(dt)
@@ -298,17 +350,23 @@ class _Labelled:
         return False
 
 
+def _to_look_at(seen: Seen, i: int) -> tuple[int, int, float, int]:
+    """Most models first; then more ahead of us than beside us, else at least in front; then nearest. The nearest place alone of a parked car we pass is beside us, outside the front
+    camera. The store knows what the cameras see of a label, not of a place, and no angle of view: so "ahead" is plain geometry, 45 degrees to each side."""
+    x, y = float(seen.x[i]), float(seen.y[i])
+    return -len(seen.boxes[i]), 0 if x > 0 and x >= abs(y) else 1 if x > 0 else 2, math.hypot(x, y), i
+
+
 def suspicions(seen: Seen, found: Sequence[Sequence[int]], tracks: Tracks, frames: Frames) -> tuple[list[Suspicion], list[Suspicion]]:
-    """(suspicions, chains that continue a labelled object: often it is only hidden, so they are counted and left out). ``found``: from :func:`chains`."""
+    """(suspicions, chains that continue a labelled object: often it is only hidden, so they are counted and left out). ``found``: from :func:`over_holes`."""
     wx, wy = frames.world(seen.frame, seen.x, seen.y)
     labelled = _Labelled(tracks, frames)
     out: tuple[list[Suspicion], list[Suspicion]] = ([], [])
     for c in found:
         if len(c) < MIN_FRAMES:
             continue
-        far = {i: math.hypot(seen.x[i], seen.y[i]) for i in c}
-        shown = min(c, key=lambda i: (-len(seen.boxes[i]), far[i], i))
-        out[labelled.continued(seen, c, wx, wy)].append(Suspicion(tuple(c), shown, tuple(sorted({m for i in c for m, _ in seen.boxes[i]})), far[shown]))
+        shown = min(c, key=lambda i: _to_look_at(seen, i))
+        out[labelled.continued(seen, c, wx, wy)].append(Suspicion(tuple(c), shown, tuple(sorted({m for i in c for m, _ in seen.boxes[i]})), math.hypot(seen.x[shown], seen.y[shown])))
     return out
 
 
