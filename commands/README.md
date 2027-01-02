@@ -368,6 +368,17 @@ One evaluated run with saved head inputs again: no tracked queries, fewer of the
 HC_FROM_RUN=<run> sh commands/73_head_choices.sh
 ```
 
+## Check checkpoints on unseen recordings (74_check_checkpoints.sh)
+
+Every saved checkpoint of a recorded training looks at the same unseen validation recordings; one table says what each step finds (Run Control: "Check checkpoints on unseen recordings"). GPU. Only validation data, never the test split ([guide](../features/check_checkpoints.md)).
+
+```sh
+HO_TRAINING=<name> HO_DATA=/data/loomy sh commands/74_check_checkpoints.sh               # rehearsal: 2 recordings, first and last checkpoint
+HO_MODE=all HO_TRAINING=<name> HO_DATA=/data/loomy sh commands/74_check_checkpoints.sh   # 30 recordings, every checkpoint
+```
+
+Exit 0 = done; 1 = some steps failed (start again: finished captures are not repeated); 2 = a setting cannot be used.
+
 ## Anywhere, no GPU
 
 These commands help with setup:

@@ -428,7 +428,7 @@ capture() {
 # Never for runs started by the workbench (own process session already) or inside a detached command.
 _gt_long_command() {
   case "$(basename "$0")" in
-    16_mirror_split.sh|2[0-9]_*.sh|63_overnight.sh|64_scene_facts.sh|65_take_run.sh|67_compare_ap.sh|72_record_training.sh|73_head_choices.sh|31_full_gt_remote.sh|40_stage_rerun.sh|52_sensors_remote_config.sh|\
+    16_mirror_split.sh|2[0-9]_*.sh|63_overnight.sh|64_scene_facts.sh|65_take_run.sh|67_compare_ap.sh|72_record_training.sh|73_head_choices.sh|74_check_checkpoints.sh|31_full_gt_remote.sh|40_stage_rerun.sh|52_sensors_remote_config.sh|\
     53_data_checks_remote.sh|58_aeb_overnight.sh|60_workbench.sh|61_workbench_validation.sh) return 0 ;;
   esac
   return 1

@@ -707,6 +707,31 @@ CATALOG: tuple[Command, ...] = (
              _P_PY, _P_HB), _GPU, "minutes to an hour",
             goal="Does the model need its tracked queries, are there enough, and what does the own motion bring?",
             keywords="tracking tracked queries memory count enough ego motion compensation off ablation choices validate"),
+    Command("check_checkpoints", "74_check_checkpoints.sh", "Check checkpoints on unseen recordings", "Training",
+            "Every saved checkpoint of a recorded training looks at the same unseen validation recordings. One table says what each step finds, "
+            "at the same number of false boxes, and which differences are larger than chance. Only validation data is read: the test split and "
+            "recordings the training has seen are refused. Each capture stays as a run for Compare. Starting again goes on where it stopped.",
+            (Param("HO_MODE", "What to do", "choice", "rehearse", role="mode", choices=("rehearse", "all"),
+                   labels=("Rehearsal (2 recordings, first and last checkpoint: does it work?)", "All (every saved checkpoint)")),
+             Param("HO_TRAINING", "Recorded training", "name", "", required=True, help="its name as shown in the tab Head in training"),
+             Param("HO_DATA", "Dataset folder", "dir", "", required=True, role="data_root",
+                   help="local Loomy folder with the validation part, read only"),
+             Param("HO_DATASET_NAME", "Dataset name", "name", "dyo_ground_truth", help="used only when the training was given none"),
+             Param("HO_DATASET_VERSION", "Dataset version", "int", "14", min_value=1, help="used only when the training was given none"),
+             Param("HO_RECORDINGS", "Recordings", "int", "30", when="HO_MODE=all", min_value=1,
+                   help="under 20 no conclusion. The list is drawn once and kept for every training"),
+             Param("HO_FRAMES", "Frames per recording", "int", "40", when="HO_MODE=all", min_value=1),
+             Param("HO_STEPS", "Steps to check", "sequences", "", advanced=True, help="numbers with commas; empty = every saved checkpoint"),
+             Param("HO_FALSE_PER_FRAME", "False boxes per frame", "name", "", advanced=True,
+                   help="the number every step is compared at; empty = as the first step with enough boxes has"),
+             Param("HO_CONFIG", "Config", "config", CONFIGS[0], choices=CONFIGS, role="config", advanced=True,
+                   help="used only when the training did not write its config down"),
+             Param("HO_PARALLEL", "Recordings side by side", "parallel", "auto", advanced=True,
+                   help="auto = as the config evaluates; a smaller number when the GPU memory is not enough"),
+             _P_PY, _P_HB),
+            ("gpu", "model_env"), "about a minute; all: one to several hours",
+            goal="Which saved checkpoint finds more on recordings the training has not seen?",
+            keywords="checkpoint held out unseen validation generalisation overfit forget compare steps training"),
     Command("capture_bench", "28_capture_bench.sh", "Batch-size bench", "Model evaluation (checkpoint)",
             "Runs the capture at several batch sizes and data-worker counts (a few repeats each), reads the L0 profile of "
             "every run and writes one table: frames per second, time per frame and per forward, the cost per frame by "
@@ -910,8 +935,19 @@ def label_results(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return [(folder, words) for folder, (split, words) in sorted(found.items(), key=lambda x: x[1][0].upper() != "TRAIN")]
 
 
+def trainings_with_checkpoints(_rows: list[dict]) -> list[tuple[str, str]]:
+    """The recorded trainings that have a saved checkpoint, the newest first (read from their folder, also those of a terminal)."""
+    root = Path(__file__).resolve().parents[2] / "artifacts" / "training_records"
+    found = []
+    for d in root.iterdir() if root.is_dir() else ():
+        saved = list((d / "checkpoints").glob("step_*.ckpt"))
+        if saved:
+            found.append((max(f.stat().st_mtime for f in saved), d.name, len(saved)))
+    return [(name, f"{name} ({n} checkpoints)") for _, name, n in sorted(found, reverse=True)[:20]]
+
+
 # field -> (command whose runs it offers, rows of its finished runs, newest first -> (value, words)). The first one is the default, whatever the last Start used.
-LIVE_CHOICES = {"DQ_RESULTS": ("dataset_check", label_results)}
+LIVE_CHOICES = {"DQ_RESULTS": ("dataset_check", label_results), "HO_TRAINING": ("record_training", trainings_with_checkpoints)}
 
 
 def results_folder(command: str, env: dict[str, str]) -> dict[str, str]:

@@ -11,8 +11,9 @@ from gtwb_integ_ref import launch_commands as LC  # noqa: E402
 
 IN_SIGHT = {"scene_facts", "dataset_check", "aeb_overnight", "eval_capture", "overnight", "live_server", "head_replay", "validate"}
 ADVANCED = {"sensors_remote", "sensors_local", "sensors_stdlib", "mirror_split", "data_checks", "metrics", "bundle_check", "aeb_report", "take_run", "data_quality"}
-# no program to measure (shell, a list, a dry run), seconds long, or a profile field of its own (the bench)
-WITHOUT = {"capture_bench", "fix_classes", "scene_probe", "dry_run", "prepare_testdata", "debug_why_failed", "debug_what_now", "debug_left_out", "list_stages", "compare_ap"}
+# no program to measure (shell, a list, a dry run; one that only starts others, which the sampler does not follow),
+# seconds long, or a profile field of its own (the bench)
+WITHOUT = {"capture_bench", "fix_classes", "scene_probe", "dry_run", "prepare_testdata", "debug_why_failed", "debug_what_now", "debug_left_out", "list_stages", "compare_ap", "check_checkpoints", "record_training", "head_choices"}
 
 
 def test_every_command_is_decided() -> None:

@@ -11,6 +11,7 @@ import json
 import math
 import random
 import sys
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -74,7 +75,7 @@ def look(run: Path, seq: str, index: int) -> dict:
         if status == IGNORED:
             continue
         far = math.hypot(g["center"][0], g["center"][1]) >= FAR_M
-        labels.append((dets[d]["score"] if status == TP else -1.0, where, far))
+        labels.append((dets[d]["score"] if status == TP else -1.0, where, far, g["cls"]))
     skip = [g for g in gts if g.get("ignore")]
     return {"labels": labels, "false": [d["score"] for d, s in zip(dets, m.det_status, strict=True) if s == FP and not _on_any(d, skip)],
             "running": sum(1 for d in dets if int(d.get("track_id", -1)) >= 0)}
@@ -99,17 +100,24 @@ def _groups(where: str | None, far: bool) -> list[str]:
     return ["all", *([where] if where else []), *(["far"] if far else [])]
 
 
-def found(looks: dict[str, list[dict]], limit: float) -> dict[str, dict[str, list[int]]]:
-    """{group: {recording: [found, labels]}}"""
-    out: dict[str, dict[str, list[int]]] = {g: {} for g in GROUPS}
+def found_by(looks: dict[str, list[dict]], limit: float, groups_of: Callable[[int, tuple], Iterable[str]],
+             names: Iterable[str] = ()) -> dict[str, dict[str, list[int]]]:
+    """{group: {recording: [found, labels]}}. ``groups_of(place, label)``: the groups of one label of ``look``; ``place`` is the
+    number of its frame in the recording, from 0. ``names``: groups that are listed also when they stay empty."""
+    out: dict[str, dict[str, list[int]]] = {g: {} for g in names}
     for seq, frames in looks.items():
-        for fr in frames:
-            for score, where, far in fr["labels"]:
-                for g in _groups(where, far):
-                    c = out[g].setdefault(seq, [0, 0])
-                    c[0] += score >= limit
+        for place, fr in enumerate(frames):
+            for label in fr["labels"]:
+                for g in groups_of(place, label):
+                    c = out.setdefault(g, {}).setdefault(seq, [0, 0])
+                    c[0] += label[0] >= limit
                     c[1] += 1
     return out
+
+
+def found(looks: dict[str, list[dict]], limit: float) -> dict[str, dict[str, list[int]]]:
+    """``found_by`` with the groups of this table: all, the three situations and far."""
+    return found_by(looks, limit, lambda _place, label: _groups(label[1], label[2]), GROUPS)
 
 
 def share(c: dict[str, list[int]], seqs: list[str] | None = None) -> float | None:
