@@ -1,9 +1,10 @@
-"""What changed between two dataset versions of a store (DR-40). Reads only.
+"""What changed between two dataset versions of a store (DR-40, DR-51). Reads only.
 
 Every build writes a dataset version, also one of a few sequences or after a change of a fact group. A user means other DATA by "version", so
 builds of one dataset (name and split) count as one here when they have the same number and the same content of every sequence they share, or
-other numbers and the same content of all. Only versions of the same name and split are compared. ``changes`` compares the
-content ids in the manifests first; only files that differ are read, one sequence at a time. No answer names a sequence.
+other numbers and the same content of all. Only versions of the same name and split are compared. Which one is older says the number of the
+dataset when both have one, else the build time. ``changes`` compares the content ids in the manifests first; only files that differ are read,
+one sequence at a time. Labels are compared in the frames both versions have, frames are counted apart. No answer names a sequence.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ MAX_VERSIONS = 50  # the newest ones are looked at
 # written again differ by rounding. 2 degrees move the corner of a 5 m long car by 0.09 m, so the limits mean about the same.
 MOVED_M, RESIZED_M, TURNED_DEG = 0.1, 0.1, 2.0
 IGNORE = "ignore region"
+NO_SENSOR = {"ego"}  # odometry: every other stream a fact group reads is sensor data
 COUNTS = ("new", "gone", "moved", "class_changed", "renumbered", "slightly", "before", "after")
 _BASE = ("core_table_version", "reader", "reader_version", "link", "label_set", "frame_clock")
 _COLUMNS = ["frame_key", "kind", "track_id", "class", "x_m", "y_m", "z_m", "length_m", "width_m", "height_m", "yaw_deg"]
@@ -90,6 +92,10 @@ def _differs(a: Mapping[str, Any], b: Mapping[str, Any], groups: Sequence[str], 
     return [g for g, x, y in pairs if x and y and x["sha256"] != y["sha256"]]
 
 
+def _number(u: Unit) -> int | None:
+    return _dataset(u[1])[1]
+
+
 def _lineage(m: Mapping[str, Any]) -> tuple[str, str | None]:
     name, _, split = _dataset(m)
     return name, split
@@ -110,8 +116,19 @@ def _line(u: Unit) -> dict[str, Any]:
             "sequences": len(_sequences(u[1])), "labels": rows if isinstance(rows, int) else None}
 
 
+def _in_order(found: list[list[Unit]]) -> list[list[Unit]]:
+    """``found`` (newest build first) with the numbered versions of each dataset by their number. One without a number keeps its place, and
+    so do versions of one number: there only the build time tells which is newer."""
+    out = list(found)
+    for lineage in {_lineage(g[0][1]) for g in found}:
+        at = [i for i, g in enumerate(found) if _lineage(g[0][1]) == lineage and _number(g[0]) is not None]
+        for i, g in zip(at, sorted((found[i] for i in at), key=lambda g: -(_number(g[0]) or 0)), strict=True):
+            out[i] = g
+    return out
+
+
 def _by_data(loc: Location) -> list[list[Unit]]:
-    """The newest versions, those with the same data in one list, the largest first; the lists newest first. A damaged one is left out."""
+    """The newest builds, those with the same data in one list, the largest first; the lists newest first. A damaged one is left out."""
     numbers: list[list[Unit]] = []  # builds of one number of the dataset, also of a part of its sequences
     for ident in reversed(catalog_ids(loc, "dataset")[-MAX_VERSIONS:]):
         try:
@@ -130,9 +147,11 @@ def _by_data(loc: Location) -> list[list[Unit]]:
         same = next((o for o in out if _sequences(o[0][1]) == _sequences(m) and "object" in _same_way(o[0][1], m)[0] and _fits(o[0][1], m)), None)
         if same is None:
             out.append(g)
+        elif (_number(g[0]) or 0) > (_number(same[0]) or 0):
+            same[:0] = g  # another number, the same data: the highest number stands for it
         else:
-            same += g  # another number, the same data
-    return out
+            same += g
+    return _in_order(out)
 
 
 def list_versions(loc: Location) -> list[dict[str, Any]]:
@@ -161,6 +180,15 @@ def _labels(con: duckdb.DuckDBPyConnection, old: pa.Table, new: pa.Table, out: d
     return any(any(counts) for _, *counts in rows)
 
 
+def _frames(t: pa.Table) -> set[str]:
+    return set(t.column("frame_key").to_pylist())
+
+
+def _inside(t: pa.Table, frames: set[str]) -> pa.Table:
+    """The labels of ``t`` in these frames."""
+    return t.filter(pa.array([k in frames for k in t.column("frame_key").to_pylist()], pa.bool_()))
+
+
 def _per_class(t: pa.Table) -> Counter[str]:
     return Counter(IGNORE if k == "ignore" else c or "no class" for k, c in zip(t.column("kind").to_pylist(), t.column("class").to_pylist(), strict=True))
 
@@ -184,7 +212,9 @@ def changes(loc: Location, old: str | None = None, new: str | None = None) -> di
     mo, mn = uo[1], un[1]
     a, b = _sequences(mo), _sequences(mn)
     groups, not_compared = _same_way(mo, mn)
-    clock = (mo.get("base") or {}).get("frame_clock") == (mn.get("base") or {}).get("frame_clock")
+    bo, bn = mo.get("base") or {}, mn.get("base") or {}
+    clock = bo.get("frame_clock") == bn.get("frame_clock")
+    unseen = any(set(_groups(m)[g].get("sensors") or []) - NO_SENSOR for m in (mo, mn) for g in not_compared)  # sensor data may differ and nothing here shows it
 
     def table(m: Mapping[str, Any], group: str, rec: str) -> pa.Table | None:
         e = _groups(m).get(group, {}).get("recordings", {}).get(rec)
@@ -193,28 +223,42 @@ def changes(loc: Location, old: str | None = None, new: str | None = None) -> di
 
     labels: dict[str, Counter[str]] = {}
     kinds: Counter[tuple[str, str]] = Counter()
-    n = Counter(new=len(b - a), gone=len(a - b), changed=0, same=0, not_compared=0)
-    same_labels = 0
+    n = Counter(new=len(b - a), gone=len(a - b), changed=0, same=0, same_labels_only=0, not_compared=0)
+    frames = Counter(new=0, gone=0, labels_in_new=0, labels_in_gone=0)
+    same_labels = other_times = 0
+    equal = "same_labels_only" if unseen else "same"
     con = connect(threads=2)
     try:
         for rec in sorted(a & b):
             differ = _differs(mo, mn, groups, rec)
-            if not differ and "object" in groups and "recording" in groups:
-                n["same"] += 1
+            if not differ and all(g in groups for g in ("object", "recording", "frame")):
+                n[equal] += 1
                 continue
-            to, tn = table(mo, "object", rec), table(mn, "object", rec)
-            if to is None or tn is None or not clock:
+            to, tn, fo, fn = (table(m, g, rec) for g in ("object", "frame") for m in (mo, mn))
+            if to is None or tn is None or fo is None or fn is None or not clock:
                 n["not_compared"] += 1
                 continue
+            old_frames, new_frames = _frames(fo), _frames(fn)
+            both = old_frames & new_frames
+            if not both and old_frames | new_frames:  # other times, not other labels: nothing can be joined
+                n["not_compared"] += 1
+                other_times += 1
+                continue
+            other = old_frames != new_frames
+            if other:
+                all_old, all_new = len(to), len(tn)
+                to, tn = _inside(to, both), _inside(tn, both)
+                frames.update(new=len(new_frames - both), gone=len(old_frames - both), labels_in_new=all_new - len(tn), labels_in_gone=all_old - len(to))
             changed = ("object" in differ or "object" not in groups) and _labels(con, to, tn, labels)
             if "recording" in differ or "recording" not in groups:
                 kind = _kind(table(mo, "recording", rec)), _kind(table(mn, "recording", rec))
                 kinds[kind] += kind[0] != kind[1]
                 changed = changed or kind[0] != kind[1]
+            changed = changed or other
             if not changed:  # the boxes are as before: did anything else change, or was a file only written again?
                 changed = any((x := table(mo, g, rec)) is not None and (y := table(mn, g, rec)) is not None and not x.equals(y) for g in differ)
                 same_labels += changed
-            n["changed" if changed else "same"] += 1
+            n["changed" if changed else equal] += 1
             for t, k in ((to, "before"), (tn, "after")) if changed else ():
                 for c, v in _per_class(t).items():
                     labels.setdefault(c, Counter())[k] += v
@@ -224,7 +268,8 @@ def changes(loc: Location, old: str | None = None, new: str | None = None) -> di
         "old": _line(uo), "new": _line(un), "sequences": dict(n),
         "labels": {c: {k: v[k] for k in COUNTS} for c, v in sorted(labels.items(), key=lambda x: (-max(x[1]["before"], x[1]["after"]), x[0])) if any(v.values())},
         "label_kinds": [{"before": k[0], "after": k[1], "sequences": v} for k, v in sorted(kinds.items()) if v],
-        "same_labels": same_labels, "not_compared": sorted(not_compared),
+        "same_labels": same_labels, "not_compared": sorted(not_compared), "frames": dict(frames), "other_frame_times": other_times,
+        "sensor_data_compared": not unseen, "label_processor_changed": bo.get("label_set") != bn.get("label_set"),
     }
     return {**out, "words": words(out)}
 
@@ -242,8 +287,15 @@ def _parts(v: Mapping[str, int]) -> str:
 
 
 def words(c: Mapping[str, Any]) -> list[str]:
-    s, out = c["sequences"], []
-    out.append("Sequences: " + ", ".join(f"{s[k]:,} {t}" for k, t in (("new", "new"), ("gone", "gone"), ("changed", "changed"), ("same", "the same"))) + ".")
+    s, f, out = c["sequences"], c["frames"], []
+    before, now = c["old"]["number"], c["new"]["number"]
+    if before and now and before > now:  # only when they were named this way round
+        out.append(f"Read backwards: version {before} is newer than version {now}.")
+    more = (("same_labels_only", "with the same labels (sensor data not compared)"), ("not_compared", "not compared"))
+    out.append("Sequences: " + ", ".join([*(f"{s[k]:,} {t}" for k, t in (("new", "new"), ("gone", "gone"), ("changed", "changed"), ("same", "the same"))),
+                                          *(f"{s[k]:,} {t}" for k, t in more if s[k])]) + ".")
+    if f["new"] or f["gone"]:
+        out.append("Frames: " + ", ".join(f"{f[k]:,} {k} with {_n(f[f'labels_in_{k}'], 'label')}" for k in ("new", "gone") if f[k]) + ". Their labels are counted only here.")
     if any(_parts(v) for v in c["labels"].values()):
         out.append("Labels in the changed sequences:")
         out += [f"{k}: {_parts(v)} ({v['before']:,} before, {v['after']:,} now)" for k, v in c["labels"].items() if _parts(v)]
@@ -253,10 +305,15 @@ def words(c: Mapping[str, Any]) -> list[str]:
     out += [f"{_n(k['sequences'], 'sequence')} went from {k['before']} to {k['after']} labels." for k in c["label_kinds"]]
     if c["same_labels"]:
         out.append(f"{_n(c['same_labels'], 'changed sequence')} with the same boxes: sensor data, calibration or other facts changed.")
-    if s["not_compared"]:
-        out.append(f"{_n(s['not_compared'], 'sequence')} not compared: labels are missing in one version, or come from another label stream.")
+    if c["other_frame_times"]:
+        out.append(f"{_n(c['other_frame_times'], 'sequence')} not compared, other frame times: no frame has the same time in both versions.")
+    if rest := s["not_compared"] - c["other_frame_times"]:
+        out.append(f"{_n(rest, 'sequence')} not compared: labels are missing in one version, or come from another label stream.")
+    if not c["sensor_data_compared"]:
+        out.append(f"Sensor data not compared: {'the labels come from another label processor' if c['label_processor_changed'] else 'its facts were calculated in another way'}. "
+                   "Changed radar, camera or lidar data would not show here.")
     if c["not_compared"]:
-        out.append(f"Calculated in another way (tool version or settings), so not compared: {', '.join(c['not_compared'])}. The labels were compared.")
+        out.append(f"Calculated in another way (tool version, settings or label processor), so not compared: {', '.join(c['not_compared'])}. The labels were compared.")
     return out
 
 

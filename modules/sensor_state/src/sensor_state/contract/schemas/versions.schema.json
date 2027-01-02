@@ -70,6 +70,10 @@
         "label_kinds",
         "same_labels",
         "not_compared",
+        "frames",
+        "other_frame_times",
+        "sensor_data_compared",
+        "label_processor_changed",
         "words"
       ],
       "properties": {
@@ -176,6 +180,7 @@
             "gone",
             "changed",
             "same",
+            "same_labels_only",
             "not_compared"
           ],
           "additionalProperties": {
@@ -223,6 +228,29 @@
           "items": {
             "type": "string"
           }
+        },
+        "frames": {
+          "type": "object",
+          "required": [
+            "new",
+            "gone",
+            "labels_in_new",
+            "labels_in_gone"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "other_frame_times": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sensor_data_compared": {
+          "type": "boolean"
+        },
+        "label_processor_changed": {
+          "type": "boolean"
         },
         "words": {
           "type": "array",

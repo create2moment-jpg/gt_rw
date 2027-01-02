@@ -310,7 +310,9 @@ python -m sensor_state versions --store S --changes          # what changed betw
 python -m sensor_state versions --store S --changes OLD NEW  # between two you name
 ```
 
-A label "moved" from 0.1 m, 0.1 m in size or 2 degrees on. Runs are compared only on one dataset version; `match` connects a run with the new labels.
+A label "moved" from 0.1 m, 0.1 m in size or 2 degrees on. The older one is the one with the lower dataset number (build time where a number is missing or
+equal). Labels are compared in the frames both versions have; `frames` counts the others. `other_frame_times`: sequences without a common frame, not compared.
+`sensor_data_compared: false`: a change of sensor data would not be seen; sequences with equal labels are then `same_labels_only`, not `same`. Runs are compared only on one dataset version; `match` connects a run with the new labels.
 
 ## Scale (1000 recordings and more)
 
