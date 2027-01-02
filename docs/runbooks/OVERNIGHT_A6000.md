@@ -213,3 +213,13 @@ The facts are not computed again.
 
 More recordings of the same model later: also a new run name. Recordings with stored results of the same checkpoint, config and box limit are kept and not
 evaluated again. Another batch size alone changes nothing in the store; try batch sizes with `--rehearse`, which starts clean when a setting changes.
+
+## Which xflow version made the results
+
+Switch the branch in the xflow folder before the start, for example for the yaw model. The run writes the branch, the commit and the number of changed files into its log,
+`summary.txt` and the details of the model ("What changed" in Storage, "note" in the Sensor Player), for example `xflow branch feature/yaw at 3f9a12c`.
+New files that git does not track are not counted.
+
+- **Do not switch the branch while a run is going on.** Each part starts the evaluator again and would use the other code; only the version at the start is noted.
+- A run that goes on after the xflow code changed says so and names both versions. For a clean comparison start a new run.
+- A rehearsal after a change of the xflow code starts clean.

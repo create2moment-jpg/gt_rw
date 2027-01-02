@@ -48,6 +48,7 @@ import part_timing as PT  # pyrefly: ignore[missing-import]
 import performance as PF  # pyrefly: ignore[missing-import]
 import profile_run as PR  # pyrefly: ignore[missing-import]
 import project_ap as PA  # pyrefly: ignore[missing-import]
+import project_code as PC  # pyrefly: ignore[missing-import]
 import read_ahead as RA  # pyrefly: ignore[missing-import]
 import run_folder as RF  # pyrefly: ignore[missing-import]
 
@@ -1651,11 +1652,27 @@ def part_progress(n: Night, cid: str, number: int, total: int, every_s: float) -
         watcher.join(timeout=10)
 
 
-def checkpoint_note(s: Any, mdl: dict[str, Any]) -> str:
-    """Change note of the run: the checkpoint file name (no folder), so that night runs can be told apart. The night has no note of its own."""
+def checkpoint_note(s: Any, mdl: dict[str, Any], code: str = "") -> str:
+    """Change note of the run: the checkpoint file name (no folder) and the version of the project that evaluated it (``project_code.words``), so that night
+    runs can be told apart. The night has no note of its own."""
     path = next((p for name, p in s.checkpoints if name == mdl.get("name")), "")
     base = re.split(r"[\\/]", path.strip())[-1] if path else ""
-    return f"checkpoint {base}" if base else ""
+    return ", ".join(x for x in (f"checkpoint {base}" if base else "", code) if x)
+
+
+def tell_code(n: Night, code: PC.Code, evaluates: bool) -> None:
+    """Keep and tell which version of the project evaluates the open parts; ``evaluates`` False: nothing is open, so only what was noted before counts."""
+    known = n.state.get(PC.KEY, [])
+    if evaluates:
+        n.say(f"xflow version: {code.text or f'not known ({code.why})'}")
+        if PC.differs(known, code):
+            text = f"note: this run began with xflow {known[-1]['text']} and goes on with {code.text}, so its results are from two versions. For a clean comparison start a new run"
+            n.say(text)
+            n.state["notes"].append(text)
+        n.state[PC.KEY] = known = PC.add(known, code)
+    if known:
+        n.state["notes"].append(PC.words(known))
+    n.save()
 
 
 def read_ahead_of(n: Night, parts: int) -> RA.ReadAhead | None:
@@ -1813,7 +1830,7 @@ def ingest_chunk(n: Night, mdl: dict[str, Any], cid: str, ckpt_sha: str, hashes:
     rec_file.write_text("\n".join(hashes) + "\n", encoding="utf-8")
     args = ["add-run", "--store", s.store, "--reader", "project_parquet", "--data", str(dump), "--run-name", mdl["run_name"],
             "--limit", f"max_boxes={s.max_boxes}", "--config-name", s.config, "--checkpoint-sha256", ckpt_sha, "--append", "latest", "--recordings", str(rec_file)]
-    note = checkpoint_note(s, mdl)
+    note = checkpoint_note(s, mdl, PC.words(n.state.get(PC.KEY, [])))
     if note:
         args += ["--change-note", note]
     judged = judged_range(n, mdl, [cid])[0]
@@ -2176,8 +2193,9 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if n.state.get("sig") and not s.dated and not s.rehearse and (kept := as_begun(s, n.state["sig"])):
         n.say(kept)
     sig = n.state["sig"] if s.dated and n.state.get("sig") else signature(s if s.dated else replace(s, runs=""), hashes, shas)  # dated: compared before
-    if s.rehearse and n.state.get("sig") and n.state["sig"] != sig:
-        n.say("the settings changed since the last rehearsal: it starts clean")
+    code = PC.read(s.reference)
+    if s.rehearse and n.state.get("sig") and ((other := n.state["sig"] != sig) or PC.differs(n.state.get(PC.KEY, []), code)):
+        n.say(f"{'the settings' if other else 'the xflow version'} changed since the last rehearsal: it starts clean")
         clear_rehearsal(n)
     if n.state.get("sig") and n.state["sig"] != sig:
         diff = sorted(k for k in {*sig, *n.state["sig"]} if n.state["sig"].get(k) != sig.get(k))
@@ -2266,6 +2284,7 @@ def main_run(n: Night, args: argparse.Namespace) -> int:
     if open_jobs and (why := start_problem(n, open_jobs[0][4])):
         n.say("CHECK FAILED: " + why, warn=True)
         return 2
+    tell_code(n, code, bool(open_jobs))
     if STOP.is_set():
         return stopped(n)
 
