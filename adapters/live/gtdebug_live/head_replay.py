@@ -47,7 +47,7 @@ NOT_RUN_WIDE = {
 }
 IDENTITY = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 PRESETS = ("none", "fewer_queries", "drop_camera", "drop_lidar", "drop_radar", "radar_off", "ego_off", "ego_no_yaw",
-           "ego_no_translation", "no_memory")
+           "ego_no_translation", "no_memory", "fewer_tracked")
 # sensor group a preset needs in the model (the feature-map groups of the run); a preset of a missing group is refused
 # before the model is built (Run Control filters its list the same way: gtdebug_backend.replay_presets)
 PRESET_NEEDS = {"drop_camera": "camera", "drop_lidar": "lidar", "drop_radar": "radar", "radar_off": "radar"}
@@ -75,7 +75,11 @@ def preset_changes(preset: str, keep: int | None = None) -> list[dict]:
     if p == "ego_no_translation":
         return [{"op": "ego_motion", "mode": "zero_translation"}]
     if p == "no_memory":
-        return [{"op": "clear_memory"}]
+        return [{"op": "clear_memory"}]      # here: an empty memory for every frame, see run()
+    if p == "fewer_tracked":
+        if keep is None or keep < 1:
+            raise ValueError("fewer_tracked needs keep >= 1 (queries carried to the next frame)")
+        return [{"op": "disable_slots", "group": "memory", "keep": int(keep)}]
     raise ValueError(f"unknown preset {preset!r}; presets: {', '.join(PRESETS)}")
 
 
@@ -125,6 +129,30 @@ def preset_problem(preset: str, model: dict | None) -> str | None:
         return ("preset 'radar_off' needs radar query slots (manifest slot_groups); this run has a radar input but none, "
                 "so there is nothing to switch off: use drop_radar")
     return None
+
+
+def memory_problem(changes: Sequence[dict], info: dict, frames: int, fixed_places: bool) -> str | None:
+    """Why "fewer tracked queries" would not be what it says on this model (None = fine)."""
+    if not any(c.get("op") == "disable_slots" and c.get("group") == "memory" for c in changes):
+        return None
+    if not int(info.get("memory_size") or 0):
+        return "this model carries no queries from frame to frame, so there is nothing to switch off"
+    if frames > 1:
+        return f"this model remembers {frames} frames; only the last one can be switched off here"
+    if fixed_places:
+        return "this model keeps tracked queries at fixed places (reorder_topk), so the first N are not the N best"
+    return None
+
+
+def silence(box_logits: Any, disabled: Sequence[int]) -> Any:
+    """Box scores [B, slots, classes] per layer with the switched-off slots at practically 0: the decoder keeps only the
+    best K boxes, and a switched-off slot must not take the place of a live one."""
+    def one(x: Any) -> Any:
+        x = x.clone()
+        x[:, list(disabled)] = -100.0
+        return x
+
+    return type(box_logits)(one(x) for x in box_logits) if isinstance(box_logits, (list, tuple)) else one(box_logits)
 
 
 def check_run_wide(changes: Any) -> list[dict]:
@@ -199,7 +227,7 @@ def own_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     p = argparse.ArgumentParser(prog="gtdebug_live.head_replay", add_help=True)
     p.add_argument("--from-run", dest="from_run", required=True, help="run id (artifacts/runs/<id>) with head_inputs/")
     p.add_argument("--preset", default="none", choices=PRESETS)
-    p.add_argument("--keep", type=int, default=None, help="fewer_queries: learned queries that stay on")
+    p.add_argument("--keep", type=int, default=None, help="fewer_queries: learned queries that stay on; fewer_tracked: queries carried to the next frame")
     p.add_argument("--changes", default=None, help="JSON list of interventions (added after the preset)")
     p.add_argument("--seq", default=None, help="comma-separated sequence ids (default all saved)")
     p.add_argument("--allow-other-checkpoint", dest="allow_other", action="store_true")
@@ -314,7 +342,10 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
             else:
                 with LiveHooks(fh, plan, num_slots=n):
                     out = fh(inp, mem)
-            head.decoder(out[0])   # same call as head.py (inference) -> the decoder hook records the detections
+            boxes = out[0]
+            if plan is not None and plan["disabled"]:
+                boxes = boxes._replace(box_logits=silence(boxes.box_logits, sorted(plan["disabled"])))
+            head.decoder(boxes)   # same call as head.py (inference) -> the decoder hook records the detections
         return hooks.pop_frame(), out[2]
 
     # model info from the first saved frame (same fields as the What-if model server)
@@ -323,6 +354,10 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
     raw0, _ = forward(_to(rec0["inp"], device), _to(rec0["mem"], device), None, 0)
     info = engine_info(config, args, tid, _sd_tasks[tid], hooks, raw0, head)
     n = int(info["num_slots"])
+    problem = memory_problem(changes, info, int(getattr(fh, "_num_memory_frames", 1)), bool(getattr(fh._memory_manager, "_reorder_topk", False))
+                             if getattr(fh, "_memory_manager", None) is not None else False)
+    if problem:
+        raise SystemExit(problem)
     norm = P.normalize(changes, info, {}, has_range=False)
     post = P.post_params(norm, info)
     learned_start = next((int(g["start"]) for g in info["slot_groups"] if g["kind"] == "learned"), 0)
@@ -367,6 +402,9 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
                 inp = _to(rec["inp"], device)
                 if k == 0 or rec.get("first"):
                     mem = _to(rec["mem"], device)
+                if plan_all["zero_all_memory"] and temporal:
+                    # not only the content: an emptied query would still start where the object was before
+                    mem = fh.memory_manager.initialize_memory_state(1, device)
                 if plan_all["ego"] is not None and getattr(inp, "rel_odometry", None) is not None:
                     new_rel, changed = effective_rel((_rel_list(inp), _rel_dt(inp)), plan_all["ego"])
                     if changed and new_rel is not None:
@@ -381,8 +419,9 @@ def run(args: Any, own: Any, src: Path, orig: dict, hm: dict, frames: dict, chan
                         frame[key] = ego[key]
                 if disabled and frame.get("memory_selected_slots"):
                     mem_hits += sum(1 for s in frame["memory_selected_slots"] if int(s) in disabled)
-                if not norm:   # parity check against the full run's frame
-                    with open(src / "frames" / seq / f"{idx:06d}.json", encoding="utf-8") as fh_json:
+                full_frame = src / "frames" / seq / f"{idx:06d}.json"
+                if not norm and full_frame.is_file():   # parity check; a run with the recorder keeps only some frames
+                    with open(full_frame, encoding="utf-8") as fh_json:
                         par_rows.append(parity(json.load(fh_json).get("detections") or [], frame["detections"]))
                 writer.write_frame(seq, idx, timestamp_ns=rec["ts"], frame=frame, tensors=tensors)
                 done += 1

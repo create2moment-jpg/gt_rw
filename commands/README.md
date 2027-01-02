@@ -360,6 +360,14 @@ TRAIN_MODE=night TRAIN_HOURS=8 sh commands/72_record_training.sh
 
 Exit 0 = recorded; 1 = the training failed or something was not recorded (the log says what); 2 = a setting cannot be used.
 
+## Is the tracking worth it? (73_head_choices.sh)
+
+One evaluated run with saved head inputs again: no tracked queries, fewer of them, no own motion. One table ([guide](../features/head_choices.md)).
+
+```sh
+HC_FROM_RUN=<run> sh commands/73_head_choices.sh
+```
+
 ## Anywhere, no GPU
 
 These commands help with setup:

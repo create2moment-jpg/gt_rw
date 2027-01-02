@@ -10,7 +10,7 @@ Three levels, cheapest first (owner review `studies/head/head_only_recompute/rev
 | Level | What runs | Use for |
 |---|---|---|
 | Re-evaluate | nothing: the workbench re-scores the saved detections | score threshold, matching distance, classes, ignore handling (URL / Settings) |
-| **Head-only re-run** | fusion head + decoder on the saved head inputs | fewer queries, drop / scale a sensor, ego-motion variants, Δt, no memory, top-k, attention blocks |
+| **Head-only re-run** | fusion head + decoder on the saved head inputs | fewer queries, fewer or no tracked queries, drop / scale a sensor, ego-motion variants, Δt, top-k, attention blocks |
 | Full run | everything | encoder, data, config, anything before the fusion head |
 
 The What-if tab is the interactive, one-window version of the same replay (model server, `26_live_server.sh`).
@@ -30,7 +30,7 @@ The What-if tab is the interactive, one-window version of the same replay (model
      radar BEV map exists but there are no radar queries, so use `drop_radar`, which there removes the whole radar
      path): `drop_radar` **plus** the radar query slots switched off (`disable_slots` group `radar`, keep 0):
      the radar path is out **approximately**: the switched-off radar slots still exist in the tensors, cross-attend camera
-     features and may enter memory, whereas the reference's dropped-radar path decodes 256 queries and has no radar slots at
+     features, whereas the reference's dropped-radar path decodes 256 queries and has no radar slots at
      all, so the result is not the reference's radar-dropout run (see "radar_off is approximate" below). Report both side by side when attributing a false positive to radar vs camera
      (docs/model_improvement/05_study_protocol.md).
    - Presets of a sensor the run does not have are not offered: Run Control asks `GET /api/x/launcher/replay_presets`
@@ -39,7 +39,10 @@ The What-if tab is the interactive, one-window version of the same replay (model
    - `ego_off`, `ego_no_yaw`, `ego_no_translation`: the relative ego motion used to move the memory is replaced on
      every frame (identity / without rotation / without translation). The model was trained with compensation:
      this measures how much it relies on it.
-   - `no_memory`: memory cleared on every frame (a single-frame model).
+   - `no_memory`: every frame starts with an empty memory, as the first frame of a recording does. (Until 2027-01-02 only the content
+     was emptied and the queries still started where the objects had been. What-if *Clear memory* still does that.)
+   - `fewer_tracked` + "Queries kept": only the N best queries are carried to the next frame.
+   - All of these in one go, with a table: **Is the tracking worth it?** ([guide](head_choices.md)).
    - **More changes**: any What-if interventions as JSON, e.g. `[{"op":"top_k","value":100}]`,
      `[{"op":"scale_input","target":"lidar","scale":0.5}]`, `[{"op":"dt_override","hz":15}]`.
 3. The result is a new run `<full run>__hr_<time>`: open it in **Compare** with the full run as run B.
@@ -50,7 +53,7 @@ Terminal: `HR_FROM_RUN=<run> HR_PRESET=fewer_queries HR_KEEP_QUERIES=300 sh comm
 
 The reference's dropped-radar path (1v5r, radar absent) builds 256 queries and has no radar slots. The replay keeps the
 tensor layout of the full run (32 radar | 256 learned | 192 memory): `radar_off` disables the 32 radar slots, but they were
-initialised before the head inputs were saved, still exist as slots, and the memory selection can carry them forward.
+initialised before the head inputs were saved, and still exist as slots. They are not carried to the next frame.
 Read `radar_off` as "radar-initialised queries masked", not as a reproduction of the model without radar.
 
 ## How it works
@@ -67,8 +70,8 @@ Read `radar_off` as "radar-initialised queries masked", not as a reproduction of
 - **What it cannot change:** encoders and data; shape-defining head parameters (trained number of queries, embed
   dim, layers: use fewer queries instead); settings applied before the fusion head (radar-query score threshold,
   calibration); a different frame stride. These are refused with the reason.
-- **Fewer queries and memory:** the head picks its memory from its own scores, so a switched-off query could still
-  be carried into the memory. The run's notes count how often that happened (0 = never).
+- **Fewer queries and memory:** a switched-off query ranks behind all others when the head picks what it carries to the
+  next frame. The run's notes count how often one was carried all the same (0 = never; only possible when fewer queries stay on than the memory holds).
 
 ## Status
 Built and unit-tested without torch (presets, refused ops, output filter, parity verdict, checkpoint check, file

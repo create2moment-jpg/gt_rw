@@ -264,6 +264,9 @@ class LiveHooks:
                 self.handles.append(layer._cross_attn.register_forward_hook(self._xattn_hook, with_kwargs=True))
             if p["blocked"] or p["disabled"]:
                 self.handles.append(layer._hybrid_attn.register_forward_pre_hook(self._sattn_pre, with_kwargs=True))
+        manager = getattr(fh, "_memory_manager", None)
+        if p["disabled"] and manager is not None:
+            self.handles.append(manager.register_forward_pre_hook(self._memory_pre, with_kwargs=True))
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -303,6 +306,24 @@ class LiveHooks:
         for s in self.plan["zero_slots"]:
             q[:, off + s] = 0
         return args, dict(kwargs, query=q)
+
+    def _memory_pre(self, module: Any, args: tuple, kwargs: dict):
+        """A switched-off slot is never carried into the next frame: it ranks behind every other slot. The picked slots
+        come best first, so that "keep the first N memory slots" is the N best ones."""
+        import torch
+
+        scores = kwargs["scores"].clone()
+        off = scores.shape[1] - self.n
+        dead = [off + d for d in sorted(self.plan["disabled"])]
+        scores[:, dead] = -1.0
+        new = dict(kwargs, scores=scores)
+        if kwargs.get("selection_indices") is not None:    # running tracks first, as the head ranks them itself
+            running = kwargs["track_indices"] >= 0
+            running[:, :scores.shape[1] - int(module._num_tokens)] = False
+            ranked = scores + running * kwargs["scores"].max()
+            ranked[:, dead] = -1.0
+            new["selection_indices"] = torch.topk(ranked, k=int(module._num_tokens), dim=-1).indices
+        return args, new
 
     def _xattn_hook(self, module: Any, args: tuple, kwargs: dict, output: Any):
         import torch

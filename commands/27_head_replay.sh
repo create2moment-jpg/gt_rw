@@ -5,8 +5,8 @@
 # writes a new run artifacts/runs/<HR_RUN_ID>: open it in Compare against the full run. Minutes instead of a full run.
 #   HR_FROM_RUN        the full run (artifacts/runs/<id>) with head_inputs/        (required)
 #   HR_PRESET          none (parity check: must reproduce the full run) | fewer_queries | drop_camera | drop_lidar |
-#                      drop_radar | radar_off | ego_off | ego_no_yaw | ego_no_translation | no_memory          (default none)
-#   HR_KEEP_QUERIES    fewer_queries: learned queries that stay on (the rest are switched off)
+#                      drop_radar | radar_off | ego_off | ego_no_yaw | ego_no_translation | no_memory | fewer_tracked   (default none)
+#   HR_KEEP_QUERIES    fewer_queries: learned queries that stay on (the rest are switched off); fewer_tracked: how many are carried over
 #   HR_CHANGES         optional JSON list of What-if interventions added after the preset, e.g.
 #                      '[{"op":"top_k","value":100},{"op":"drop_input","target":"radar"}]'
 #   HR_SEQUENCES       optional comma-separated sequence ids (default every saved sequence)

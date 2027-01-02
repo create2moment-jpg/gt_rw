@@ -668,18 +668,18 @@ CATALOG: tuple[Command, ...] = (
             (Param("HR_FROM_RUN", "Full run (with saved head inputs)", "run", "", required=True),
              Param("HR_PRESET", "Change", "choice", "none", choices=(
                  "none", "fewer_queries", "drop_camera", "drop_lidar", "drop_radar", "radar_off", "ego_off",
-                 "ego_no_yaw", "ego_no_translation", "no_memory"), by_run="HR_FROM_RUN",
+                 "ego_no_yaw", "ego_no_translation", "no_memory", "fewer_tracked"), by_run="HR_FROM_RUN",
                    labels=("none (parity check)", "fewer_queries", "drop_camera", "drop_lidar",
                            "drop_radar (radar features only, radar queries kept)",
                            "radar_off (approximate: radar features and the radar queries off)", "ego_off", "ego_no_yaw",
-                           "ego_no_translation", "no_memory"),
+                           "ego_no_translation", "no_memory (no tracked queries)", "fewer_tracked"),
                    help="none = parity check; fewer_queries keeps the first N learned queries (N below); ego_off = "
-                        "no ego-motion compensation of the memory; no_memory = memory cleared on every frame; drop_radar zeroes "
+                        "no ego-motion compensation of the memory; no_memory = no query is carried to the next frame; fewer_tracked = only the N best are; drop_radar zeroes "
                         "the sampled radar features only (the radar query positions stay; on a run without radar queries it is the whole "
                         "radar path), radar_off also switches the radar queries off (approximate: the slots still cross-attend "
-                        "camera features and may enter memory; the reference's dropped-radar path has 256 queries, see "
+                        "camera features; the reference's dropped-radar path has 256 queries, see "
                         "features/head_only_rerun.md); presets of a sensor the run does not have are not offered"),
-             Param("HR_KEEP_QUERIES", "Learned queries kept (fewer_queries)", "int", ""),
+             Param("HR_KEEP_QUERIES", "Queries kept (fewer_queries, fewer_tracked)", "int", ""),
              Param("HR_CHANGES", "More changes (JSON list of What-if interventions)", "json", "",
                    help='added after the preset, e.g. [{"op":"top_k","value":100}] or '
                         '[{"op":"scale_input","target":"lidar","scale":0.5}]'),
@@ -692,6 +692,19 @@ CATALOG: tuple[Command, ...] = (
              _P_PY, _P_PROF, _P_HB), _GPU, "minutes", "detections",
             goal="A full run again with one change in the model head, in minutes",
             keywords="recompute replay ablation drop sensor queries ego memory change what if"),
+    Command("head_choices", "73_head_choices.sh", "Is the tracking worth it?", "Model evaluation (checkpoint)",
+            "Runs the detection head of one evaluated run again: without tracked queries, with fewer of them, and without the own motion of the "
+            "car. One table says what each change costs, at the same number of false boxes. Encoders and data are not run again. The run must "
+            "have saved its head inputs ('Evaluate a checkpoint' with 'Save head inputs'). Starting again goes on where it stopped.",
+            (Param("HC_FROM_RUN", "Run with saved head inputs", "run", "", required=True,
+                   help="use validation recordings, 20 or more, when a setting is to be chosen"),
+             Param("HC_KEEP", "Numbers of tracked queries to try", "sequences", "", help="with commas, e.g. 128,64,32; empty = half, a quarter, an eighth"),
+             Param("HC_SEQUENCES", "Sequences", "sequences", "", help="comma-separated sequence ids; empty = every saved sequence"),
+             Param("EVAL_CHECKPOINT_PATH", "Checkpoint", "file", "", advanced=True, role="checkpoint",
+                   help="empty = the checkpoint of the run (its sha256 must match)"),
+             _P_PY, _P_HB), _GPU, "minutes to an hour",
+            goal="Does the model need its tracked queries, are there enough, and what does the own motion bring?",
+            keywords="tracking tracked queries memory count enough ego motion compensation off ablation choices validate"),
     Command("capture_bench", "28_capture_bench.sh", "Batch-size bench", "Model evaluation (checkpoint)",
             "Runs the capture at several batch sizes and data-worker counts (a few repeats each), reads the L0 profile of "
             "every run and writes one table: frames per second, time per frame and per forward, the cost per frame by "

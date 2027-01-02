@@ -54,6 +54,20 @@ class PresetTests(unittest.TestCase):
         self.assertIsNone(HR.preset_problem("drop_lidar", {}))      # an old run without feature maps: not refused
         self.assertIsNone(HR.preset_problem("drop_lidar", None))
 
+    def test_fewer_tracked_keeps_the_first_memory_slots(self):
+        fewer = P.normalize(HR.preset_changes("fewer_tracked", 1), INFO)[0]
+        self.assertEqual(fewer["slots"], [9, 10, 11])
+        with self.assertRaises(ValueError):
+            HR.preset_changes("fewer_tracked")
+
+    def test_fewer_tracked_is_refused_where_it_would_mean_something_else(self):
+        ch = HR.preset_changes("fewer_tracked", 1)
+        self.assertIsNone(HR.memory_problem(ch, INFO, 1, False))
+        self.assertIn("2 frames", HR.memory_problem(ch, INFO, 2, False) or "")
+        self.assertIn("fixed places", HR.memory_problem(ch, INFO, 1, True) or "")
+        self.assertIn("nothing to switch off", HR.memory_problem(ch, dict(INFO, memory_size=0), 1, False) or "")
+        self.assertIsNone(HR.memory_problem(HR.preset_changes("ego_off"), INFO, 2, True))
+
     def test_preset_errors(self):
         with self.assertRaises(ValueError):
             HR.preset_changes("fewer_queries")
