@@ -12,7 +12,7 @@
 The source ``missing_labels`` takes minutes and is calculated on request only:
   POST start    {source, client} -> its state: needs_two_models | calculating | ready | failed; returns at once, ask ``summary`` for the progress
   POST cancel   {source, client} -> its state
-  summary       also ``state``, ``models``, ``match_again`` and, when ready, ``about``; ``rules`` is empty until then. queue: 409 ``not_calculated`` until then.
+  summary       also ``state``, ``models``, ``match_again``, ``not_chosen`` and, when ready, ``about``; ``rules`` is empty until then. queue: 409 ``not_calculated`` until then.
                 export: what is not calculated is "not checked now"
 """
 from __future__ import annotations
@@ -95,8 +95,10 @@ def judge(app, doc: dict[str, Any]) -> dict[str, Any]:
     case = next((c for c in found.cases(order) if c.case_id == doc.get("case_id")), None)
     if case is None:
         raise ListChanged("This case is not in the list any more. Open the list again; your earlier answers are kept.")
-    record = core.make_record(case, verdict, " ".join(note.split()), order, id=str(uuid.uuid4()), at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), facts=loaded.facts)
-    answers = _judgements().append(record).answers
+    kept = _judgements()
+    stored = core.order_of(kept.read().answers.get(case.case_id), order)
+    record = core.make_record(case, verdict, " ".join(note.split()), stored, id=str(uuid.uuid4()), at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), facts=loaded.facts)
+    answers = kept.append(record).answers
     return {"case_id": case.case_id, "answer": _answer(case, answers.get(case.case_id)), "summary": core.summarise(found, answers, order)}
 
 

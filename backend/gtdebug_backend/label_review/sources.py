@@ -79,11 +79,11 @@ def _case_list(answer: Mapping[str, Any], kind: str | None, rule: Mapping[str, A
 def from_missing_labels(metrics: Metrics, client: str, answers: Mapping[str, Answer]) -> Loaded:
     """Objects several models see and nobody labelled. They have no track number: an earlier answer is found again by the place, BEFORE the draw, because a chain that starts
     one frame earlier would else be a new case and its answer lost."""
-    answer = metrics.missing_labels.answer()
+    choice, answer = metrics.missing_labels.answer()
     if answer is None:
         raise NotCalculated("The search for missing labels was not run on these results yet. Start it on the page GT quality.", metrics.missing_labels.state())
     names = {m["id"]: m["name"] for m in answer["models"]}
-    models = metrics.missing_labels.choice().digest
+    models = choice.digest
     lists = {(answer["rule"], k["label_kind"]): _missing_list(answer, k, names, models, answers) for k in answer["kinds"]}
     about = {"models": list(names.values()), "searched": answer["searched"]["text"], "range_unknown": [m["name"] for m in answer["models"] if not m["evaluation_range_known"]],
              "box_columns": answer["box_columns"],

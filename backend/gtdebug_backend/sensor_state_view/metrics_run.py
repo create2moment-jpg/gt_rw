@@ -14,7 +14,7 @@ from ..resources.registry import MappingCache
 from . import metrics_cli as CLI
 
 KEEP = 50
-WAIT_S = 30.0          # how long a request waits for the calculation of somebody else
+WAIT_S = 20.0          # how long a request waits for the calculation of somebody else; below the 30 s after which the guard of the server reports a hang
 
 
 class Busy(StoreError):
@@ -68,8 +68,9 @@ class AnswerCache:
 
 
 class _Ticket:
-    def __init__(self, client: str) -> None:
+    def __init__(self, client: str, busy: str, long: bool) -> None:
         self.client = client
+        self.busy, self.long = busy, long
         self.cancelled = False
         self.proc: procrun.Popen | None = None
 
@@ -81,7 +82,7 @@ class _Ticket:
 
 class Runner:
     """The single slot. A new request of a browser tab replaces the one that tab still has (it asked for something else since);
-    requests of different tabs wait for each other, at most ``WAIT_S``."""
+    requests of different tabs wait for each other, at most ``WAIT_S``, and not at all for a ``long`` one."""
 
     def __init__(self) -> None:
         self._cv = threading.Condition()
@@ -97,23 +98,26 @@ class Runner:
             return t is not None
 
     def run(self, client: str, argv: list[str], timeout: float, done: Callable[[], Any | None] = lambda: None,
-            read: Callable[[int, bytes, bytes], Any] | None = None) -> Any:
+            read: Callable[[int, bytes, bytes], Any] | None = None,
+            busy: str = "Another calculation is still running. Try again in a moment, or cancel it where it was started.",
+            long: bool = False, wait_s: float | None = None) -> Any:
         """The JSON the command prints. ``done``: asked again when the slot is free (somebody may have calculated the same). ``read``: how the
-        finished command is understood (``parse``)."""
+        finished command is understood (``parse``). ``busy``: what somebody who waited in vain for this one is told. ``long``:
+        it takes minutes, so the others are told at once. ``wait_s``: how long this one waits itself, instead of ``WAIT_S``; for work no request waits for."""
         env = CLI.environment()
-        t = _Ticket(client)
+        t = _Ticket(client, busy, long)
         with self._cv:
             old = self._latest.get(client)
             if old is not None:
                 old.cancel()
                 self._cv.notify_all()
             self._latest[client] = t
-            until = time.monotonic() + WAIT_S
+            until = time.monotonic() + (WAIT_S if wait_s is None else wait_s)
             while self._busy is not None and not t.cancelled:
-                left = until - time.monotonic()
+                left = 0.0 if self._busy.long else until - time.monotonic()
                 if left <= 0:
                     self._forget(t)
-                    raise Busy("Another calculation is still running. Try again in a moment, or cancel it where it was started.")
+                    raise Busy(self._busy.busy)
                 self._cv.wait(left)
             if t.cancelled:
                 self._forget(t)

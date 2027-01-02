@@ -14,7 +14,7 @@ export const modelsText = (models) => list(models.map((m) => m.name));
 const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 /** A run that matching again does not help. @param {{name: string, reason: string}} m */
-export const leftOutText = (m) => `${m.name} ${m.reason === 'no_config_name' ? 'does not name its config, so nobody can tell whether it is another model. It' : 'does not fit, so it'} is left out.`;
+export const leftOutText = (m) => `${m.name} ${m.reason === 'no_config_name' ? 'does not name its config, so nobody can tell whether it is another model. Import it again with its config name. Until then it' : 'does not fit, so it'} is left out.`;
 
 /** Why a run is not part of the search, until it is matched again. @param {{name: string, reason: string}} m */
 export const matchText = (m) => `${m.name} ${REASONS[m.reason] || 'does not fit'}, so it is left out.`;

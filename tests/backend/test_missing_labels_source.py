@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import subprocess
+import sys
+import threading
 import time
+import types
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -14,11 +18,13 @@ from typing import Any
 
 import pytest
 from gtdebug_backend.api.errors import BadRequest, StoreError
+from gtdebug_backend.guard.core import DEFAULTS as GUARD
 from gtdebug_backend.label_review import core
 from gtdebug_backend.label_review.export import COLUMNS
 from gtdebug_backend.label_review.sources import NotCalculated
 from gtdebug_backend.sensor_state_view import metrics_cli as CLI
 from gtdebug_backend.sensor_state_view import metrics_missing as MISSING
+from gtdebug_backend.sensor_state_view import metrics_run
 from gtdebug_backend.sensor_state_view.metrics_missing import choose
 from gtdebug_backend.settings import registry as REG
 from test_label_review import Review, hashes, post, table
@@ -156,6 +162,15 @@ def test_the_set_of_models_has_one_name_whatever_the_night(two):
     assert choose(two.store).digest != before.digest
 
 
+def test_a_run_that_names_no_config_is_not_asked_and_listed(two):
+    """One model with two limits has two run families: it would agree with itself."""
+    two.night(None, "night 12")
+    two.night("  ", "night 12, other limit")
+    got = post(two.app, "summary", WHO)
+    assert [m["config"] for m in got["models"]] == ["B", "A"] and got["match_again"] == []
+    assert got["not_chosen"] == [{"run_id": "r004", "name": "night 12, other limit", "reason": "no_config_name"}, {"run_id": "r003", "name": "night 12", "reason": "no_config_name"}]
+
+
 # ------------------------------------------------------------------------------------------------ only on request
 
 
@@ -200,6 +215,89 @@ def test_a_search_can_be_cancelled_and_a_failed_one_says_why(two):
     assert two.until("failed")["message"]
     two.say_missing(made_up([chain(1)]))
     assert two.search()["rules"][0]["summary"]["of"] == 1             # started again after a failure
+
+
+def test_a_cancel_before_the_search_reached_the_runner_is_not_lost(two, monkeypatch):
+    here, go_on, command = threading.Event(), threading.Event(), CLI.command
+
+    def slow(*args: Any) -> list[str]:
+        here.set()
+        assert go_on.wait(30)
+        return command(*args)
+    monkeypatch.setattr(CLI, "command", slow)
+    assert post(two.app, "start", WHO)["state"] == "calculating" and here.wait(30)
+    post(two.app, "cancel", WHO)
+    go_on.set()
+    two.until("not_calculated")
+    assert not two.asked()
+    assert two.search()["state"] == "ready"                           # the next start is not cancelled
+
+
+def test_a_search_that_cannot_start_says_so(two, monkeypatch):
+    class NoThread:
+        def __init__(self, **_: Any) -> None: ...
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(MISSING, "threading", types.SimpleNamespace(Thread=NoThread, Lock=threading.Lock))
+    got = post(two.app, "start", WHO)
+    assert got["state"] == "failed" and "can't start new thread" in got["message"]
+    monkeypatch.setattr(MISSING, "threading", threading)
+    assert two.search()["state"] == "ready"
+
+
+def test_who_asks_during_the_search_is_told_about_it(two):
+    """At once: a page that waited would look like a hang to the guard of the server."""
+    two.wait_file.write_text("")
+    post(two.app, "start", WHO)
+    end = time.monotonic() + 30
+    while not two.asked() and time.monotonic() < end:
+        time.sleep(0.05)
+    asked = time.monotonic()
+    with pytest.raises(metrics_run.Busy, match=r"search for missing labels is running.*GT quality") as e:
+        two.ask("summary")
+    assert e.value.code == "busy" and time.monotonic() - asked < 5
+
+
+def test_the_others_still_wait_for_a_short_calculation_and_the_search_waits_longer(two, monkeypatch):
+    runner, script = metrics_run.Runner(), [sys.executable, "-c", "import time; time.sleep(1.5); print('{}')"]
+    assert GUARD["classes"]["interactive"]["deadline_s"] > metrics_run.WAIT_S
+    got: list[Any] = []
+
+    def work(**more: Any) -> None:
+        try:
+            got.append(runner.run(str(more), script, 30, read=lambda *_: "done", **more))
+        except metrics_run.Busy:
+            got.append("busy")
+
+    def second(**more: Any) -> Any:
+        got.clear()
+        threads = [threading.Thread(target=work), threading.Thread(target=work, kwargs=more)]
+        for t in threads:
+            t.start()
+            time.sleep(0.4)
+        for t in threads:
+            t.join(30)
+        return sorted(got)
+    assert second(busy="x") == ["done", "done"]
+    monkeypatch.setattr(metrics_run, "WAIT_S", 0.2)
+    assert second(busy="x") == ["busy", "done"] and second(wait_s=20.0) == ["done", "done"]
+
+
+def test_the_answer_is_kept_for_the_models_that_were_asked(two, monkeypatch):
+    """A match set that comes in between two looks at the store."""
+    n = itertools.count()
+    monkeypatch.setattr(MISSING, "set_stamp", lambda root: next(n))          # every look sees a changed store
+    monkeypatch.setattr(MISSING, "choose", lambda root: MISSING.Choice("v1", tuple(MISSING.Model(c, c, f"{c}{i}") for i in [next(n)] for c in "AB"), ()))
+    search = MISSING.MissingLabels(lambda: two.store, metrics_run.Runner(), metrics_run.AnswerCache())
+    kept: list[tuple] = []
+    monkeypatch.setattr(search._answers, "put", lambda key, answer: kept.append(key))
+    search.start()
+    end = time.monotonic() + 30
+    while not kept and time.monotonic() < end:
+        time.sleep(0.05)
+    (asked,) = two.asked()
+    assert [f"--model={m}={m[0]}" for m in kept[0][4:]] == [a for a in asked.split("|") if a.startswith("--model")]
 
 
 def test_the_time_limit_is_its_own_and_is_named(make, monkeypatch):
@@ -293,6 +391,60 @@ def test_the_case_that_was_drawn_stays_the_one_of_its_sequence(two):
         two.say_missing(made_up([chain(0, y=y + shift) for y in (-20.0, -10.0, 0.0, 10.0, 20.0)]))
         two.search()
         assert [x["case_id"] for x in two.queue()["cases"]] == [c["case_id"]]
+
+
+def test_another_night_shows_the_same_chain_of_every_sequence(two):
+    """Two chains per sequence, nothing judged yet; the next night all lie 0.3 m beside."""
+    def night(dx: float, dy: float) -> list[tuple[str, int]]:
+        two.night("A")
+        two.say_missing(made_up([c for i in range(40) for c in (chain(i, x=33.1 + dx, y=4.2 + dy), chain(i, x=34.2 - dx, y=-14.1 + dy, first=2 + i % 2))]))
+        two.search()
+        return [(c["recording_key"], round(c["y_m"] / 5)) for c in two.queue()["cases"]]
+    first = night(0.0, 0.0)
+    assert len(first) == 40 and night(0.3, 0.0) == first and night(0.0, 0.3) == first and night(-0.3, -0.3) == first
+
+
+@pytest.mark.parametrize("source", ["missing_labels", "gt_quality"])
+def test_a_drawn_case_judged_again_in_another_order_stays_in_the_share(two, source):
+    if source == "missing_labels":
+        two.say_missing(made_up([chain(i, y=y) for i in range(12) for y in (5.0, -15.0)], largest=24))
+        two.search()
+    ask = {**LIST, "source": source, **({"rule": "jump"} if source == "gt_quality" else {})}
+    for c in post(two.app, "queue", ask)["cases"][:12]:
+        post(two.app, "judge", {**ask, "case_id": c["case_id"], "verdict": "label_wrong"})
+    before = post(two.app, "queue", ask)
+    drawn = {c["case_id"] for c in before["cases"]}
+    largest = post(two.app, "queue", {**ask, "order": "largest"})["cases"]
+    for c in largest:
+        post(two.app, "judge", {**ask, "order": "largest", "case_id": c["case_id"], "verdict": "label_fine"})
+    lines = [json.loads(x) for x in two.file.read_text(encoding="utf-8").splitlines()][12:]
+    assert {x["order"] for x in lines if x["case_id"] in drawn} == {"random"} and (source == "gt_quality" or {x["order"] for x in lines if x["case_id"] not in drawn} == {"largest"})
+    two.app = types.SimpleNamespace(ext_state={})                     # a restart, and the same answer again
+    if source == "missing_labels":
+        two.search()
+    after = post(two.app, "queue", ask)
+    assert [c["case_id"] for c in after["cases"]] == [c["case_id"] for c in before["cases"]] and after["summary"]["judged"] == before["summary"]["judged"] == 12
+
+
+def seen_at(frames: range | list[int], case_id: str, y: float = 5.0) -> core.Case:
+    points = [[T0 + f * STEP, 30.0, y] for f in frames]
+    return core.Case("missing_labels", "several_models", "manual", "test", "rec0", "labels", "", T0, 5, "", {"points": points, "unit": "frames", "value": len(points)}, known_as=case_id * 32, models="m")
+
+
+def answered(*cases: core.Case, order: str = "random") -> dict[str, core.Answer]:
+    return dict(core.read_answer(core.make_record(c, "label_wrong", "", order, id="x", at="2027-01-01T10:00:00Z", facts={"dataset_version": "v1", "rules_sha256": "0"})) for c in cases)
+
+
+def test_two_pieces_of_one_object_do_not_make_its_answer_unclear():
+    whole, one, two_ = seen_at(range(2, 14), "a"), seen_at(range(2, 5), "b"), seen_at(range(8, 14), "c")
+    got = core.recognise([one, two_], answered(whole))
+    assert not got.unclear and [c.case_id[0] for c in got.cases] == ["b", "a"]                            # the piece with most frames in common
+    got = core.recognise([seen_at(range(2, 5), "a"), two_], answered(whole))
+    assert [c.case_id[0] for c in got.cases] == ["a", "c"]                                                # never two cases with one id
+    got = core.recognise([whole], {**answered(one), **answered(two_, order="largest")})
+    assert not got.unclear and got.cases[0].case_id[0] == "b" and got.drawn == {"b" * 32}                 # the answer of the fair draw
+    beside = core.recognise([seen_at(range(2, 14), "d", 5.9), seen_at(range(2, 14), "e", 4.1)], answered(whole))
+    assert beside.unclear == {"d" * 32, "e" * 32}                                                         # at the same time: two objects
 
 
 def test_damaged_points_recognise_nothing():

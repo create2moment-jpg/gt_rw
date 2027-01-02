@@ -8,7 +8,8 @@ Status: plan reviewed (build with changes), **built on made-up data, real data o
 | Step | Status |
 |---|---|
 | Plan and its review | done |
-| Steps 1 to 3: geometry, command, source of the queue | built, independent review running |
+| Steps 1 to 3: geometry, command, source of the queue | done, reviewed, findings fixed: a neighbour counts as missed only when all models missed it; pieces of one object are joined; a run without a config name is left out. Demo: 47 of 47 planted objects in 40 of 40 drives |
+| Known limits | after two missing frames the joining distance is about 12 m, so two unlabelled cars can become one case; the 45 degrees for "in front of us" is a choice, not a stored camera angle; two models that share a config name count as one |
 | Step 4: player, a case without a label | done: boxes of all models in three views, following the arrow keys; path from above |
 | Step 5: group "Missing" on GT quality, words, docs, D7 | done, every state looked at on made-up data |
 | Time and memory with 1000 sequences; share of real missing labels | open, only on the real machine: GT quality > *Find them*, then judge 30 cases |

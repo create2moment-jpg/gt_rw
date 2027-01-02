@@ -22,6 +22,7 @@ Z95 = 1.959963984540054
 TOLERANCE = {"m": 0.05, "deg": 1.0, "frames": 0.0}          # a label that moved by more is another label: judge it again
 _UNITS = {"x_m": "m", "y_m": "m", "length_m": "m", "yaw_deg": "deg"}
 
+COARSE_M = 10.0          # cells for the order of cases: much larger than the difference between two nights
 SAME_PLACE_M = 2.0          # the match distance: closer, in the same frames, is the same object
 
 State = Literal["open", "skipped", "changed", "other_models", "counts"]
@@ -116,6 +117,11 @@ def make_record(case: Case, verdict: str, note: str, order: str, *, id: str, at:
             "frame_time_ns": case.frame_time_ns, "frame_index": case.frame_index, "seen": dict(case.seen), "order": order, **facts}
 
 
+def order_of(earlier: Answer | None, order: str) -> str:
+    """The order an answer is stored with. A case of the fair draw stays one when somebody judges it again, or takes the answer back, in another order."""
+    return "random" if earlier is not None and earlier.record.get("order") == "random" else order
+
+
 def label_changed(now: Mapping[str, Any], then: Mapping[str, Any]) -> bool:
     """Is the label another one than the one that was judged? ``value`` contains the frames beside it, so a corrected neighbour is noticed too."""
     units = {**_UNITS, "value": str(now.get("unit") or "")}
@@ -146,7 +152,7 @@ def state_of(case: Case, answer: Answer | None) -> State:
 
 @dataclass(frozen=True)
 class Recognised:
-    """``cases`` in the order given, with the id of the answer each was recognised by. ``unclear``: ids of cases that could be meant by two answers, or share one.
+    """``cases`` in the order given, with the id of the answer each was recognised by. ``unclear``: ids of cases that could be meant by the answers to two objects, or share one with another object.
     ``drawn``: ids that were judged in the random order before."""
 
     cases: tuple[Case, ...]
@@ -162,31 +168,42 @@ def _apart_m(a: Sequence[Sequence[float]], b: Mapping[int, tuple[float, float]])
 
 def recognise(cases: Sequence[Case], answers: Mapping[str, Answer]) -> Recognised:
     """Find the earlier answers about the same objects by their place over time (``seen["points"]``: [frame time, x, y] in the axes of our car). The class and the rule do not
-    matter, because the question was about the object. An answer with exactly these points is about this case; else the two must be the only ones for each other."""
+    matter, because the question was about the object. An answer with exactly these points is about this case. Else, two cases near one answer, or two answers near one case, that are seen at
+    the same time are two objects beside each other: unclear. Never at the same time, they are pieces of one object: the answer goes to one piece, the others are new cases."""
     about: dict[tuple[str, str, str], list[tuple[str, Sequence[Any], dict[int, tuple[float, float]]]]] = {}
     for case_id, a in answers.items():
         if points := _points(a.seen.get("points")):
             r = a.record
             about.setdefault((str(r.get("source")), str(r.get("label_stream")), str(r.get("recording_key"))), []).append((case_id, points, {t: (x, y) for t, x, y in points}))
-    near: list[list[str]] = []
-    exact: dict[int, str] = {}
+    near: list[dict[str, set[int]]] = []          # per case: answer -> its frame times
+    times: list[set[int]] = []
+    known: dict[int, str] = {}
     for i, c in enumerate(cases):
         mine = _points(c.seen.get("points"))
         here = about.get((c.source, c.label_stream, c.recording_key), [])
-        near.append([case_id for case_id, _, at in here if _apart_m(mine, at) < SAME_PLACE_M])
-        same = next((case_id for case_id, points, _ in here if points == mine and case_id not in exact.values()), None)
+        times.append({t for t, _, _ in mine})
+        near.append({case_id: set(at) for case_id, _, at in here if _apart_m(mine, at) < SAME_PLACE_M})
+        same = next((case_id for case_id, points, _ in here if points == mine and case_id not in known.values()), None)
         if same is not None:
-            exact[i] = same
-    shared = [case_id for ids in near for case_id in ids]
-    out, unclear = [], set()
-    for i, c in enumerate(cases):
-        alone = len(near[i]) == 1 and shared.count(near[i][0]) == 1
-        known = exact.get(i) or (near[i][0] if alone else None)
-        out.append(c if known is None else replace(c, known_as=known))
-        if near[i] and known is None:
-            unclear.add(c.case_id)
-    drawn = {c.case_id for c in out if c.case_id in answers and answers[c.case_id].record.get("order") == "random"}
-    return Recognised(tuple(out), frozenset(unclear), frozenset(drawn))
+            known[i] = same
+    of_answer: dict[str, list[set[int]]] = {}
+    for i, ids in enumerate(near):
+        for case_id in ids:
+            of_answer.setdefault(case_id, []).append(times[i])
+    beside = {case_id for case_id, some in of_answer.items() if _at_once(some)}
+    unclear = {i for i, ids in enumerate(near) if i not in known and (_at_once(list(ids.values())) or beside & ids.keys())}
+    drawn = {case_id for case_id, a in answers.items() if a.record.get("order") == "random"}
+    pairs = [(case_id not in drawn, cases[i].case_id != case_id, -len(times[i] & at), i, case_id) for i, ids in enumerate(near) if i not in known and i not in unclear for case_id, at in ids.items()]
+    for *_, i, case_id in sorted(pairs):          # the drawn ones first, then the piece that has the id by itself, then most frames in common
+        if i not in known and case_id not in known.values():
+            known[i] = case_id
+    out = tuple(replace(c, known_as=known[i]) if i in known else c for i, c in enumerate(cases))
+    return Recognised(out, frozenset(cases[i].case_id for i in unclear), frozenset(drawn & {c.case_id for c in out}))
+
+
+def _at_once(some: Sequence[set[int]]) -> bool:
+    """Do two of these have a frame in common?"""
+    return sum(map(len, some)) > len(set().union(*some))
 
 
 def _points(v: object) -> list[tuple[int, float, float]]:
@@ -198,12 +215,17 @@ def _points(v: object) -> list[tuple[int, float, float]]:
 
 
 def draw_one_each(found: Recognised) -> tuple[Case, ...]:
-    """One case per sequence, the sequences in the order the cases come in: the one that was drawn and judged before, else the one with the smallest id (a hash)."""
+    """One case per sequence, the sequences in the order the cases come in: the one that was drawn and judged before, else the one that is seen first, and of those the
+    one in the first coarse cell: boxes that lie a little beside in another night do not change the choice."""
+    def first(c: Case) -> tuple[Any, ...]:
+        t, x, y = (_points(c.seen.get("points")) or [(c.frame_time_ns, 0.0, 0.0)])[0]
+        return c.case_id not in found.drawn, t, x // COARSE_M, y // COARSE_M, y, x, c.case_id
+
     of: dict[str, list[Case]] = {}
     for c in found.cases:
         if c.case_id not in found.unclear:
             of.setdefault(c.recording_key, []).append(c)
-    return tuple(min(some, key=lambda c: (c.case_id not in found.drawn, c.case_id)) for some in of.values())
+    return tuple(min(some, key=first) for some in of.values())
 
 
 def wilson(k: int, n: int) -> tuple[float, float]:
